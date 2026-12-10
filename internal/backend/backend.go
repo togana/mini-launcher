@@ -56,24 +56,30 @@ func New(list []plugins.Plugin) (*Backend, error) {
 	return b, nil
 }
 
-func (b *Backend) find(id string) (plugins.Plugin, plugins.Info, bool) {
+func (b *Backend) find(id string) plugins.Plugin {
 	for i, info := range b.infos {
 		if info.ID == id {
-			return b.plugins[i], info, true
+			return b.plugins[i]
 		}
 	}
-	return nil, plugins.Info{}, false
+	return nil
 }
 
-func guard(id string, call func()) (err error) {
+func viewID(info plugins.Info) string {
+	if info.Tab == nil {
+		return LauncherID
+	}
+	return info.ID
+}
+
+func guard(id string, call func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("プラグイン %s で問題が起きました: %v", id, r)
 			err = fmt.Errorf("プラグイン %s で問題が起きました。", id)
 		}
 	}()
-	call()
-	return nil
+	return call()
 }
 
 var errNoPlugin = errors.New("その機能は組み込まれていません。")
@@ -125,15 +131,11 @@ func (b *Backend) Search(view, query string) []Row {
 	strong := []Row{}
 	var weak []Row
 	for i, info := range b.infos {
-		inView := info.Tab != nil && info.ID == view
-		if view == LauncherID {
-			inView = info.Tab == nil
-		}
-		if !inView {
+		if viewID(info) != view {
 			continue
 		}
 		var items []plugins.Item
-		_ = guard(info.ID, func() { items = b.plugins[i].Search(query) })
+		_ = guard(info.ID, func() error { items = b.plugins[i].Search(query); return nil })
 		for _, item := range items {
 			row := Row{Item: item, Plugin: info.ID, Action: info.Action}
 			if item.Weak {
@@ -151,42 +153,32 @@ func (b *Backend) Search(view, query string) []Row {
 }
 
 func (b *Backend) Run(pluginID, itemID string) error {
-	p, _, ok := b.find(pluginID)
-	if !ok {
+	p := b.find(pluginID)
+	if p == nil {
 		return errNoPlugin
 	}
-	var err error
-	if failure := guard(pluginID, func() { err = p.Run(itemID) }); failure != nil {
-		return failure
-	}
-	return err
+	return guard(pluginID, func() error { return p.Run(itemID) })
 }
 
 func (b *Backend) Preview(pluginID, itemID string) (plugins.Preview, error) {
-	p, _, _ := b.find(pluginID)
-	previewer, ok := p.(plugins.Previewer)
+	previewer, ok := b.find(pluginID).(plugins.Previewer)
 	if !ok {
 		return plugins.Preview{}, errNoPlugin
 	}
 	var preview plugins.Preview
-	var err error
-	if failure := guard(pluginID, func() { preview, err = previewer.Preview(itemID) }); failure != nil {
-		return plugins.Preview{}, failure
-	}
+	err := guard(pluginID, func() (err error) {
+		preview, err = previewer.Preview(itemID)
+		return err
+	})
 	return preview, err
 }
 
 func (b *Backend) Remove(pluginID, itemID string) error {
-	p, _, _ := b.find(pluginID)
-	remover, ok := p.(plugins.Remover)
+	remover, ok := b.find(pluginID).(plugins.Remover)
 	if !ok {
 		return errNoPlugin
 	}
-	var err error
-	if failure := guard(pluginID, func() { err = remover.Remove(itemID) }); failure != nil {
-		return failure
-	}
-	return err
+	return guard(pluginID, func() error { return remover.Remove(itemID) })
 }
 
 func (b *Backend) Hide() {
@@ -228,14 +220,14 @@ func (b *Backend) Settings() SettingsView {
 	for i, info := range b.infos {
 		if c, ok := b.plugins[i].(plugins.Configurable); ok {
 			var options []plugins.Option
-			_ = guard(info.ID, func() { options = c.Options() })
+			_ = guard(info.ID, func() error { options = c.Options(); return nil })
 			for _, option := range options {
 				view.Options = append(view.Options, OptionView{Option: option, Plugin: info.ID})
 			}
 		}
 		if s, ok := b.plugins[i].(plugins.Summarizer); ok {
 			var summary string
-			_ = guard(info.ID, func() { summary = s.Summary() })
+			_ = guard(info.ID, func() error { summary = s.Summary(); return nil })
 			if summary != "" {
 				summaries = append(summaries, summary)
 			}
@@ -246,16 +238,15 @@ func (b *Backend) Settings() SettingsView {
 }
 
 func (b *Backend) SetOption(pluginID, optionID string, value int, confirmed bool) (OptionResult, error) {
-	p, _, _ := b.find(pluginID)
-	configurable, ok := p.(plugins.Configurable)
+	configurable, ok := b.find(pluginID).(plugins.Configurable)
 	if !ok {
 		return OptionResult{}, errNoPlugin
 	}
 	var warning string
-	var err error
-	if failure := guard(pluginID, func() { warning, err = configurable.SetOption(optionID, value, confirmed) }); failure != nil {
-		return OptionResult{}, failure
-	}
+	err := guard(pluginID, func() (err error) {
+		warning, err = configurable.SetOption(optionID, value, confirmed)
+		return err
+	})
 	if err != nil {
 		return OptionResult{}, err
 	}
@@ -313,7 +304,7 @@ func Actions(b *Backend, launcherHotkey string, open func(view string)) []hotkey
 func Start(ctx context.Context, b *Backend, changed func(pluginID string)) {
 	for i, info := range b.infos {
 		if s, ok := b.plugins[i].(plugins.Starter); ok {
-			_ = guard(info.ID, func() { s.Start(ctx, func() { changed(info.ID) }) })
+			_ = guard(info.ID, func() error { s.Start(ctx, func() { changed(info.ID) }); return nil })
 		}
 	}
 }
