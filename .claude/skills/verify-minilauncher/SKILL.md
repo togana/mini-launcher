@@ -177,6 +177,36 @@ $V cleanup
 | `cleanup` | 上記 |
 | `env` | `eval "$($V env)"` で `RUN` `RUN_ID` `VERIFY_URL` `VERIFY_SESSION` を取り込む |
 
+`scripts/parity.sh`（実行可能）は、変更の前後を比べる別のスクリプト。使い方は下の「動作が変わっていないことを比べる」。
+
+## 動作が変わっていないことを比べる（リファクタリング）
+
+`scripts/parity.sh` は、ランチャー・クリップボード履歴・設定画面を決まった順に操作して記録する。変更の前と後で記録を取り、比べる。
+
+```bash
+P=.claude/skills/verify-minilauncher/scripts/parity.sh
+$P record "$TMPDIR/parity/before"    # 変更前のコミットで実行する
+# ここでコードを変える
+$P record "$TMPDIR/parity/after"
+$P compare "$TMPDIR/parity/before" "$TMPDIR/parity/after"   # 一致すれば 0、差があれば差分を出して 1
+```
+
+- `record` は `build`（`./build.sh` を含む）から `cleanup` までを1回で行う。`seed-history 60` で履歴を用意する。
+- 記録の中身は次のとおり。
+  - 画面ごとのアクセシビリティツリー（`*.aria.txt`）、キー案内（`*.hints.txt`）、スクリーンショット（`*.png`）。
+  - 操作のあとの状態（`*.state.txt`）。クリップボード、検証用の履歴の件数と先頭3件、`settings.json` の中身。
+- 時刻の表示（「N 分前」）と agent-browser の `ref` は、比べる前にそろえる。同じコードを2回記録すると、テキストもスクリーンショットもバイト単位で一致する（2026-12 時点）。
+- 新しい操作を足したら、変更前のコミットで記録を取り直す。古い記録とは手順が合わない。
+- `compare` はスクリーンショットもバイト単位で比べるので、CSS の変更も拾う。
+
+**記録の間はコピーしない。**
+
+- 検証用インスタンスは本物のクリップボードを見ているので、記録の間にほかのアプリでコピーしたものも検証用の履歴に入る。
+- そうなると件数や「消えます」の件数が変わり、`compare` に差が出る。
+- `record` は最後に、`MiniLauncher` と `verify-seed` 以外から入った履歴を探す。見つかったら終了コード 3 で止まるので、コピーせずにやり直す。
+- 終わったときのクリップボードがこの手順で入れた値（`1320` か `mlverify-seed-5`）なら、退避したものに戻す。そうでなければ戻さない。ユーザーが記録の間にコピーしたものを、古い値で上書きしないため。
+- ↵ で `1320` と `mlverify-seed-5` をコピーするので、ユーザーの MiniLauncher の履歴にもこの2件が入る。
+
 必要なもの: macOS、Go、Xcode Command Line Tools（`./build.sh` と同じ）、`agent-browser`（`/opt/homebrew/bin/agent-browser`）、`python3`（`history` で使う）。
 
 ## 全体で気をつけること
