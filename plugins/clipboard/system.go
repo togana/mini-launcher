@@ -1,0 +1,40 @@
+package clipboard
+
+import (
+	"sync"
+
+	"minilauncher/internal/native"
+)
+
+// System は、この Mac のクリップボード。
+// 監視とコピーが別々の goroutine から読み書きするので、1回ずつ順に行う。
+func System() Pasteboard { return systemPasteboard{} }
+
+type systemPasteboard struct{}
+
+var systemMu sync.Mutex
+
+func locked[T any](call func() T) T {
+	systemMu.Lock()
+	defer systemMu.Unlock()
+	return call()
+}
+
+func (systemPasteboard) ChangeCount() int64 { return locked(native.ChangeCount) }
+func (systemPasteboard) Contents() Contents {
+	return Contents(locked(native.PasteboardInfo))
+}
+func (systemPasteboard) ReadString() string      { return locked(native.ReadString) }
+func (systemPasteboard) ReadImagePNG() []byte    { return locked(native.ReadImagePNG) }
+func (systemPasteboard) ReadFilePaths() []string { return locked(native.ReadFilePaths) }
+func (systemPasteboard) WriteString(s string) (int64, error) {
+	systemMu.Lock()
+	defer systemMu.Unlock()
+	return native.WriteString(s)
+}
+func (systemPasteboard) WriteImagePNG(b []byte) (int64, error) {
+	systemMu.Lock()
+	defer systemMu.Unlock()
+	return native.WriteImagePNG(b)
+}
+func (systemPasteboard) FrontmostApp() string { return native.FrontmostAppName() }

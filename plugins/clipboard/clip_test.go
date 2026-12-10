@@ -3,6 +3,7 @@ package clipboard
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -366,6 +367,8 @@ type fakePasteboard struct {
 	front  string
 	reads  int
 	writes []string
+
+	refuseWrites bool
 }
 
 func (f *fakePasteboard) ChangeCount() int64 { return f.count }
@@ -377,17 +380,26 @@ func (f *fakePasteboard) ReadImagePNG() []byte {
 }
 func (f *fakePasteboard) ReadFilePaths() []string { f.reads++; return f.paths }
 func (f *fakePasteboard) FrontmostApp() string    { return f.front }
-func (f *fakePasteboard) WriteString(s string) int64 {
+
+var errRefused = errors.New("refused")
+
+func (f *fakePasteboard) WriteString(s string) (int64, error) {
+	if f.refuseWrites {
+		return 0, errRefused
+	}
 	f.count++
 	f.info, f.text, f.png, f.paths = Contents{HasString: true}, s, nil, nil
 	f.writes = append(f.writes, "text:"+s)
-	return f.count
+	return f.count, nil
 }
-func (f *fakePasteboard) WriteImagePNG(b []byte) int64 {
+func (f *fakePasteboard) WriteImagePNG(b []byte) (int64, error) {
+	if f.refuseWrites {
+		return 0, errRefused
+	}
 	f.count++
 	f.info, f.text, f.png, f.paths = Contents{HasImage: true}, "", b, nil
 	f.writes = append(f.writes, "image")
-	return f.count
+	return f.count, nil
 }
 
 func (f *fakePasteboard) copy(info Contents, text string, png []byte, paths ...string) {

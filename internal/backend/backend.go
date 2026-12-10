@@ -304,6 +304,24 @@ func Actions(b *Backend, launcherHotkey string, open func(view string)) []hotkey
 	return actions
 }
 
+type MenuItem struct {
+	Label string
+	Run   func()
+}
+
+func ClearItems(b *Backend) []MenuItem {
+	var items []MenuItem
+	for i, info := range b.infos {
+		if c, ok := b.plugins[i].(plugins.Clearer); ok {
+			items = append(items, MenuItem{
+				Label: info.Name + "をすべて消去",
+				Run:   func() { _ = guard(info.ID, func() error { c.Clear(); return nil }) },
+			})
+		}
+	}
+	return items
+}
+
 func Start(ctx context.Context, b *Backend, changed func(pluginID string)) {
 	for i, info := range b.infos {
 		if s, ok := b.plugins[i].(plugins.Starter); ok {

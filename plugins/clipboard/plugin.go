@@ -186,10 +186,11 @@ func (p *Plugin) ReadText() (text string, ok bool) {
 }
 
 func (p *Plugin) CopyText(text string) error {
-	if p.Watcher.WriteText(text, p.cfg.AppName) {
+	recorded, err := p.Watcher.WriteText(text, p.cfg.AppName)
+	if recorded {
 		p.changed()
 	}
-	return nil
+	return err
 }
 
 func (p *Plugin) Start(ctx context.Context, changed func()) {

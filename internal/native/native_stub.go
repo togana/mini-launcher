@@ -9,8 +9,8 @@ func PasteboardInfo() Info                 { return Info{} }
 func ReadString() string                   { return "" }
 func ReadImagePNG() []byte                 { return nil }
 func ReadFilePaths() []string              { return nil }
-func WriteString(string) int64             { return 0 }
-func WriteImagePNG([]byte) int64           { return 0 }
+func WriteString(string) (int64, error)    { return 0, nil }
+func WriteImagePNG([]byte) (int64, error)  { return 0, nil }
 func FrontmostAppName() string             { return "" }
 func DisplayName(string) string            { return "" }
 func IconPNG(string, int) []byte           { return nil }

@@ -94,6 +94,11 @@ type Choice struct {
 	Label string `json:"label"`
 }
 
+// Clearer は、メニューバーのメニューに「<Name>をすべて消去」を出す。
+type Clearer interface {
+	Clear()
+}
+
 type Summarizer interface {
 	Summary() string
 }

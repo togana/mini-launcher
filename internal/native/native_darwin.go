@@ -12,6 +12,7 @@ package native
 import "C"
 
 import (
+	"errors"
 	"strings"
 	"unsafe"
 )
@@ -62,17 +63,26 @@ func ReadFilePaths() []string {
 	return strings.Split(s, "\n")
 }
 
-func WriteString(s string) int64 {
-	cs := C.CString(s)
-	defer C.free(unsafe.Pointer(cs))
-	return int64(C.ml_pb_write_string(cs))
+var errWrite = errors.New("クリップボードに書き込めませんでした。")
+
+func written(n C.long) (int64, error) {
+	if n < 0 {
+		return 0, errWrite
+	}
+	return int64(n), nil
 }
 
-func WriteImagePNG(png []byte) int64 {
+func WriteString(s string) (int64, error) {
+	cs := C.CString(s)
+	defer C.free(unsafe.Pointer(cs))
+	return written(C.ml_pb_write_string(cs))
+}
+
+func WriteImagePNG(png []byte) (int64, error) {
 	if len(png) == 0 {
-		return ChangeCount()
+		return 0, errWrite
 	}
-	return int64(C.ml_pb_write_png(unsafe.Pointer(&png[0]), C.size_t(len(png))))
+	return written(C.ml_pb_write_png(unsafe.Pointer(&png[0]), C.size_t(len(png))))
 }
 
 func FrontmostAppName() string { return goString(C.ml_frontmost_app_name()) }

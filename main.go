@@ -46,7 +46,7 @@ func main() {
 	history, err := clipboard.New(clipboard.Config{
 		Dir:               filepath.Join(dataDir, "clipboard"),
 		Settings:          config,
-		Pasteboard:        macPasteboard{},
+		Pasteboard:        clipboard.System(),
 		AppName:           appName,
 		DefaultMaxEntries: defaultHistoryMax,
 		DefaultKeepDays:   defaultHistoryDays,
@@ -186,9 +186,9 @@ func main() {
 			log.Printf("ログイン時の起動を切り替えられませんでした: %v", err)
 		}
 	})
-	menu.Add("クリップボード履歴をすべて消去").OnClick(func(*application.Context) {
-		history.Clear()
-	})
+	for _, item := range backend.ClearItems(host) {
+		menu.Add(item.Label).OnClick(func(*application.Context) { item.Run() })
+	}
 	menu.AddSeparator()
 	menu.Add(appName + " を終了").OnClick(func(*application.Context) {
 		app.Quit()

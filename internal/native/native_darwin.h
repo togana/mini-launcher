@@ -21,6 +21,7 @@ void ml_pb_get_info(ml_pb_info *out);
 char *ml_pb_read_string(void);
 void *ml_pb_read_png(size_t *out_len);
 char *ml_pb_read_file_paths(void); // 改行区切り
+// 書き込んだあとの changeCount を返す。書き込めなかったときは -1。
 long ml_pb_write_string(const char *utf8);
 long ml_pb_write_png(const void *bytes, size_t len);
 

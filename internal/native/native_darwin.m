@@ -128,9 +128,12 @@ long ml_pb_write_string(const char *utf8) {
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         NSString *s = utf8 != NULL ? [NSString stringWithUTF8String:utf8] : nil;
-        if (s != nil) {
-            [pb clearContents];
-            [pb setString:s forType:NSPasteboardTypeString];
+        if (s == nil) {
+            return -1;
+        }
+        [pb clearContents];
+        if (![pb setString:s forType:NSPasteboardTypeString]) {
+            return -1;
         }
         return (long)pb.changeCount;
     }
@@ -139,16 +142,19 @@ long ml_pb_write_string(const char *utf8) {
 long ml_pb_write_png(const void *bytes, size_t len) {
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
-        if (bytes != NULL && len > 0) {
-            NSData *png = [NSData dataWithBytes:bytes length:len];
-            [pb clearContents];
-            [pb setData:png forType:NSPasteboardTypePNG];
-            // PNG を受け取らないアプリ向けに TIFF も載せておく。
-            NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:png];
-            NSData *tiff = [rep TIFFRepresentationUsingCompression:NSTIFFCompressionLZW factor:1.0];
-            if (tiff.length > 0) {
-                [pb setData:tiff forType:NSPasteboardTypeTIFF];
-            }
+        if (bytes == NULL || len == 0) {
+            return -1;
+        }
+        NSData *png = [NSData dataWithBytes:bytes length:len];
+        [pb clearContents];
+        if (![pb setData:png forType:NSPasteboardTypePNG]) {
+            return -1;
+        }
+        // PNG を受け取らないアプリ向けに TIFF も載せておく。
+        NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:png];
+        NSData *tiff = [rep TIFFRepresentationUsingCompression:NSTIFFCompressionLZW factor:1.0];
+        if (tiff.length > 0) {
+            [pb setData:tiff forType:NSPasteboardTypeTIFF];
         }
         return (long)pb.changeCount;
     }

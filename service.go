@@ -9,7 +9,6 @@ import (
 
 	"minilauncher/internal/backend"
 	"minilauncher/internal/native"
-	"minilauncher/plugins/clipboard"
 )
 
 type Service struct {
@@ -84,28 +83,3 @@ func (s *Service) show(mode string) {
 	s.window.Focus()
 	application.InvokeSync(func() { native.FocusWebview(s.window.NativeWindow()) })
 }
-
-type macPasteboard struct{}
-
-var pasteboardMu sync.Mutex
-
-func locked[T any](call func() T) T {
-	pasteboardMu.Lock()
-	defer pasteboardMu.Unlock()
-	return call()
-}
-
-func (macPasteboard) ChangeCount() int64 { return locked(native.ChangeCount) }
-func (macPasteboard) Contents() clipboard.Contents {
-	return clipboard.Contents(locked(native.PasteboardInfo))
-}
-func (macPasteboard) ReadString() string      { return locked(native.ReadString) }
-func (macPasteboard) ReadImagePNG() []byte    { return locked(native.ReadImagePNG) }
-func (macPasteboard) ReadFilePaths() []string { return locked(native.ReadFilePaths) }
-func (macPasteboard) WriteString(s string) int64 {
-	return locked(func() int64 { return native.WriteString(s) })
-}
-func (macPasteboard) WriteImagePNG(b []byte) int64 {
-	return locked(func() int64 { return native.WriteImagePNG(b) })
-}
-func (macPasteboard) FrontmostApp() string { return native.FrontmostAppName() }

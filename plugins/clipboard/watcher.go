@@ -24,8 +24,8 @@ type Pasteboard interface {
 	ReadString() string
 	ReadImagePNG() []byte
 	ReadFilePaths() []string
-	WriteString(s string) int64
-	WriteImagePNG(png []byte) int64
+	WriteString(s string) (int64, error)
+	WriteImagePNG(png []byte) (int64, error)
 	FrontmostApp() string
 }
 
@@ -131,12 +131,17 @@ func isSingleURL(s string) bool {
 	return false
 }
 
-func (w *Watcher) WriteText(text, source string) bool {
+func (w *Watcher) WriteText(text, source string) (recorded bool, err error) {
 	w.mu.Lock()
-	w.last = w.pb.WriteString(text)
-	w.primed = true
+	n, err := w.pb.WriteString(text)
+	if err == nil {
+		w.last, w.primed = n, true
+	}
 	w.mu.Unlock()
-	return w.store.AddText(text, source)
+	if err != nil {
+		return false, err
+	}
+	return w.store.AddText(text, source), nil
 }
 
 func (w *Watcher) CopyToPasteboard(id string) error {
@@ -154,13 +159,20 @@ func (w *Watcher) CopyToPasteboard(id string) error {
 	}
 
 	w.mu.Lock()
+	var n int64
+	var err error
 	if e.Kind == KindImage {
-		w.last = w.pb.WriteImagePNG(png)
+		n, err = w.pb.WriteImagePNG(png)
 	} else {
-		w.last = w.pb.WriteString(e.Text)
+		n, err = w.pb.WriteString(e.Text)
 	}
-	w.primed = true
+	if err == nil {
+		w.last, w.primed = n, true
+	}
 	w.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	w.store.Touch(id)
 	return nil

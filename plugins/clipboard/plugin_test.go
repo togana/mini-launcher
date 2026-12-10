@@ -586,3 +586,27 @@ func TestPluginSetOptionConcurrently(t *testing.T) {
 		eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 500, MaxAge: 30 * 24 * time.Hour})
 	}
 }
+
+func TestPluginReportsRefusedWrites(t *testing.T) {
+	f := newPluginFixture(t, "")
+	f.Store.AddText("kept", "")
+	id := f.Search("")[0].ID
+	f.Watcher.Poll()
+	f.pb.refuseWrites = true
+	f.changes = 0
+
+	if err := f.CopyText("1320"); err == nil {
+		t.Error("CopyText reported success although the pasteboard refused the write")
+	}
+	if err := f.Run(id); err == nil {
+		t.Error("Run reported success although the pasteboard refused the write")
+	}
+	eq(t, "history", len(f.Search("")), 1)
+	eq(t, "changes", f.changes, 0)
+
+	f.pb.refuseWrites = false
+	f.pb.copy(Contents{HasString: true}, "after", nil)
+	if !f.Watcher.Poll() {
+		t.Error("a copy made after the refused write was not captured")
+	}
+}

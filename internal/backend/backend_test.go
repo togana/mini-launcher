@@ -48,6 +48,14 @@ type fullPlugin struct {
 	removed []string
 	value   int
 	started func()
+	cleared int
+}
+
+func (f *fullPlugin) Clear() {
+	if f.info.ID == "notes" {
+		panic("broken notes")
+	}
+	f.cleared++
 }
 
 func (f *fullPlugin) Preview(id string) (plugins.Preview, error) {
@@ -590,4 +598,17 @@ func TestExportedMethodsAreTheJSAPI(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("exported methods of *Backend = %v, want %v\nevery exported method is callable from JavaScript through Wails; keep internal logic in unexported functions or fields, or add the method here if JS should call it", got, want)
 	}
+}
+
+func TestClearItems(t *testing.T) {
+	f := newFixture(t)
+	items := ClearItems(f.Backend)
+	labels := []string{}
+	for _, item := range items {
+		labels = append(labels, item.Label)
+	}
+	eq(t, "labels", labels, []string{"クリップボード履歴をすべて消去", "メモをすべて消去"})
+	items[0].Run()
+	eq(t, "cleared", f.clip.cleared, 1)
+	items[1].Run()
 }
