@@ -30,9 +30,8 @@ type Plugin struct {
 	Index *Index
 	cfg   Config
 
-	iconMu  sync.Mutex
-	icons   map[string][]byte
-	iconGen sync.Mutex
+	iconMu sync.Mutex
+	icons  map[string][]byte
 }
 
 func New(cfg Config) *Plugin {
@@ -120,18 +119,13 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Plugin) icon(appPath string) []byte {
-	p.iconGen.Lock()
-	defer p.iconGen.Unlock()
-
 	p.iconMu.Lock()
-	data, cached := p.icons[appPath]
-	p.iconMu.Unlock()
-	if cached {
+	defer p.iconMu.Unlock()
+
+	if data, cached := p.icons[appPath]; cached {
 		return data
 	}
-	data = p.cfg.IconPNG(appPath, p.cfg.IconPixels)
-	p.iconMu.Lock()
+	data := p.cfg.IconPNG(appPath, p.cfg.IconPixels)
 	p.icons[appPath] = data
-	p.iconMu.Unlock()
 	return data
 }
