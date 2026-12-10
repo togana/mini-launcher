@@ -257,7 +257,7 @@ async function activate(item) {
     blanked = false;
     if (!viewOf(mode)) return;
     queryEl.value = typed;
-    await refresh();
+    await refresh({ keep: keyOf(item) });
     flash(errorText(err));
     return;
   }
