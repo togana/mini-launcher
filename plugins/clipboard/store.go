@@ -114,8 +114,6 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-func (s *Store) Dir() string { return s.dir }
-
 func (s *Store) indexPath() string { return filepath.Join(s.dir, "history.json") }
 func (s *Store) imageDir() string  { return filepath.Join(s.dir, "images") }
 func (s *Store) thumbDir() string  { return filepath.Join(s.dir, "thumbs") }
