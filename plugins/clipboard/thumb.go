@@ -7,9 +7,6 @@ import (
 	"image/png"
 )
 
-// makeThumb は PNG を長辺 maxSide ピクセル以下に縮小した PNG を返す。
-// 元から小さい画像はそのまま返す。外部ライブラリを使わず、
-// 縮小は単純な面積平均（ボックスフィルタ）で行う。
 func makeThumb(pngData []byte, maxSide int) ([]byte, error) {
 	src, err := png.Decode(bytes.NewReader(pngData))
 	if err != nil {
@@ -27,7 +24,6 @@ func makeThumb(pngData []byte, maxSide int) ([]byte, error) {
 		dw = max(1, sw*maxSide/sh)
 	}
 
-	// アルファ乗算済みの RGBA にそろえてから平均する（半透明の縁が黒ずまない）。
 	rgba, ok := src.(*image.RGBA)
 	if !ok || rgba.Rect.Min != (image.Point{}) {
 		rgba = image.NewRGBA(image.Rect(0, 0, sw, sh))

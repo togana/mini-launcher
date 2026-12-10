@@ -1,22 +1,3 @@
-// MiniLauncher: グローバルショートカットで呼び出す、小さな macOS 用ランチャー。
-//
-// 機能はプラグインとして足していく作りで、この main.go がその「組み立て」をする。
-// 機能を足す・外すときは、下の main の中にあるプラグインの一覧を書き換える。
-//
-//	main.go     アプリの組み立て（プラグインの一覧、ウィンドウ、メニューバー）
-//	service.go  ウィンドウの出し入れ
-//	config.go   既定値など
-//	plugins/           プラグインの決まりごと（plugin.go）と、各プラグイン
-//	  apps/            アプリ検索
-//	  calc/            計算
-//	  convert/         文字の変換（エンコード・デコード、CSV → TSV）
-//	  ids/             ID の発行（UUID、ULID など）
-//	  clipboard/       クリップボード履歴
-//	internal/backend   プラグインを束ねて、画面(JS)から呼ばれる処理にする
-//	internal/hotkeys   グローバルショートカットの設定
-//	internal/settings  設定ファイルの読み書き
-//	internal/native    macOS の API 呼び出し（Objective-C）
-//	frontend/          画面（HTML / CSS / JS）
 package main
 
 import (
@@ -51,7 +32,6 @@ func main() {
 	log.SetFlags(log.Ltime)
 	log.SetPrefix("minilauncher: ")
 
-	// データ置き場: ~/Library/Application Support/MiniLauncher
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal(err)
@@ -61,10 +41,8 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// 設定画面で変えた内容（ショートカットと、プラグインごとの設定）。
 	config := settings.Open(filepath.Join(dataDir, "settings.json"))
 
-	// クリップボード履歴。開いた時点で、止まっている間に期限が切れた履歴は消える。
 	history, err := clipboard.New(clipboard.Config{
 		Dir:               filepath.Join(dataDir, "clipboard"),
 		Settings:          config,
@@ -81,12 +59,6 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// ---- プラグインの一覧 ----
-	// 機能を足すときは、plugins/ の下にパッケージを作って、ここに1行足す。
-	// ランチャーの候補はこの順に並ぶ（専用のタブを持つプラグインは、タブがこの順に並ぶ）。
-	//
-	// history.CopyText は「文字をクリップボードに入れる」、history.ReadText は
-	// 「いまクリップボードにある文字を読む」関数。結果をコピーするプラグインに渡している。
 	host, err := backend.New([]plugins.Plugin{
 		calc.New(history.CopyText),
 		apps.New(apps.Config{
@@ -120,10 +92,8 @@ func main() {
 			DisableLogging: true,
 		},
 		Mac: application.MacOptions{
-			// Dock にアイコンを出さない常駐アプリにする。
 			ActivationPolicy: application.ActivationPolicyAccessory,
 		},
-		// 二重起動したら、起動済みのほうのランチャーを開くだけにする。
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: appID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
@@ -139,24 +109,21 @@ func main() {
 	appMenu.AddRole(application.EditMenu)
 	app.Menu.Set(appMenu)
 
-	// Spotlight 風のウィンドウ。NSPanel（NonActivating）にすると、表示しても
-	// 元のアプリがアクティブなままなので、閉じたあとすぐ元の作業に戻れる。
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:                       "launcher",
 		Title:                      appName,
 		Width:                      windowWidth,
 		Height:                     windowHeight,
 		URL:                        "/",
-		Hidden:                     true, // ホットキーが押されるまで出さない
+		Hidden:                     true,
 		Frameless:                  true,
 		DisableResize:              true,
 		DefaultContextMenuDisabled: true,
-		BackgroundColour:           application.NewRGB(31, 32, 35), // style.css の --surface（ダーク）と同じ色
+		BackgroundColour:           application.NewRGB(31, 32, 35),
 		Mac: application.MacWindow{
 			WindowClass:      application.MacWindowClassPanel,
 			PanelPreferences: application.MacPanelPreferences{NonActivating: true},
 			WindowLevel:      application.MacWindowLevelFloating,
-			// すべての操作スペースと、フルスクリーンアプリの上にも出す。
 			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
 				application.MacWindowCollectionBehaviorFullScreenAuxiliary,
 			TitleBar: application.MacTitleBar{AppearsTransparent: true, Hide: true},
@@ -164,21 +131,18 @@ func main() {
 	})
 	svc.window = window
 
-	// 他のウィンドウをクリックするなどしてフォーカスを失ったら閉じる。
 	window.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) {
 		svc.resumeHotkeys()
 		svc.hideSoon(false)
 	})
 
-	// ⌘W などで閉じられても破棄せず、隠すだけにする。
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		window.Hide()
 		e.Cancel()
 		svc.resumeHotkeys()
 	})
 
-	// グローバルショートカット（ランチャーと、専用のタブを持つプラグイン）。
-	// どのキーにするかは設定画面で変えられる。起動前の登録は、Wails がアプリの開始時にまとめて行う。
+	// 起動前の登録は、Wails がアプリの開始時にまとめて行う。
 	keys, err := hotkeys.New(config, app.GlobalShortcut, backend.Actions(host, defaultHotkeyLauncher, svc.toggle))
 	if err != nil {
 		log.Fatal(err)
@@ -187,8 +151,6 @@ func main() {
 	host.Hotkeys = keys
 	keys.Start()
 
-	// メニューバーのアイコン（Dock に出ないので、設定や終了はここから）。
-	// 上から、ランチャーと各タブを開く項目。名前にはいまのショートカットを添える。
 	menu := app.NewMenu()
 	var relabel []func()
 	for _, view := range host.Views() {
@@ -201,7 +163,6 @@ func main() {
 			item.SetLabel(strings.TrimSpace(name + "　" + keys.Display(view.ID)))
 		})
 	}
-	// 設定でショートカットを変えたら、その場で書き換える。
 	labelMenu := func() {
 		for _, apply := range relabel {
 			apply()
@@ -236,9 +197,7 @@ func main() {
 	tray.SetTemplateIcon(trayIcon)
 	tray.SetMenu(menu)
 
-	// 裏で動く処理を持つプラグイン（アプリ一覧づくり、クリップボードの監視など）を始める。
-	// プラグインが「候補が変わった」と知らせてきたら、画面にも伝える。
-	native.DisableAppNap() // 裏にいる間も一定間隔で確認を続ける
+	native.DisableAppNap()
 	backend.Start(app.Context(), host, func(pluginID string) {
 		app.Event.Emit("changed", pluginID)
 	})

@@ -1,12 +1,3 @@
-// Package clipboard はクリップボード履歴のプラグイン。
-//
-//	store.go    履歴（テキストと画像）の保存、件数と期間の上限
-//	watcher.go  クリップボードの監視
-//	thumb.go    一覧に出す縮小画像
-//	plugin.go   ランチャーとの接続（検索・コピー・プレビュー・設定）
-//
-// macOS のペーストボードには Pasteboard インターフェース越しに触るので、
-// このパッケージ自体は純粋な Go でテストできる。
 package clipboard
 
 import (
@@ -27,7 +18,6 @@ import (
 	"unicode/utf8"
 )
 
-// Kind は履歴1件の種類。
 type Kind string
 
 const (
@@ -35,7 +25,6 @@ const (
 	KindImage Kind = "image"
 )
 
-// Entry は履歴1件。画像の本体は images/<ID>.png に置き、ここには寸法だけを持つ。
 type Entry struct {
 	ID     string    `json:"id"`
 	Kind   Kind      `json:"kind"`
@@ -44,25 +33,23 @@ type Entry struct {
 	Height int       `json:"height,omitempty"`
 	Bytes  int       `json:"bytes"`
 	Hash   string    `json:"hash"`
-	App    string    `json:"app,omitempty"` // コピーした時に最前面だったアプリ
+	App    string    `json:"app,omitempty"`
 	Time   time.Time `json:"time"`
 }
 
-// Limits は履歴をどこまで残すか。設定画面から変えられる。
 type Limits struct {
-	MaxEntries int           // 残す件数。超えた分は古いものから消す
-	MaxAge     time.Duration // 最後にコピーしてからこの時間を過ぎたものは消す。0 なら期限なし
+	MaxEntries int
+	MaxAge     time.Duration
 }
 
-// Options は Store の設定。0 の項目は既定値になる。
 type Options struct {
-	MaxEntries    int           // 残す件数（既定 200）。あとから SetLimits で変えられる
-	MaxAge        time.Duration // 残す期間（既定は期限なし）。あとから SetLimits で変えられる
-	MaxTextBytes  int           // これより大きいテキストは記録しない（既定 1 MiB）
-	MaxImageBytes int           // これより大きい画像(PNG)は記録しない（既定 32 MiB）
-	ThumbSide     int           // サムネイルの長辺ピクセル（既定 240）
+	MaxEntries    int
+	MaxAge        time.Duration
+	MaxTextBytes  int
+	MaxImageBytes int
+	ThumbSide     int
 
-	Now func() time.Time // 現在時刻（テストで時計を進めるためのもの。nil なら time.Now）
+	Now func() time.Time
 }
 
 func (o *Options) fill() {
@@ -83,28 +70,20 @@ func (o *Options) fill() {
 	}
 }
 
-// maxThumbPixels を超える画像はサムネイルを作らない（展開時のメモリを抑えるため）。
 const maxThumbPixels = 50_000_000
 
-// Store は履歴をディスクに保存する。
-//
-//	<dir>/history.json   一覧（新しい順）
-//	<dir>/images/<id>.png  画像本体
-//	<dir>/thumbs/<id>.png  一覧表示用の縮小画像
 type Store struct {
 	dir  string
 	opts Options
 
 	mu      sync.Mutex
-	entries []Entry // 新しい順
+	entries []Entry
 	limits  Limits
 }
 
-// Open は dir を作成（なければ）して履歴を読み込む。
 func Open(dir string, opts Options) (*Store, error) {
 	opts.fill()
 	s := &Store{dir: dir, opts: opts, limits: Limits{MaxEntries: opts.MaxEntries, MaxAge: opts.MaxAge}}
-	// クリップボードには機密が混ざりうるので本人だけが読める権限にする。
 	for _, d := range []string{dir, s.imageDir(), s.thumbDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -117,12 +96,10 @@ func Open(dir string, opts Options) (*Store, error) {
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, &s.entries); err != nil {
-			// 壊れた一覧は退避して空から始める（起動できなくなるよりよい）。
 			_ = os.Rename(s.indexPath(), s.indexPath()+".broken")
 			s.entries = nil
 		}
 	}
-	// 前回の終了後に期限が切れたもの、設定より多いものを消す。
 	if s.applyLimitsLocked() > 0 {
 		s.saveLocked()
 	}
@@ -137,7 +114,6 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-// Dir は履歴の保存先のフォルダを返す。
 func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) indexPath() string { return filepath.Join(s.dir, "history.json") }
@@ -146,14 +122,10 @@ func (s *Store) thumbDir() string  { return filepath.Join(s.dir, "thumbs") }
 
 var idPattern = regexp.MustCompile(`^[a-z0-9]{1,40}$`)
 
-// ValidID は id がこのパッケージの発行する形式かどうかを返す。
-// URLから受け取ったidをファイル名に使う前のチェックに使う。
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
-// ImagePath は画像本体のパスを返す。
 func (s *Store) ImagePath(id string) string { return filepath.Join(s.imageDir(), id+".png") }
 
-// ThumbPath は縮小画像のパスを返す（大きすぎる画像などでは存在しないことがある）。
 func (s *Store) ThumbPath(id string) string { return filepath.Join(s.thumbDir(), id+".png") }
 
 func newID() string {
@@ -170,8 +142,6 @@ func hashOf(kind Kind, data []byte) string {
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
-// AddText はテキストを履歴の先頭に加える。空白だけ・大きすぎるものは記録しない。
-// 同じ内容が既にあれば、その1件を先頭に移すだけにする。
 func (s *Store) AddText(text, app string) bool {
 	if strings.TrimSpace(text) == "" || len(text) > s.opts.MaxTextBytes || !utf8.ValidString(text) {
 		return false
@@ -190,7 +160,6 @@ func (s *Store) AddText(text, app string) bool {
 	return true
 }
 
-// AddImage は PNG 画像を履歴の先頭に加える。
 func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	if len(pngData) == 0 || len(pngData) > s.opts.MaxImageBytes {
 		return false, nil
@@ -208,7 +177,6 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	}
 	s.mu.Unlock()
 
-	// ファイル書き出しと縮小は時間がかかることがあるのでロックの外で行う。
 	id := newID()
 	if err := os.WriteFile(s.ImagePath(id), pngData, 0o600); err != nil {
 		return false, err
@@ -228,7 +196,6 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	return true, nil
 }
 
-// bumpLocked は同じ内容の既存エントリがあれば先頭に移して true を返す。
 func (s *Store) bumpLocked(hash, app string) bool {
 	for i, e := range s.entries {
 		if e.Hash != hash {
@@ -252,8 +219,6 @@ func (s *Store) insertLocked(e Entry) {
 	s.saveLocked()
 }
 
-// split は entries（新しい順）を、上限 l のもとで残すものと消すものに分ける。
-// 期限は「最後にコピーした（または履歴から選び直した）時刻」から数える。
 func split(entries []Entry, l Limits, now time.Time) (keep, drop []Entry) {
 	for _, e := range entries {
 		expired := l.MaxAge > 0 && now.Sub(e.Time) > l.MaxAge
@@ -266,8 +231,6 @@ func split(entries []Entry, l Limits, now time.Time) (keep, drop []Entry) {
 	return keep, drop
 }
 
-// applyLimitsLocked は上限からはみ出した履歴を消し、消した件数を返す。
-// 一覧の保存（saveLocked）は呼び出し側で行う。
 func (s *Store) applyLimitsLocked() int {
 	keep, drop := split(s.entries, s.limits, s.now())
 	if len(drop) == 0 {
@@ -280,18 +243,12 @@ func (s *Store) applyLimitsLocked() int {
 	return len(drop)
 }
 
-// Limits は現在の上限を返す。
 func (s *Store) Limits() Limits {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.limits
 }
 
-// SetLimits は上限を l に変える。
-//
-// 変えると消える履歴がある場合、remove が false なら何も変えずに、消える件数だけを
-// 返す（applied は false）。画面で確認を取ってから remove を true にして呼び直す。
-// 消える履歴がなければ、remove に関係なくその場で変える。
 func (s *Store) SetLimits(l Limits, remove bool) (removes int, applied bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -312,7 +269,6 @@ func (s *Store) SetLimits(l Limits, remove bool) (removes int, applied bool) {
 	return len(drop), true
 }
 
-// Expire は期限を過ぎた履歴を消し、消した件数を返す。定期的に呼ぶ。
 func (s *Store) Expire() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -323,8 +279,6 @@ func (s *Store) Expire() int {
 	return n
 }
 
-// Usage は履歴の件数と、ディスク上で使っている大きさ（バイト）を返す。
-// 大きさは一覧のファイルと、画像・縮小画像のファイルの合計。
 func (s *Store) Usage() (entries int, bytes int64) {
 	s.mu.Lock()
 	entries = len(s.entries)
@@ -359,9 +313,6 @@ func (s *Store) saveLocked() {
 	_ = os.Rename(tmp, s.indexPath())
 }
 
-// removeOrphans は一覧に載っていない画像ファイルを消す
-// （画像を書いた直後に強制終了した場合などの残り）。
-// できたばかりのファイルは、起動済みの別プロセスが書いている最中かもしれないので残す。
 func (s *Store) removeOrphans() {
 	known := map[string]bool{}
 	for _, e := range s.entries {
@@ -379,8 +330,6 @@ func (s *Store) removeOrphans() {
 	}
 }
 
-// List は query を含む履歴を新しい順に最大 limit 件返す。
-// 画像は query が空のとき、またはコピー元アプリ名に一致するときに含める。
 func (s *Store) List(query string, limit int) []Entry {
 	q := strings.ToLower(strings.TrimSpace(query))
 	s.mu.Lock()
@@ -400,7 +349,6 @@ func (s *Store) List(query string, limit int) []Entry {
 	return out
 }
 
-// Get は id の1件を返す。
 func (s *Store) Get(id string) (Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -412,7 +360,6 @@ func (s *Store) Get(id string) (Entry, bool) {
 	return Entry{}, false
 }
 
-// Touch は id の1件を先頭に移す（履歴から再コピーしたとき用）。
 func (s *Store) Touch(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -424,7 +371,6 @@ func (s *Store) Touch(id string) {
 	}
 }
 
-// Delete は id の1件を消す。
 func (s *Store) Delete(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -439,7 +385,6 @@ func (s *Store) Delete(id string) bool {
 	return false
 }
 
-// Clear は履歴をすべて消す。
 func (s *Store) Clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -450,7 +395,6 @@ func (s *Store) Clear() {
 	s.saveLocked()
 }
 
-// Len は履歴の件数を返す。
 func (s *Store) Len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

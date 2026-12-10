@@ -26,12 +26,12 @@ func TestConverters(t *testing.T) {
 		{"base64-encode", "日本語", "5pel5pys6Kqe"},
 		{"base64-encode", "", ""},
 		{"base64-decode", "aGVsbG8=", "hello"},
-		{"base64-decode", "aGVsbG8", "hello"},                        // 末尾の = がなくてもよい
-		{"base64-decode", "  aGVs\nbG8=\r\n", "hello"},               // 途中の改行や空白は無視
-		{"base64-decode", "5pel5pys6Kqe", "日本語"},                     //
-		{"base64-decode", "Pz8-Pg", "??>>"},                          // URL 用の書き方（- と _）
-		{"base64-decode", "Pz8+Pg==", "??>>"},                        //
-		{"base64-decode", "eyJhbGciOiJIUzI1NiJ9", `{"alg":"HS256"}`}, // JWT のヘッダー
+		{"base64-decode", "aGVsbG8", "hello"},
+		{"base64-decode", "  aGVs\nbG8=\r\n", "hello"},
+		{"base64-decode", "5pel5pys6Kqe", "日本語"},
+		{"base64-decode", "Pz8-Pg", "??>>"},
+		{"base64-decode", "Pz8+Pg==", "??>>"},
+		{"base64-decode", "eyJhbGciOiJIUzI1NiJ9", `{"alg":"HS256"}`},
 
 		{"url-encode", "a b&c=d/e?f", "a%20b%26c%3Dd%2Fe%3Ff"},
 		{"url-encode", "日本語", "%E6%97%A5%E6%9C%AC%E8%AA%9E"},
@@ -43,7 +43,7 @@ func TestConverters(t *testing.T) {
 		{"url-decode", "already plain", "already plain"},
 
 		{"html-escape", `<a href="x">Tom & 'Jerry'</a>`, "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;"},
-		{"html-escape", "&amp; は & のこと", "&amp;amp; は &amp; のこと"}, // すでにエスケープ済みの & も、もう一度書き換える
+		{"html-escape", "&amp; は & のこと", "&amp;amp; は &amp; のこと"},
 		{"html-unescape", "&lt;p&gt;Tom &amp; Jerry&nbsp;&copy; &#12354;&#x3044;&lt;/p&gt;", "<p>Tom & Jerry\u00a0© あい</p>"},
 		{"html-unescape", "no entities", "no entities"},
 
@@ -53,21 +53,21 @@ func TestConverters(t *testing.T) {
 		{"unicode-unescape", `abc \u3042\u65E5\u672c`, "abc あ日本"},
 		{"unicode-unescape", `\ud83d\ude00 \U0001F600`, "😀 😀"},
 		{"unicode-unescape", `{"name":"\u592a\u90ce","n":1}`, `{"name":"太郎","n":1}`},
-		{"unicode-unescape", `\u304`, `\u304`}, // 桁が足りないものは、そのまま残す
+		{"unicode-unescape", `\u304`, `\u304`},
 		{"unicode-unescape", `\uzzzz \x41 C:\users`, `\uzzzz \x41 C:\users`},
-		{"unicode-unescape", `\ud83d!`, `\ud83d!`}, // 片方だけのサロゲートも、そのまま残す
+		{"unicode-unescape", `\ud83d!`, `\ud83d!`},
 		{"unicode-unescape", `\ude00\ud83d`, `\ude00\ud83d`},
-		{"unicode-unescape", `\U99999999`, `\U99999999`}, // 文字の範囲外
+		{"unicode-unescape", `\U99999999`, `\U99999999`},
 
 		{"csv-tsv", "a,b,c\n1,2,3\n", "a\tb\tc\n1\t2\t3"},
 		{"csv-tsv", "a,b,c\r\n1,2,3\r\n", "a\tb\tc\n1\t2\t3"},
 		{"csv-tsv", `name,note` + "\n" + `"Smith, John","said ""hi"""`, "name\tnote\nSmith, John\tsaid \"hi\""},
-		{"csv-tsv", "id,memo\n1,\"line1\nline2\"\n2,\"tab\there\"", "id\tmemo\n1\tline1 line2\n2\ttab here"}, // セルの中の改行・タブは空白に
-		{"csv-tsv", "\uFEFF名前,年齢\n太郎,20", "名前\t年齢\n太郎\t20"},                                                  // BOM は捨てる
-		{"csv-tsv", "a,b\n1\n1,2,3", "a\tb\n1\n1\t2\t3"},                                                     // 列の数がそろっていなくてもよい
-		{"csv-tsv", "a,,c\n,,", "a\t\tc\n\t\t"},                                                              // 空のセル
+		{"csv-tsv", "id,memo\n1,\"line1\nline2\"\n2,\"tab\there\"", "id\tmemo\n1\tline1 line2\n2\ttab here"},
+		{"csv-tsv", "\uFEFF名前,年齢\n太郎,20", "名前\t年齢\n太郎\t20"},
+		{"csv-tsv", "a,b\n1\n1,2,3", "a\tb\n1\n1\t2\t3"},
+		{"csv-tsv", "a,,c\n,,", "a\t\tc\n\t\t"},
 		{"csv-tsv", "single", "single"},
-		{"csv-tsv", `a,b"c,d`, "a\tb\"c\td"}, // 引用符の使い方がおかしくても読む
+		{"csv-tsv", `a,b"c,d`, "a\tb\"c\td"},
 	}
 	for _, c := range cases {
 		got, err := byID(t, c.id).Convert(c.in)
@@ -81,13 +81,13 @@ func TestConverters(t *testing.T) {
 		{"base64-decode", "abc$", "Base64 として読めません"},
 		{"base64-decode", "a", "Base64 として読めません"},
 		{"base64-decode", "   ", "Base64 として読めません"},
-		{"base64-decode", "aGVs bG8=", "Base64 として読めません"},     // 途中の空白は認めない（普通の文章を誤って読まないように）
-		{"base64-decode", "hello world", "Base64 として読めません"},   //
-		{"base64-decode", "/9j/4AAQSkZJRg==", "中身が文字ではありません"}, // JPEG の先頭
-		{"base64-decode", "helloworld", "中身が文字ではありません"},       // 英単語は Base64 の文字だけでできている
+		{"base64-decode", "aGVs bG8=", "Base64 として読めません"},
+		{"base64-decode", "hello world", "Base64 として読めません"},
+		{"base64-decode", "/9j/4AAQSkZJRg==", "中身が文字ではありません"},
+		{"base64-decode", "helloworld", "中身が文字ではありません"},
 		{"url-decode", "100%", "URL エンコードとして読めません"},
 		{"url-decode", "%zz", "URL エンコードとして読めません"},
-		{"url-decode", "%93%FA%96%7B", "文字になりません"}, // Shift_JIS の「日本」
+		{"url-decode", "%93%FA%96%7B", "文字になりません"},
 		{"csv-tsv", "", "CSV の行がありません"},
 		{"csv-tsv", "\n\n", "CSV の行がありません"},
 	}
@@ -98,13 +98,12 @@ func TestConverters(t *testing.T) {
 		}
 	}
 
-	// エンコードしてデコードすると元に戻る。
 	samples := []string{"", "hello", "a b+c&d=e/f?g#h%i", "日本語 と emoji 😀", "<tag attr=\"v\">'&'</tag>", "line1\nline2\ttab", `back\slash`}
 	pairs := [][2]string{{"base64-encode", "base64-decode"}, {"url-encode", "url-decode"}, {"html-escape", "html-unescape"}, {"unicode-escape", "unicode-unescape"}}
 	for _, pair := range pairs {
 		for _, sample := range samples {
 			if pair[0] == "base64-encode" && sample == "" {
-				continue // 空の Base64 は「読めない」扱い
+				continue
 			}
 			encoded, _ := byID(t, pair[0]).Convert(sample)
 			decoded, err := byID(t, pair[1]).Convert(encoded)
@@ -131,7 +130,6 @@ func TestTableSize(t *testing.T) {
 	}
 }
 
-// 変換の一覧に、書き間違いがないこと。
 func TestConverterTable(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range converters {
@@ -195,13 +193,13 @@ func TestSearchByName(t *testing.T) {
 	}{
 		{"base64", all[0:2]},
 		{"Base64", all[0:2]},
-		{"ｂａｓｅ６４", all[0:2]}, // 全角でも
+		{"ｂａｓｅ６４", all[0:2]},
 		{"b64", all[0:2]},
 		{"bas", all[0:2]},
 		{"url", all[2:4]},
 		{"html", all[4:6]},
 		{"unicode", all[6:8]},
-		{"ゆにこーど", all[6:8]}, // ひらがなでも
+		{"ゆにこーど", all[6:8]},
 		{"csv", all[8:]},
 		{"tsv", all[8:]},
 		{"csv2tsv", all[8:]},
@@ -214,21 +212,18 @@ func TestSearchByName(t *testing.T) {
 		{"デコード", []string{all[1], all[3], all[5], all[7]}},
 		{"エスケープ", []string{all[4], all[6]}},
 		{"アンエスケープ", []string{all[5], all[7]}},
-		// 語を並べると絞り込める（順番は問わない）
 		{"base64 encode", all[0:1]},
 		{"デコード url", all[3:4]},
 		{"  url   dec  ", all[3:4]},
-		// 当たらない
 		{"", nil},
 		{"   ", nil},
 		{"safari", nil},
 		{"b", nil},
-		{"ba", nil}, // 英数字は3文字から（アプリ名を打つ途中で出てこないように）
+		{"ba", nil},
 		{"変", nil},
 		{"base65", nil},
 		{"64", nil},
 	}
-	// 表にあとから変換を足してもこのテストを直さなくて済むよう、ここに挙げた変換だけを見る。
 	known := func(titles []string) []string {
 		var out []string
 		for _, title := range titles {
@@ -245,7 +240,6 @@ func TestSearchByName(t *testing.T) {
 			t.Errorf("Search(%q) = %v, want %v", c.query, got, c.want)
 		}
 	}
-	// 「変換」と打つと、表にある変換が全部、表の順に出る（あとから足した変換も、何も書かなくても出る）。
 	var everything []string
 	for _, c := range converters {
 		everything = append(everything, c.Name)
@@ -253,16 +247,15 @@ func TestSearchByName(t *testing.T) {
 	if got := known(everything); !reflect.DeepEqual(got, all) {
 		t.Errorf("converters = %v, want %v (in this order)", got, all)
 	}
-	for _, q := range []string{"変換", "へんかん", "へん", "ヘンカン"} { // かな漢字変換の前の「へんかん」でも
+	for _, q := range []string{"変換", "へんかん", "へん", "ヘンカン"} {
 		if got := titles(f.Search(q)); !reflect.DeepEqual(got, everything) {
 			t.Errorf("Search(%q) = %v, want every converter", q, got)
 		}
 	}
-	if got := known(titles(f.Search("変換 base64"))); !reflect.DeepEqual(got, all[0:2]) { // ほかの語と並べてもよい
+	if got := known(titles(f.Search("変換 base64"))); !reflect.DeepEqual(got, all[0:2]) {
 		t.Errorf("Search(変換 base64) = %v", got)
 	}
 
-	// 表に1つ足すと（README の「変換を足す」の形）、名前・検索語・「変換」のどれでも出る。
 	added := Converter{ID: "test-reverse", Name: "テスト用 さかさま", Keywords: []string{"reverse"}, Convert: func(s string) (string, error) {
 		runes := []rune(s)
 		for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
@@ -288,7 +281,6 @@ func TestSearchByName(t *testing.T) {
 		t.Errorf("Run(added converter): err=%v clipboard=%q", err, extended.clipboard)
 	}
 
-	// 当たらない入力では、クリップボードを読みに行かない（1文字打つたびに呼ばれるので）。
 	f.reads = 0
 	for _, q := range []string{"", "safari", "ba", "1+1", "s", "sa", "saf"} {
 		f.Search(q)
@@ -313,7 +305,6 @@ func TestSearchShowsResultOfClipboard(t *testing.T) {
 		t.Errorf("the clipboard was read %d times for one search, want 1", f.reads)
 	}
 
-	// CSV は、結果の冒頭ではなく表の大きさを出す。長い結果は1行に縮める。
 	f.clipboard = "a,b,c\n1,2,3\n4,5,6"
 	if got := f.Search("csv")[0].Subtitle; got != "クリップボード → 3 列 × 3 行" {
 		t.Errorf("csv subtitle = %q", got)
@@ -323,7 +314,6 @@ func TestSearchShowsResultOfClipboard(t *testing.T) {
 		t.Errorf("long subtitle = %q", got)
 	}
 
-	// クリップボードに文字がない（空・画像・パスワードなど）。
 	f.clipboard = ""
 	if got := f.Search("base64")[0].Subtitle; got != "クリップボードに文字がありません" {
 		t.Errorf("subtitle without text = %q", got)
@@ -333,7 +323,6 @@ func TestSearchShowsResultOfClipboard(t *testing.T) {
 		t.Errorf("subtitle for unreadable content = %q", got)
 	}
 
-	// 大きな内容は、一覧を出す段階では変換しない。
 	f.readable = true
 	f.clipboard = strings.Repeat("x", maxPreview+1)
 	if got := f.Search("base64")[0].Subtitle; got != "クリップボードの 256 KB を変換します" {
@@ -349,7 +338,6 @@ func TestSearchWithTypedText(t *testing.T) {
 	f := newFixture()
 	f.clipboard = "from clipboard"
 
-	// 名前のあとに文字を続けると、クリップボードではなくその文字を変換する。
 	items := f.Search("b64 Hello  World")
 	want := []plugins.Item{
 		{ID: "base64-encode\nHello  World", Title: "Base64 エンコード", Subtitle: "→ SGVsbG8gIFdvcmxk", Glyph: glyph},
@@ -365,9 +353,8 @@ func TestSearchWithTypedText(t *testing.T) {
 	cases := []struct{ query, id, subtitle string }{
 		{"url https://example.com/a b?q=日本", "url-encode\nhttps://example.com/a b?q=日本", "→ https%3A%2F%2Fexample.com%2Fa%20b%3Fq%3D%E6%97%A5%E6%9C%AC"},
 		{"  base64   aGVsbG8=  ", "base64-encode\naGVsbG8=", "→ YUdWc2JHOD0="},
-		{"ｂ６４　ＡＢＣ", "base64-encode\nＡＢＣ", "→ 77yh77yi77yj"}, // 変換する文字は、打たれたとおり（全角のまま）
+		{"ｂ６４　ＡＢＣ", "base64-encode\nＡＢＣ", "→ 77yh77yi77yj"},
 		{"unicode あ", "unicode-escape\nあ", `→ \u3042`},
-		// 2語目が別の変換の名前でも、両方に当たる変換がなければ「変換する文字」として扱う
 		{"b64 url", "base64-encode\nurl", "→ dXJs"},
 	}
 	for _, c := range cases {
@@ -376,7 +363,6 @@ func TestSearchWithTypedText(t *testing.T) {
 			t.Errorf("Search(%q)[0] = %+v, want id %q subtitle %q", c.query, items, c.id, c.subtitle)
 		}
 	}
-	// 最初の語がどの変換にも当たらなければ、何も出さない。
 	for _, q := range []string{"visual studio", "hello base64x", "ba hello"} {
 		if items := f.Search(q); items != nil {
 			t.Errorf("Search(%q) = %+v, want nil", q, items)
@@ -387,7 +373,6 @@ func TestSearchWithTypedText(t *testing.T) {
 func TestRun(t *testing.T) {
 	f := newFixture()
 
-	// クリップボードの中身を変換して、クリップボードに戻す。
 	f.clipboard = "name,age\n太郎,20"
 	if err := f.Run("csv-tsv"); err != nil {
 		t.Fatal(err)
@@ -402,13 +387,11 @@ func TestRun(t *testing.T) {
 		t.Errorf("after encode and decode: %q, %v", f.clipboard, err)
 	}
 
-	// 打った文字を変換する（Search が返した ID をそのまま渡す）。
 	id := f.Search("b64 Hello  World")[0].ID
 	if err := f.Run(id); err != nil || f.clipboard != "SGVsbG8gIFdvcmxk" {
 		t.Errorf("typed text: %q, %v", f.clipboard, err)
 	}
 
-	// 変換できないときは理由を返し、クリップボードは変えない。
 	f.clipboard = "not base64!"
 	failures := []struct{ id, want string }{
 		{"base64-decode", "Base64 として読めません。"},
@@ -430,12 +413,10 @@ func TestRun(t *testing.T) {
 	if err := f.Run("base64-encode"); err == nil || !strings.Contains(err.Error(), "大きすぎて") || len(f.clipboard) != maxInput+1 {
 		t.Errorf("Run with a huge clipboard = %v", err)
 	}
-	// 大きめの内容（一覧では変換を省く大きさ）も、実行すれば変換する。
 	f.clipboard = strings.Repeat("a,b\n", maxPreview/4+1)
 	if err := f.Run("csv-tsv"); err != nil || !strings.HasPrefix(f.clipboard, "a\tb\na\tb\n") {
 		t.Errorf("Run with a large clipboard: %v", err)
 	}
-	// 書き込みの失敗はそのまま返す。
 	f.clipboard, f.writeErr = "x", errors.New("クリップボードに書き込めませんでした。")
 	if err := f.Run("base64-encode"); err != f.writeErr {
 		t.Errorf("Run = %v, want the write error", err)

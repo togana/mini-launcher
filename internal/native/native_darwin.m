@@ -6,16 +6,6 @@
 
 #include "native_darwin.h"
 
-// cgo からは ARC 有効（-fobjc-arc）でコンパイルされる。
-// 万一 ARC なしでコンパイルされてもリークしないようにしておく。
-#if __has_feature(objc_arc)
-#define ML_RETAIN(x) (x)
-#define ML_RELEASE(x)
-#else
-#define ML_RETAIN(x) [(x) retain]
-#define ML_RELEASE(x) [(x) release]
-#endif
-
 // Go のゴルーチンが動くスレッドには autorelease pool がないので、
 // 各関数の中で @autoreleasepool を張る。
 
@@ -40,7 +30,6 @@ static void *ml_copy_data(NSData *data, size_t *out_len) {
     return buf;
 }
 
-// 画像として扱うペーストボードの型。PNG 以外は読み出し時に PNG へ変換する。
 static NSArray<NSString *> *ml_image_types(void) {
     return @[
         NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg", @"com.compuserve.gif",
@@ -70,7 +59,6 @@ long ml_pb_change_count(void) {
     }
 }
 
-// 型の一覧だけを見る（中身は読まない）。
 void ml_pb_get_info(ml_pb_info *out) {
     memset(out, 0, sizeof(*out));
     @autoreleasepool {
@@ -91,8 +79,6 @@ char *ml_pb_read_string(void) {
     }
 }
 
-// 画像を PNG で返す。PNG がそのまま載っていればそれを、
-// なければ TIFF など他の形式を PNG に変換して返す。
 void *ml_pb_read_png(size_t *out_len) {
     *out_len = 0;
     @autoreleasepool {
@@ -119,7 +105,6 @@ void *ml_pb_read_png(size_t *out_len) {
     }
 }
 
-// Finder でコピーしたファイルのパスを改行区切りで返す。
 char *ml_pb_read_file_paths(void) {
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
@@ -178,7 +163,6 @@ char *ml_frontmost_app_name(void) {
     }
 }
 
-// Finder に表示される名前（システムの言語に合わせたもの。例: Notes.app → メモ）。
 char *ml_display_name(const char *path) {
     @autoreleasepool {
         NSString *p = path != NULL ? [NSString stringWithUTF8String:path] : nil;
@@ -190,7 +174,6 @@ char *ml_display_name(const char *path) {
     }
 }
 
-// アプリのアイコンを pixels × pixels の PNG にして返す。
 void *ml_icon_png(const char *path, int pixels, size_t *out_len) {
     *out_len = 0;
     @autoreleasepool {
@@ -235,7 +218,6 @@ void *ml_icon_png(const char *path, int pixels, size_t *out_len) {
             NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             buf = ml_copy_data(png, out_len);
         }
-        ML_RELEASE(rep);
         return buf;
     }
 }
@@ -249,16 +231,15 @@ void ml_disable_app_nap(void) {
     static id activity = nil;
     @autoreleasepool {
         if (activity == nil) {
-            activity = ML_RETAIN([[NSProcessInfo processInfo]
+            activity = [[NSProcessInfo processInfo]
                 beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
-                                  reason:@"watching the clipboard"]);
+                                  reason:@"watching the clipboard"];
         }
     }
 }
 
 #pragma mark - window
 
-// マウスカーソルがあるディスプレイの ID（CGDirectDisplayID）。見つからなければ 0。
 uint32_t ml_mouse_display_id(void) {
     @autoreleasepool {
         NSPoint mouse = [NSEvent mouseLocation];
@@ -288,8 +269,6 @@ static NSView *ml_find_view(NSView *view, Class cls) {
     return nil;
 }
 
-// ウィンドウ内の WKWebView をキー入力の受け手（first responder）にする。
-// ホットキーで呼び出した直後、クリックしなくても文字を打てるようにするため。
 void ml_focus_webview(void *ns_window) {
     if (ns_window == NULL) {
         return;
@@ -306,7 +285,7 @@ void ml_focus_webview(void *ns_window) {
         }
         NSResponder *first = window.firstResponder;
         if ([first isKindOfClass:[NSView class]] && [(NSView *)first isDescendantOf:webview]) {
-            return; // すでに WebView 側にフォーカスがある
+            return;
         }
         [window makeFirstResponder:webview];
     }

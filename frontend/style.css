@@ -1,24 +1,19 @@
-/*
- * 色と寸法はここの変数にまとめている。
- * アクセント色（--accent）は「いまどこにいるか」を示す場所だけに使う:
- * 入力カーソル、選択行の左端の線、モードのアイコン。
- */
 :root {
   color-scheme: light dark;
 
-  --surface: #f7f7f8;   /* ウィンドウの地 */
-  --raised: #ffffff;    /* 一段上の面（モード切り替えの選択側、プレビューの画像の下地） */
-  --ink: #1b1c1f;       /* 本文 */
-  --ink-2: #55575d;     /* 補足 */
-  --ink-3: #606369;     /* さらに控えめな補足（選択行の上でも読める濃さ） */
+  --surface: #f7f7f8;
+  --raised: #ffffff;
+  --ink: #1b1c1f;
+  --ink-2: #55575d;
+  --ink-3: #606369;
   --hairline: rgba(0, 0, 0, 0.1);
-  --select: rgba(0, 0, 0, 0.07); /* 選択行の地 */
+  --select: rgba(0, 0, 0, 0.07);
   --accent: #007d9c;
 
-  --row: 44px;          /* 一覧1行の高さ。440px のウィンドウにちょうど8行入る */
-  --gutter: 16px;       /* 左右の余白 */
-  --icon: 32px;         /* アイコン列の幅 */
-  --gap: 12px;          /* アイコンと文字の間 */
+  --row: 44px;
+  --gutter: 16px;
+  --icon: 32px;
+  --gap: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -51,8 +46,6 @@ body {
   cursor: default;
 }
 
-/* ---- 検索欄 ---- */
-
 .search {
   display: flex;
   align-items: center;
@@ -70,7 +63,6 @@ body {
   color: var(--accent);
 }
 
-/* 入力文字の左端は、下に並ぶ名前の左端とそろう */
 #query {
   flex: 1;
   min-width: 0;
@@ -86,7 +78,6 @@ body {
 }
 #query::placeholder { color: var(--ink-3); }
 
-/* 設定画面の見出し。検索欄と同じ位置・同じ大きさに置く */
 #title {
   display: none;
   flex: 1;
@@ -123,7 +114,6 @@ body[data-mode="settings"] #title { display: block; }
 }
 .modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* 設定を開くボタン。モード切り替えのすぐ右に置く */
 .tool {
   flex: none;
   display: grid;
@@ -142,16 +132,13 @@ body[data-mode="settings"] #title { display: block; }
 .tool[aria-pressed="true"] { background: var(--select); color: var(--ink); }
 .tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* ---- 一覧とプレビュー ---- */
-
 main {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr); /* 中身が長くても main の高さを超えない（各欄の中でスクロールする） */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
-/* プレビューつきのビュー（クリップボード履歴など）は、左に一覧、右に中身 */
 body[data-preview="true"] main { grid-template-columns: 300px minmax(0, 1fr); }
 
 #list {
@@ -223,7 +210,6 @@ body[data-preview="true"] main { grid-template-columns: 300px minmax(0, 1fr); }
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
-/* プレビューつきのビューの行は「名前」ではなく中身の冒頭なので、本文の書体で出す */
 body[data-preview="true"] .row .name { font-weight: 400; font-size: 13px; }
 
 #preview { display: none; }
@@ -237,7 +223,6 @@ body[data-preview="true"] #preview {
 
 #preview-body { min-height: 0; overflow: auto; }
 
-/* コピーした文字はコードであることも多いので、桁がそろう等幅で見せる */
 #preview-body pre {
   margin: 0;
   padding: 14px var(--gutter);
@@ -245,7 +230,6 @@ body[data-preview="true"] #preview {
   overflow-wrap: anywhere;
   font: 12px/1.6 ui-monospace, "SF Mono", Menlo, "Noto Sans Mono CJK JP", monospace;
   tab-size: 4;
-  /* 一部だけを選んで ⌘C でコピーできるように、プレビューの文字だけは選択できる */
   -webkit-user-select: text;
   user-select: text;
   cursor: text;
@@ -282,8 +266,6 @@ body[data-preview="true"] #preview {
 #meta-source { overflow: hidden; text-overflow: ellipsis; }
 #meta-size { flex: none; font-variant-numeric: tabular-nums; }
 
-/* ---- 設定画面 ---- */
-
 #settings { display: none; }
 body[data-mode="settings"] #list,
 body[data-mode="settings"] #empty { display: none; }
@@ -300,14 +282,12 @@ body[data-mode="settings"] #settings {
   outline: 0;
 }
 
-/* ショートカットの2行と、履歴の2行のあいだの区切り。線は文字の左端から引く */
 #settings-list .divider {
   height: 1px;
   margin: 6px var(--gutter) 6px calc(var(--gutter) + var(--icon) + var(--gap));
   background: var(--hairline);
 }
 
-/* 行の右側: いまの値 */
 .row .value {
   flex: none;
   display: flex;
@@ -330,7 +310,6 @@ body[data-mode="settings"] #settings {
   font-size: 13px;
 }
 
-/* キーの入力待ち。いま入力を受けている場所なので、入力カーソルと同じ色の枠で示す */
 .value.recording {
   height: 32px;
   padding: 0 10px;
@@ -338,7 +317,6 @@ body[data-mode="settings"] #settings {
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
-/* 件数・期間: 値の左右に ‹ › を置く（← → で変えられる項目の目印）。選択中の行でだけ濃くする */
 .value .amount { min-width: 58px; text-align: center; }
 .value .step {
   display: grid;
@@ -357,7 +335,6 @@ body[data-mode="settings"] #settings {
 .row[aria-selected="true"] .step:hover { background: var(--select); color: var(--ink); }
 .row .value .step:disabled { opacity: 0.25; background: none; }
 
-/* 履歴が消える変更の確認待ち */
 .value.pending .amount { font-weight: 600; }
 .value .confirm {
   height: 24px;
@@ -373,7 +350,6 @@ body[data-mode="settings"] #settings {
   cursor: default;
 }
 
-/* 選択中の項目の説明。文字の左端を項目名にそろえる */
 #settings-note {
   min-height: 0;
   margin: 0;
@@ -386,7 +362,6 @@ body[data-mode="settings"] #settings {
 }
 #settings-note[data-tone="warn"] { color: var(--ink); font-weight: 500; }
 
-/* いま保存している量と保存先。履歴のプレビュー下の欄と同じ体裁 */
 #settings-usage {
   display: flex;
   justify-content: space-between;
@@ -401,7 +376,6 @@ body[data-mode="settings"] #settings {
 #usage-amount { flex: none; font-variant-numeric: tabular-nums; }
 #usage-dir { overflow: hidden; text-overflow: ellipsis; }
 
-/* 一覧が空のときの案内。一覧とプレビューの上に重ねる */
 #empty {
   position: absolute;
   inset: 0;
@@ -417,8 +391,6 @@ body[data-mode="settings"] #settings {
   white-space: pre-line;
 }
 #empty[hidden] { display: none; }
-
-/* ---- 下端のキー案内 ---- */
 
 #hints {
   display: flex;

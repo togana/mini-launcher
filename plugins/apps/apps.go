@@ -1,6 +1,3 @@
-// Package apps はインストール済みアプリの一覧づくりと検索を担当する。
-// macOS固有の処理（ローカライズされた表示名の取得）は関数として外から受け取るので、
-// このパッケージ自体は純粋なGoでテストできる。
 package apps
 
 import (
@@ -13,17 +10,15 @@ import (
 	"time"
 )
 
-// App は1つのアプリ。
 type App struct {
-	Name string // 表示名（システムの言語に合わせた名前。例: メモ）
-	File string // バンドルのファイル名から .app を除いたもの（例: Notes）
-	Path string // 例: /System/Applications/Notes.app
+	Name string
+	File string
+	Path string
 
 	normName, normFile   string
 	wordsName, wordsFile []string
 }
 
-// DefaultRoots はアプリを探す場所の既定値。
 func DefaultRoots() []string {
 	roots := []string{
 		"/Applications",
@@ -37,7 +32,6 @@ func DefaultRoots() []string {
 	return roots
 }
 
-// Index はアプリ一覧と起動回数を持つ。
 type Index struct {
 	roots       []string
 	usageFile   string
@@ -50,8 +44,6 @@ type Index struct {
 	scannedAt time.Time
 }
 
-// NewIndex は Index を作る。displayName が nil か空文字を返す場合はファイル名を使う。
-// usageFile が空なら起動回数は保存しない。最初の Rescan は呼び出し側で行う。
 func NewIndex(roots []string, usageFile string, displayName func(string) string) *Index {
 	ix := &Index{
 		roots:       roots,
@@ -71,11 +63,8 @@ func NewIndex(roots []string, usageFile string, displayName func(string) string)
 	return ix
 }
 
-// maxDepth は各ルートから何階層下のフォルダまで探すか。
-// /Applications/Utilities や /Applications/Adobe XXX/ の中まで届けば十分。
 const maxDepth = 2
 
-// Rescan はディスクを走査して一覧を作り直す。
 func (ix *Index) Rescan() {
 	var paths []string
 	seenDirs := map[string]bool{}
@@ -117,7 +106,6 @@ func (ix *Index) Rescan() {
 	ix.mu.Unlock()
 }
 
-// RescanIfStale は前回の走査から maxAge 以上たっていれば走査し直す。
 func (ix *Index) RescanIfStale(maxAge time.Duration) {
 	ix.mu.RLock()
 	stale := time.Since(ix.scannedAt) >= maxAge
@@ -128,7 +116,6 @@ func (ix *Index) RescanIfStale(maxAge time.Duration) {
 }
 
 func scanDir(dir string, depth int, out *[]string, seenDirs map[string]bool) {
-	// シンボリックリンクで同じ場所を二度たどらないようにする。
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil || seenDirs[real] {
 		return
@@ -165,16 +152,11 @@ func scanDir(dir string, depth int, out *[]string, seenDirs map[string]bool) {
 	}
 }
 
-// Search は query に一致するアプリを良い順に最大 limit 件返す。
-// query が空なら、よく使う順（同数なら名前順）の一覧を返す。
 func (ix *Index) Search(query string, limit int) []App {
 	found, _ := ix.SearchRanked(query, limit)
 	return found
 }
 
-// SearchRanked は Search と同じ結果に加えて、そのうち先頭の何件が「しっかり当たった」ものかを返す
-// （名前や単語の先頭からの一致と、頭文字での一致）。残りは、名前の途中に含まれるだけ・文字が
-// 飛び飛びに含まれるだけの、弱い一致。
 func (ix *Index) SearchRanked(query string, limit int) (found []App, strong int) {
 	q := normalize(query)
 
@@ -189,7 +171,7 @@ func (ix *Index) SearchRanked(query string, limit int) (found []App, strong int)
 	hits := make([]hit, 0, len(ix.apps))
 	for i := range ix.apps {
 		a := &ix.apps[i]
-		t := tierExact // 空の検索語は全件
+		t := tierExact
 		if q != "" {
 			t = match(q, a.normName, a.wordsName)
 			if t2 := match(q, a.normFile, a.wordsFile); t2 > t {
@@ -221,27 +203,24 @@ func (ix *Index) SearchRanked(query string, limit int) (found []App, strong int)
 	for i, h := range hits {
 		found[i] = *h.app
 		if h.tier >= tierAcronym {
-			strong++ // 一致の強い順に並んでいるので、強いものは先頭に固まっている
+			strong++
 		}
 	}
 	return found, strong
 }
 
-// Contains は path が一覧にあるアプリかどうかを返す。
 func (ix *Index) Contains(path string) bool {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	return ix.byPath[path]
 }
 
-// Len は一覧の件数を返す。
 func (ix *Index) Len() int {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	return len(ix.apps)
 }
 
-// RecordLaunch は起動回数を1増やして保存する。
 func (ix *Index) RecordLaunch(path string) {
 	ix.mu.Lock()
 	ix.usage[path]++

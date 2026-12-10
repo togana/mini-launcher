@@ -49,7 +49,7 @@ func newPluginFixture(t *testing.T) *pluginFixture {
 		IconPNG: func(p string, px int) []byte {
 			f.iconReqs++
 			if strings.HasSuffix(p, "Safari.app") {
-				return nil // アイコンが取れないアプリ
+				return nil
 			}
 			var buf bytes.Buffer
 			png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, px, px)))
@@ -89,13 +89,11 @@ func TestPluginSearch(t *testing.T) {
 	if len(got) != 1 || got[0].Title != "メモ" || got[0].Subtitle != "Notes" || got[0].ID != filepath.Join(f.root, "Notes.app") {
 		t.Fatalf("Search(notes) = %+v", got)
 	}
-	// アイコンの URL からパスを正しく取り出せる（& や空白を含むパスでも）。
 	tools := f.Search("a&b")[0]
 	u, err := url.Parse(tools.Icon)
 	if err != nil || u.Path != "/plugin/apps/icon" || u.Query().Get("path") != tools.ID {
 		t.Errorf("icon URL %q does not round-trip to %q", tools.Icon, tools.ID)
 	}
-	// 表示名とファイル名が同じなら補足は出さない。
 	if safari := f.Search("safari")[0]; safari.Subtitle != "" {
 		t.Errorf("Safari subtitle = %q, want empty", safari.Subtitle)
 	}
@@ -103,15 +101,13 @@ func TestPluginSearch(t *testing.T) {
 		t.Errorf("Search(zzz) = %+v, want nothing", none)
 	}
 
-	// 名前の先頭や単語の先頭に当たったものは普通の候補、途中や飛び飛びに当たっただけのものには
-	// 「弱い」の印を付ける（ランチャーで、ほかの機能の候補より後ろに回る）。
 	for query, want := range map[string][]string{
 		"":      {"A&B Tools", "Safari", "メモ"},
 		"saf":   {"Safari"},
-		"tools": {"A&B Tools"},  // 単語の先頭
-		"ab":    {"A&B Tools"},  // 頭文字
-		"sfr":   {"Safari*"},    // 飛び飛び
-		"ol":    {"A&B Tools*"}, // 途中
+		"tools": {"A&B Tools"},
+		"ab":    {"A&B Tools"},
+		"sfr":   {"Safari*"},
+		"ol":    {"A&B Tools*"},
 		"a":     {"A&B Tools", "Safari*"},
 	} {
 		var got []string
@@ -132,7 +128,6 @@ func TestPluginRun(t *testing.T) {
 	f := newPluginFixture(t)
 	safari := filepath.Join(f.root, "Safari.app")
 
-	// 一覧にないパスは開かない。
 	if err := f.Run("/Applications/Evil.app"); err == nil || len(f.opened) != 0 {
 		t.Fatalf("Run of an unlisted path: err=%v opened=%v", err, f.opened)
 	}
@@ -147,7 +142,6 @@ func TestPluginRun(t *testing.T) {
 		t.Errorf("launched app is not ranked first: %+v", first)
 	}
 
-	// 起動に失敗したらエラーを返し、起動回数には数えない。
 	f.openErr = errors.New("起動できませんでした")
 	if err := f.Run(filepath.Join(f.root, "Notes.app")); err == nil {
 		t.Error("failed Run returned no error")
@@ -167,10 +161,8 @@ func get(t *testing.T, h http.Handler, target string) (int, string, []byte) {
 
 func TestPluginIcons(t *testing.T) {
 	f := newPluginFixture(t)
-	// 本体（internal/backend）が "/plugin/apps" を外してから渡してくるのと同じ形にする。
 	h := http.StripPrefix("/plugin/apps", f.Plugin)
 
-	// 2回目はキャッシュから返す。
 	notes := f.Search("notes")[0]
 	for i := 0; i < 2; i++ {
 		code, ctype, body := get(t, h, notes.Icon)
@@ -182,7 +174,6 @@ func TestPluginIcons(t *testing.T) {
 	if f.iconReqs != 1 {
 		t.Errorf("icon was generated %d times, want 1", f.iconReqs)
 	}
-	// アイコンが取れないアプリ・一覧にないパス・ほかの URL は 404。
 	for _, target := range []string{
 		f.Search("safari")[0].Icon,
 		"/plugin/apps/icon?path=" + url.QueryEscape("/etc/passwd"),
@@ -201,7 +192,6 @@ func TestPluginStart(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "Late.app"), 0o755)
 	p := New(Config{Roots: []string{root}, UsageFile: filepath.Join(t.TempDir(), "usage.json"), MaxResults: 10})
 
-	// 起動時に裏で一覧を作り、終わったら知らせる。
 	done := make(chan struct{})
 	p.Start(context.Background(), func() { close(done) })
 	select {

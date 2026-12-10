@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// limits は、プラグインが自分のセクションに使う構造体の例。
 type limits struct {
 	MaxEntries int `json:"maxEntries"`
 	KeepDays   int `json:"keepDays"`
@@ -29,7 +28,6 @@ func TestOpenWithoutFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	f := Open(path)
 
-	// 何も保存されていなければ、先に入れておいた既定値がそのまま残る。
 	got := limits{MaxEntries: 200}
 	f.Load("clipboard", &got)
 	shortcuts := map[string]string{"launcher": "Option+Space"}
@@ -50,17 +48,14 @@ func TestLoadIsTolerant(t *testing.T) {
 		{"full", `{"clipboard":{"maxEntries":500,"keepDays":30}}`, limits{500, 30}},
 		{"one field", `{"clipboard":{"keepDays":7}}`, limits{200, 7}},
 		{"other sections only", `{"shortcuts":{"launcher":"Cmd+Space"},"calc":{"digits":8}}`, limits{200, 0}},
-		// 型が違う項目は飛ばし、読める項目は使う。
 		{"wrong type in one field", `{"clipboard":{"maxEntries":"many","keepDays":14}}`, limits{200, 14}},
 		{"fraction", `{"clipboard":{"maxEntries":50.5,"keepDays":3}}`, limits{200, 3}},
 		{"section is not an object", `{"clipboard":7}`, limits{200, 0}},
 		{"section is null", `{"clipboard":null}`, limits{200, 0}},
-		// ファイル全体が読めなければ、何も保存されていないのと同じ。
 		{"broken", `{"clipboard":{"maxEntries":500`, limits{200, 0}},
 		{"empty", ``, limits{200, 0}},
 		{"null", `null`, limits{200, 0}},
 		{"array", `[1,2]`, limits{200, 0}},
-		// 範囲の確認はしない（使う側の仕事）。
 		{"out of range", `{"clipboard":{"maxEntries":-5,"keepDays":99999}}`, limits{-5, 99999}},
 	}
 	for _, c := range cases {
@@ -71,7 +66,6 @@ func TestLoadIsTolerant(t *testing.T) {
 		}
 	}
 
-	// map に読み込むときも、ファイルにないキーは残る。
 	shortcuts := map[string]string{"launcher": "Option+Space", "clipboard": "Ctrl+Option+V"}
 	Open(write(t, `{"shortcuts":{"launcher":"Cmd+Space","other":"Option+Z"}}`)).Load("shortcuts", &shortcuts)
 	want := map[string]string{"launcher": "Cmd+Space", "clipboard": "Ctrl+Option+V", "other": "Option+Z"}
@@ -81,7 +75,6 @@ func TestLoadIsTolerant(t *testing.T) {
 }
 
 func TestSaveAndReload(t *testing.T) {
-	// ほかのプラグインの設定や、知らないセクションが入っているファイルから始める。
 	path := write(t, `{"clipboard":{"maxEntries":500,"keepDays":30},"removed-plugin":{"x":[1,2,{"y":"z"}]}}`)
 	f := Open(path)
 	if err := f.Save("shortcuts", map[string]string{"launcher": "Cmd+Space"}); err != nil {
@@ -91,7 +84,7 @@ func TestSaveAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, file := range []*File{f, Open(path)} { // 保存した本人と、開き直したもの
+	for _, file := range []*File{f, Open(path)} {
 		var got limits
 		file.Load("clipboard", &got)
 		shortcuts := map[string]string{}
@@ -101,13 +94,11 @@ func TestSaveAndReload(t *testing.T) {
 		if got != (limits{100, 7}) || shortcuts["launcher"] != "Cmd+Space" || len(shortcuts) != 1 {
 			t.Errorf("got %+v %v", got, shortcuts)
 		}
-		// 自分が知らないセクションも、消さずにそのまま残す。
 		if fmt.Sprint(unknown) != "map[x:[1 2 map[y:z]]]" {
 			t.Errorf("unknown section = %v", unknown)
 		}
 	}
 
-	// 人が読める形で、本人だけが読める権限で保存する。書きかけのファイルは残さない。
 	raw, _ := os.ReadFile(path)
 	for _, part := range []string{"  \"shortcuts\": {\n    \"launcher\": \"Cmd+Space\"\n  }", `"maxEntries": 100`, `"keepDays": 7`} {
 		if !strings.Contains(string(raw), part) {
@@ -127,18 +118,15 @@ func TestSaveAndReload(t *testing.T) {
 }
 
 func TestSaveReportsFailure(t *testing.T) {
-	// 置き場のフォルダがない → 保存できない。
 	f := Open(filepath.Join(t.TempDir(), "missing", "settings.json"))
 	if err := f.Save("clipboard", limits{MaxEntries: 100, KeepDays: 7}); err == nil {
 		t.Fatal("no error although the file cannot be written")
 	}
-	// それでも、メモリ上の値は変わっている（すでに反映した動作と表示を合わせるため）。
 	var got limits
 	f.Load("clipboard", &got)
 	if got != (limits{100, 7}) {
 		t.Errorf("got %+v", got)
 	}
-	// JSON にできない値は、何も変えずに断る。
 	if err := f.Save("clipboard", func() {}); err == nil {
 		t.Error("no error for a value that cannot be encoded")
 	}
@@ -164,7 +152,6 @@ func TestConcurrentSaves(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	// どの保存も失われず、ファイルにもすべて入っている。
 	reopened := Open(path)
 	for i := 0; i < 20; i++ {
 		got := limits{MaxEntries: -1}

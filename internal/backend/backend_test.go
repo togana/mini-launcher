@@ -21,7 +21,6 @@ import (
 	"minilauncher/plugins"
 )
 
-// fakePlugin は最小のプラグイン（Info / Search / Run だけ）。
 type fakePlugin struct {
 	info   plugins.Info
 	search func(query string) []plugins.Item
@@ -44,7 +43,6 @@ func (f *fakePlugin) Run(id string) error {
 	return nil
 }
 
-// fullPlugin は、追加のインターフェースをすべて実装したプラグイン。
 type fullPlugin struct {
 	fakePlugin
 	removed []string
@@ -100,7 +98,6 @@ type fixture struct {
 	hidden     int
 }
 
-// newFixture は、ランチャーに混ざる2つ（calc, apps）と、専用のタブを持つ2つ（clip, notes）を束ねる。
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{
@@ -176,21 +173,16 @@ func TestNewChecksIDs(t *testing.T) {
 func TestViews(t *testing.T) {
 	f := newFixture(t)
 	eq(t, "views", f.Views(), []View{
-		// ランチャーの案内文は、混ざるプラグインが受け付けるものを並べて作る。
 		{ID: "launcher", Name: "ランチャー", Glyph: glyphLauncher, Placeholder: "計算式、アプリ名を入力"},
-		// 専用のタブ。プレビューや削除は、プラグインがそのインターフェースを実装していれば有効になる。
 		{ID: "clipboard", Name: "クリップボード履歴", Glyph: "M1 1", Placeholder: "履歴を検索", Empty: "まだ履歴がありません。", Preview: true, Removable: true},
 		{ID: "notes", Name: "メモ", Placeholder: "メモを検索", Preview: true, Removable: true},
 	})
 
-	// 受け付けるものを書いていないプラグインだけなら、一般的な案内文にする。
 	b, _ := New([]plugins.Plugin{&fakePlugin{info: plugins.Info{ID: "x", Name: "X"}}})
 	eq(t, "placeholder without Accepts", b.Views()[0].Placeholder, "検索")
-	// 追加のインターフェースを実装していないタブでは、プレビューも削除も無効。
 	b, _ = New([]plugins.Plugin{&fakePlugin{info: plugins.Info{ID: "x", Name: "X", Tab: &plugins.Tab{}}}})
 	eq(t, "plain tab", b.Views()[1], View{ID: "x", Name: "X"})
 
-	// 画面（frontend/app.js）が読む項目名。
 	raw, _ := json.Marshal(f.Views()[1])
 	eq(t, "JSON", string(raw), `{"id":"clipboard","name":"クリップボード履歴","glyph":"M1 1","placeholder":"履歴を検索","empty":"まだ履歴がありません。","preview":true,"removable":true}`)
 }
@@ -206,20 +198,15 @@ func rowIDs(rows []Row) []string {
 func TestSearch(t *testing.T) {
 	f := newFixture(t)
 
-	// ランチャー: タブを持たないプラグインの候補を、並べた順（calc → apps）につなげる。
 	eq(t, "launcher", rowIDs(f.Search("launcher", "1+1")), []string{"calc/2", "apps/app1", "apps/app2", "apps/app3"})
 	eq(t, "launcher without calc result", rowIDs(f.Search("launcher", "saf")), []string{"apps/app1", "apps/app2", "apps/app3"})
-	// どのプラグインの候補か・↵ で何をするかを添える。
 	first := f.Search("launcher", "1+1")[0]
 	eq(t, "calc row", first, Row{Item: plugins.Item{ID: "2", Title: "2", Subtitle: "1 + 1", Glyph: "M0 0"}, Plugin: "calc", Action: "コピー"})
 	eq(t, "apps row action", f.Search("launcher", "")[0].Action, "開く")
 
-	// 専用のタブ: そのプラグインの候補だけ。
 	eq(t, "clipboard tab", rowIDs(f.Search("clipboard", "")), []string{"clipboard/clip1", "clipboard/clip2"})
 	eq(t, "tab without results", rowIDs(f.Search("notes", "x")), []string{})
 
-	// 候補がない・知らないビューでも、null ではなく空の配列を返す。
-	// （"calc" はプラグインの ID だが、専用のタブを持たないのでビューではない。）
 	for _, c := range [][2]string{{"launcher", "none"}, {"nope", "1+1"}, {"", "1+1"}, {"settings", "1+1"}, {"calc", "1+1"}} {
 		raw, _ := json.Marshal(f.Search(c[0], c[1]))
 		if string(raw) != "[]" {
@@ -227,16 +214,13 @@ func TestSearch(t *testing.T) {
 		}
 	}
 
-	// 件数の上限は、ビュー全体で数える。
 	f.MaxResults = 2
 	eq(t, "capped", rowIDs(f.Search("launcher", "1+1")), []string{"calc/2", "apps/app1"})
 
-	// 画面が読む項目名（候補の項目と、plugin・action が同じ階層に並ぶ）。
 	raw, _ := json.Marshal(first)
 	eq(t, "JSON", string(raw), `{"id":"2","title":"2","subtitle":"1 + 1","glyph":"M0 0","plugin":"calc","action":"コピー"}`)
 }
 
-// 当たり方の弱い候補（Item.Weak）は、ほかのプラグインのしっかり当たった候補より後ろに並ぶ。
 func TestSearchPutsWeakMatchesLast(t *testing.T) {
 	item := func(id string, weak bool) plugins.Item { return plugins.Item{ID: id, Title: id, Weak: weak} }
 	launcher := func(id string, found ...plugins.Item) *fakePlugin {
@@ -255,20 +239,16 @@ func TestSearchPutsWeakMatchesLast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// しっかり当たった候補を、プラグインの順・返した順のまま先に。弱い候補も、同じ順のままそのあとに。
 	eq(t, "strong first", rowIDs(b.Search("launcher", "q")), []string{
 		"apps/exact", "apps/prefix", "convert/c1", "ids/i1", "ids/i2",
 		"apps/fuzzy1", "apps/fuzzy2", "loose/l1",
 	})
-	// 件数の上限は、並べ替えたあとで数える（弱い候補から落ちる）。
 	b.MaxResults = 6
 	eq(t, "capped", rowIDs(b.Search("launcher", "q")), []string{"apps/exact", "apps/prefix", "convert/c1", "ids/i1", "ids/i2", "apps/fuzzy1"})
 	b.MaxResults = 3
 	eq(t, "capped inside the strong ones", rowIDs(b.Search("launcher", "q")), []string{"apps/exact", "apps/prefix", "convert/c1"})
 	b.MaxResults = 60
-	// 専用のタブでも同じ決まり。
 	eq(t, "tab", rowIDs(b.Search("tab", "q")), []string{"tab/t2", "tab/t1", "tab/t3"})
-	// 弱い候補しかなくても、空の配列ではなくその候補が返る。印そのものは画面には送らない。
 	only, err := New([]plugins.Plugin{launcher("loose", item("l1", true))})
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +267,6 @@ func TestRunPreviewRemove(t *testing.T) {
 	if err := f.Run("nope", "x"); err == nil {
 		t.Error("Run of an unknown plugin returned no error")
 	}
-	// ウィンドウを隠すのは Hide だけ。
 	eq(t, "hidden after Run", f.hidden, 0)
 
 	p, err := f.Preview("clipboard", "clip1")
@@ -298,7 +277,6 @@ func TestRunPreviewRemove(t *testing.T) {
 	eq(t, "Remove", f.Remove("clipboard", "clip2"), error(nil))
 	eq(t, "removed", f.clip.removed, []string{"clip2"})
 
-	// プレビューや削除を実装していないプラグイン・知らないプラグインでは断る。
 	for _, id := range []string{"apps", "nope", ""} {
 		if _, err := f.Preview(id, "x"); err == nil {
 			t.Errorf("Preview(%q) returned no error", id)
@@ -309,7 +287,6 @@ func TestRunPreviewRemove(t *testing.T) {
 	}
 }
 
-// プラグインの中で panic が起きても、アプリ全体は落とさない。ほかのプラグインの候補は出す。
 func TestPluginPanicsAreContained(t *testing.T) {
 	f := newFixture(t)
 	f.calc.search = func(string) []plugins.Item { panic("calc is broken") }
@@ -333,7 +310,7 @@ func TestPluginPanicsAreContained(t *testing.T) {
 		t.Error("SetOption returned no error")
 	}
 	eq(t, "settings with a broken plugin", b.Settings().Options, []OptionView{})
-	Start(context.Background(), b, func(string) {}) // 落ちなければよい
+	Start(context.Background(), b, func(string) {})
 }
 
 type brokenPlugin struct{}
@@ -355,9 +332,9 @@ func TestHideAndModeChanged(t *testing.T) {
 	f.Hide()
 	eq(t, "hidden", f.hidden, 1)
 	f.HideWindow = nil
-	f.Hide() // 差し込まれていなくても落ちない
+	f.Hide()
 
-	f.ModeChanged("clipboard") // 受け手がなくても落ちない
+	f.ModeChanged("clipboard")
 	var got []string
 	f.OnMode = func(mode string) { got = append(got, mode) }
 	f.ModeChanged("settings")
@@ -365,7 +342,6 @@ func TestHideAndModeChanged(t *testing.T) {
 	eq(t, "modes", got, []string{"settings", "launcher"})
 }
 
-// fakeRegistrar は OS のショートカット登録の代わり。
 type fakeRegistrar struct {
 	mu         sync.Mutex
 	registered map[string]func()
@@ -418,7 +394,6 @@ func (f *fakeRegistrar) press(acc string) {
 	}
 }
 
-// withHotkeys は、Actions が返す操作でショートカットの管理をつなぐ（main.go と同じ組み立て）。
 func withHotkeys(t *testing.T, f *fixture) (*fakeRegistrar, *[]string, string) {
 	t.Helper()
 	reg := &fakeRegistrar{registered: map[string]func(){}}
@@ -437,14 +412,12 @@ func TestActions(t *testing.T) {
 	f := newFixture(t)
 	reg, opened, _ := withHotkeys(t, f)
 
-	// ランチャーと、既定のショートカットを持つタブ（clipboard）が対象。ショートカットのない notes は入らない。
 	shortcuts := f.Settings().Shortcuts
 	eq(t, "ids", []string{shortcuts[0].ID, shortcuts[1].ID}, []string{"launcher", "clipboard"})
 	eq(t, "labels", []string{shortcuts[0].Label, shortcuts[1].Label}, []string{"ランチャーを開く", "クリップボード履歴を開く"})
 	eq(t, "count", len(shortcuts), 2)
 	eq(t, "registered", reg.list(), []string{"Ctrl+Option+V", "Option+Space"})
 
-	// 押されたら、そのビューの ID で open が呼ばれる。
 	reg.press("Ctrl+Option+V")
 	reg.press("Option+Space")
 	eq(t, "opened", *opened, []string{"clipboard", "launcher"})
@@ -454,11 +427,9 @@ func TestShortcutSettings(t *testing.T) {
 	f := newFixture(t)
 	reg, _, configPath := withHotkeys(t, f)
 
-	// 記録を始める → ショートカットを外す。
 	f.SuspendShortcuts()
 	eq(t, "registered while recording", reg.list(), []string{})
 
-	// 使えない組み合わせは理由つきで断る。
 	if err := f.SetShortcut("clipboard", "Cmd+V"); err == nil || !strings.Contains(err.Error(), "⌘ と英数字だけ") {
 		t.Errorf("SetShortcut(Cmd+V) = %v", err)
 	}
@@ -466,7 +437,6 @@ func TestShortcutSettings(t *testing.T) {
 		t.Errorf("SetShortcut(duplicate) = %v", err)
 	}
 
-	// 決まったら保存して、記録を終える。
 	if err := f.SetShortcut("clipboard", "Shift+Cmd+V"); err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +449,6 @@ func TestShortcutSettings(t *testing.T) {
 	settings.Open(configPath).Load("shortcuts", &saved)
 	eq(t, "saved", saved["clipboard"], "Shift+Cmd+V")
 
-	// 既定に戻す。
 	if err := f.ResetShortcut("clipboard"); err != nil {
 		t.Fatal(err)
 	}
@@ -488,12 +457,10 @@ func TestShortcutSettings(t *testing.T) {
 		t.Error("ResetShortcut of an unknown action returned no error")
 	}
 
-	// 記録の途中でウィンドウが閉じられても、ショートカットは外れたままにならない。
 	f.SuspendShortcuts()
 	f.Hide()
 	eq(t, "registered after Hide", reg.list(), []string{"Ctrl+Option+V", "Option+Space"})
 
-	// ショートカットの管理がつながっていなくても落ちない（テストやハーネス用）。
 	f.Hotkeys = nil
 	f.SuspendShortcuts()
 	f.ResumeShortcuts()
@@ -513,19 +480,15 @@ func TestSettingsOptions(t *testing.T) {
 	}
 	notes := option
 	notes.Value = 20
-	// 設定項目は、どのプラグインのものかを添えて、プラグインを並べた順に出す。
 	eq(t, "options", view.Options, []OptionView{{Option: option, Plugin: "clipboard"}, {Option: notes, Plugin: "notes"}})
-	// 一言は、出しているプラグインの分をつなげる。
 	eq(t, "summary", view.Summary, "クリップボード履歴: 10　メモ: 20")
 	if home != "" {
 		eq(t, "dir", view.Dir, "~/Library/Application Support/MiniLauncher")
 	}
 
-	// 何も失われない変更は、そのまま反映する。
 	res, err := f.SetOption("clipboard", "size", 20, false)
 	eq(t, "bigger", []any{res, err}, []any{OptionResult{Applied: true}, nil})
 	eq(t, "value", f.Settings().Options[0].Value, 20)
-	// プラグインが確認を求めた変更は、確認が取れるまで反映しない。
 	res, err = f.SetOption("clipboard", "size", 5, false)
 	eq(t, "smaller, unconfirmed", []any{res, err}, []any{OptionResult{Warning: "5 にすると、いくつか消えます。"}, nil})
 	eq(t, "value (unchanged)", f.Settings().Options[0].Value, 20)
@@ -533,14 +496,12 @@ func TestSettingsOptions(t *testing.T) {
 	eq(t, "smaller, confirmed", []any{res, err}, []any{OptionResult{Applied: true}, nil})
 	eq(t, "value", f.Settings().Options[0].Value, 5)
 
-	// 知らない項目・設定を持たないプラグイン・知らないプラグインは断る。
 	for _, c := range [][2]string{{"clipboard", "nope"}, {"apps", "size"}, {"nope", "size"}, {"", ""}} {
 		if res, err := f.SetOption(c[0], c[1], 1, true); err == nil || res.Applied {
 			t.Errorf("SetOption(%q, %q) = %+v, %v; want an error", c[0], c[1], res, err)
 		}
 	}
 
-	// 画面（frontend/settings.js）が読む項目名。
 	raw, _ := json.Marshal(f.Settings())
 	var shape map[string]any
 	json.Unmarshal(raw, &shape)
@@ -558,7 +519,6 @@ func TestSettingsOptions(t *testing.T) {
 	raw, _ = json.Marshal(OptionResult{Warning: "w"})
 	eq(t, "result JSON", string(raw), `{"applied":false,"warning":"w"}`)
 
-	// 設定項目を持つプラグインがなければ、空の配列と空の一言。
 	b, _ := New([]plugins.Plugin{f.apps})
 	eq(t, "no options", []any{b.Settings().Options, b.Settings().Summary}, []any{[]OptionView{}, ""})
 }
@@ -567,7 +527,6 @@ func TestStart(t *testing.T) {
 	f := newFixture(t)
 	var changed []string
 	Start(context.Background(), f.Backend, func(id string) { changed = append(changed, id) })
-	// Starter を実装したプラグインだけが始まり、知らせには自分の ID が付く。
 	if f.clip.started == nil || f.notes.started == nil {
 		t.Fatal("Start was not called")
 	}
@@ -590,7 +549,6 @@ func TestRoutes(t *testing.T) {
 		return rec.Code, string(body)
 	}
 
-	// /plugin/<ID>/ 以下は、そのプラグインに（先頭の /plugin/<ID> を外して）渡す。
 	for target, want := range map[string]string{
 		"/plugin/clipboard/thumb/abc":        "clipboard serves /thumb/abc?",
 		"/plugin/clipboard/icon?path=%2Fa+b": "clipboard serves /icon?path=%2Fa+b",
@@ -601,7 +559,6 @@ func TestRoutes(t *testing.T) {
 			t.Errorf("GET %s = %d %q, want %q", target, code, body, want)
 		}
 	}
-	// ファイルを配らないプラグイン・知らないプラグイン・それ以外の URL は、次のハンドラ（Wails 本体）に回る。
 	for _, target := range []string{"/", "/app.js", "/wails/runtime.js", "/plugin/apps/icon", "/plugin/nope/x", "/plugin/", "/pluginx"} {
 		if code, body := get(target); code != 200 || body != "next:"+target {
 			t.Errorf("GET %s = %d %q, want pass-through", target, code, body)
@@ -618,4 +575,19 @@ func TestDisplayPath(t *testing.T) {
 	eq(t, "outside home", displayPath("/tmp/elsewhere"), "/tmp/elsewhere")
 	eq(t, "home itself", displayPath(home), home)
 	eq(t, "sibling with the same prefix", displayPath(home+"-backup/x"), home+"-backup/x")
+}
+
+func TestExportedMethodsAreTheJSAPI(t *testing.T) {
+	want := []string{
+		"Hide", "ModeChanged", "Preview", "Remove", "ResetShortcut", "ResumeShortcuts", "Run",
+		"Search", "SetOption", "SetShortcut", "Settings", "SuspendShortcuts", "Views",
+	}
+	typ := reflect.TypeOf(&Backend{})
+	var got []string
+	for i := 0; i < typ.NumMethod(); i++ {
+		got = append(got, typ.Method(i).Name)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("exported methods of *Backend = %v, want %v\nevery exported method is callable from JavaScript through Wails; keep internal logic in unexported functions or fields, or add the method here if JS should call it", got, want)
+	}
 }

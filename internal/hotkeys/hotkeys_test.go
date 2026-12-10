@@ -21,13 +21,13 @@ func TestParseAndFormat(t *testing.T) {
 		{"Option+Space", "Option+Space", "⌥ Space"},
 		{"option+space", "Option+Space", "⌥ Space"},
 		{"Ctrl+Option+V", "Ctrl+Option+V", "⌃ ⌥ V"},
-		{"cmd+shift+v", "Shift+Cmd+V", "⇧ ⌘ V"}, // 修飾キーは ⌃ ⌥ ⇧ ⌘ の順にそろえる
+		{"cmd+shift+v", "Shift+Cmd+V", "⇧ ⌘ V"},
 		{"Cmd+Option+Ctrl+Shift+k", "Ctrl+Option+Shift+Cmd+K", "⌃ ⌥ ⇧ ⌘ K"},
 		{"Command+Control+Alt+1", "Ctrl+Option+Cmd+1", "⌃ ⌥ ⌘ 1"},
 		{" Ctrl + Option + f5 ", "Ctrl+Option+F5", "⌃ ⌥ F5"},
 		{"F1", "F1", "F1"},
 		{"f20", "F20", "F20"},
-		{"Shift+a", "Shift+A", "⇧ A"}, // 解釈はできる（使えるかどうかは Validate が決める）
+		{"Shift+a", "Shift+A", "⇧ A"},
 	}
 	for _, c := range cases {
 		sc, err := Parse(c.in)
@@ -41,7 +41,6 @@ func TestParseAndFormat(t *testing.T) {
 		if got := strings.Join(sc.Keys(), " "); got != c.keys {
 			t.Errorf("Parse(%q).Keys() = %q, want %q", c.in, got, c.keys)
 		}
-		// String の結果はもう一度 Parse しても同じ。
 		if again, err := Parse(sc.String()); err != nil || again != sc {
 			t.Errorf("round trip of %q failed: %+v, %v", c.in, again, err)
 		}
@@ -68,14 +67,14 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"A":           "組み合わせてください", // 修飾キーなし
+		"A":           "組み合わせてください",
 		"Space":       "組み合わせてください",
-		"Shift+A":     "組み合わせてください", // ⇧ だけ
+		"Shift+A":     "組み合わせてください",
 		"Shift+Space": "組み合わせてください",
-		"Cmd+V":       "⌘ と英数字だけ", // 貼り付けを壊す
+		"Cmd+V":       "⌘ と英数字だけ",
 		"Cmd+C":       "⌘ と英数字だけ",
 		"Cmd+1":       "⌘ と英数字だけ",
-		"Ctrl+C":      "⌃ と英字だけ", // ターミナルの中断を壊す
+		"Ctrl+C":      "⌃ と英字だけ",
 		"Ctrl+A":      "⌃ と英字だけ",
 	}
 	for s, want := range bad {
@@ -95,7 +94,7 @@ type fakeRegistrar struct {
 	mu         sync.Mutex
 	registered map[string]func()
 	log        []string
-	reject     map[string]bool // OS が断るキー
+	reject     map[string]bool
 }
 
 func newFake() *fakeRegistrar {
@@ -227,12 +226,10 @@ func TestDefaultsAndStart(t *testing.T) {
 	equal(t, "isDefault", []bool{items[0].IsDefault, items[1].IsDefault}, []bool{true, true})
 	equal(t, "Display", f.Display("launcher"), "⌥Space")
 
-	// 押すと、割り当てた操作が動く。
 	f.reg.press("Ctrl+Option+V")
 	f.reg.press("Option+Space")
 	equal(t, "ran", f.ran, []string{"clipboard", "launcher"})
 
-	// Start を2回呼んでも二重登録しない。
 	f.reg.takeLog()
 	f.Start()
 	equal(t, "log after second Start", f.reg.takeLog(), []string(nil))
@@ -249,7 +246,6 @@ func TestSet(t *testing.T) {
 	if err := f.Set("clipboard", "cmd+shift+v"); err != nil {
 		t.Fatal(err)
 	}
-	// 新しいキーを登録してから古いキーを外す（途中で失敗しても古いほうが残るように）。
 	equal(t, "registrar log", f.reg.takeLog(), []string{"+Shift+Cmd+V", "-Ctrl+Option+V"})
 	equal(t, "registered", f.reg.list(), []string{"Option+Space", "Shift+Cmd+V"})
 	equal(t, "OnChange calls", f.changes, 1)
@@ -258,12 +254,10 @@ func TestSet(t *testing.T) {
 	equal(t, "isDefault", []bool{items[0].IsDefault, items[1].IsDefault}, []bool{true, false})
 	equal(t, "Display", f.Display("clipboard"), "⇧⌘V")
 
-	// 新しいキーで操作が動き、古いキーでは動かない。
 	f.reg.press("Ctrl+Option+V")
 	f.reg.press("Shift+Cmd+V")
 	equal(t, "ran", f.ran, []string{"clipboard"})
 
-	// ファイルに保存され、本人だけが読める。
 	data, err := os.ReadFile(f.file)
 	if err != nil {
 		t.Fatal(err)
@@ -275,14 +269,12 @@ func TestSet(t *testing.T) {
 		t.Errorf("settings file mode = %v, want 0600", st.Mode().Perm())
 	}
 
-	// 同じ値をもう一度設定しても、登録のし直しも通知もしない。
 	if err := f.Set("clipboard", "Shift+Cmd+V"); err != nil {
 		t.Fatal(err)
 	}
 	equal(t, "log after same value", f.reg.takeLog(), []string(nil))
 	equal(t, "OnChange calls", f.changes, 1)
 
-	// 既定に戻す。
 	if err := f.Reset("clipboard"); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +296,7 @@ func TestSetRejections(t *testing.T) {
 		{"clipboard", "Shift+A", "組み合わせてください"},
 		{"clipboard", "Option+Tab", "このキーは使えません"},
 		{"clipboard", "Option+Space", "「ランチャーを開く」と同じキーです"},
-		{"launcher", "option+ctrl+v", "「クリップボード履歴を開く」と同じキーです"}, // 書き方が違っても同じ組み合わせ
+		{"launcher", "option+ctrl+v", "「クリップボード履歴を開く」と同じキーです"},
 		{"clipboard", "Ctrl+Option+F9", "登録できませんでした"},
 		{"nope", "Option+K", "ありません"},
 	}
@@ -317,7 +309,6 @@ func TestSetRejections(t *testing.T) {
 	if err := f.Reset("nope"); err == nil {
 		t.Error("Reset of an unknown action returned no error")
 	}
-	// どれも設定・登録・ファイルを変えていない。
 	equal(t, "registrar log", f.reg.takeLog(), []string(nil))
 	equal(t, "registered", f.reg.list(), []string{"Ctrl+Option+V", "Option+Space"})
 	equal(t, "list", accelerators(f.List()), []string{"launcher=Option+Space", "clipboard=Ctrl+Option+V"})
@@ -326,7 +317,6 @@ func TestSetRejections(t *testing.T) {
 		t.Error("settings file was written by a rejected change")
 	}
 
-	// 相手が先にどけば、空いたキーを使える（入れ替えは2手で行う）。
 	if err := f.Set("launcher", "Option+K"); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +324,6 @@ func TestSetRejections(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, "after swap", accelerators(f.List()), []string{"launcher=Option+K", "clipboard=Option+Space"})
-	// 既定に戻そうとしても、相手がその既定キーを使っている間は断る。
 	if err := f.Reset("launcher"); err == nil || !strings.Contains(err.Error(), "同じキー") {
 		t.Errorf("Reset onto a key in use: %v", err)
 	}
@@ -345,32 +334,27 @@ func TestSuspendAndResume(t *testing.T) {
 	f.Start()
 	f.reg.takeLog()
 
-	// 記録中: すべて外す。何度呼んでも同じ。
 	f.Suspend()
 	f.Suspend()
 	equal(t, "registered while suspended", f.reg.list(), []string{})
 	equal(t, "unregister count", len(f.reg.takeLog()), 2)
 
-	// 記録中に断られたキーは何も変えない。
 	if err := f.Set("launcher", "Cmd+V"); err == nil {
 		t.Fatal("unsafe shortcut was accepted")
 	}
 	equal(t, "registered after rejection", f.reg.list(), []string{})
 
-	// 記録中に決まったキーは、その場で登録して OS に通るか確かめる。
 	if err := f.Set("launcher", "Option+K"); err != nil {
 		t.Fatal(err)
 	}
 	equal(t, "registered after Set while suspended", f.reg.list(), []string{"Option+K"})
 
-	// 記録が終わったら残りを戻す（さっき登録したものを二重登録しない）。
 	f.reg.takeLog()
 	f.Resume()
 	f.Resume()
 	equal(t, "log on Resume", f.reg.takeLog(), []string{"+Ctrl+Option+V"})
 	equal(t, "registered after Resume", f.reg.list(), []string{"Ctrl+Option+V", "Option+K"})
 
-	// 記録をやめただけ（何も変えなかった）なら元どおり。
 	f.Suspend()
 	f.Resume()
 	equal(t, "registered after cancel", f.reg.list(), []string{"Ctrl+Option+V", "Option+K"})
@@ -384,7 +368,6 @@ func TestPersistence(t *testing.T) {
 	f.Set("launcher", "Cmd+Space")
 	f.Set("clipboard", "Shift+Cmd+V")
 
-	// 次回の起動: 保存した設定で始まり、そのキーが登録される。
 	f2 := newFixture(t, file)
 	equal(t, "reloaded", accelerators(f2.List()), []string{"launcher=Cmd+Space", "clipboard=Shift+Cmd+V"})
 	f2.Start()
@@ -399,16 +382,12 @@ func TestPersistence(t *testing.T) {
 	}
 	defaults := []string{"launcher=Option+Space", "clipboard=Ctrl+Option+V"}
 
-	// 手で書き換えた値: 書き方のゆれは受け付け、使えない値はその項目だけ既定に戻す。
 	equal(t, "hand-edited", accelerators(write(`{"shortcuts":{"launcher":"alt+cmd+k","clipboard":"Cmd+V","other":"Option+Z"}}`).List()),
 		[]string{"launcher=Option+Cmd+K", "clipboard=Ctrl+Option+V"})
-	// 2つを入れ替えただけの設定は有効。
 	equal(t, "swapped", accelerators(write(`{"shortcuts":{"launcher":"Ctrl+Option+V","clipboard":"Option+Space"}}`).List()),
 		[]string{"launcher=Ctrl+Option+V", "clipboard=Option+Space"})
-	// 重なっている設定は、全部を既定に戻す。
 	equal(t, "duplicated", accelerators(write(`{"shortcuts":{"launcher":"Option+K","clipboard":"Option+K"}}`).List()), defaults)
 	equal(t, "duplicate of a default", accelerators(write(`{"shortcuts":{"launcher":"Ctrl+Option+V"}}`).List()), defaults)
-	// 壊れたファイル・空のファイル・形の違うファイルでも起動できる。
 	for _, content := range []string{"{broken", "", "[]", `{"shortcuts":"x"}`, `{"shortcuts":{"launcher":5}}`, "null"} {
 		equal(t, fmt.Sprintf("file %q", content), accelerators(write(content).List()), defaults)
 	}
@@ -419,19 +398,16 @@ func TestStartWithRejectedKey(t *testing.T) {
 	f.reg.reject["Option+Space"] = true
 	f.Start()
 
-	// 片方が登録できなくても、もう片方は使える。理由は記録に残す。
 	equal(t, "registered", f.reg.list(), []string{"Ctrl+Option+V"})
 	if len(f.logs) != 1 || !strings.Contains(f.logs[0], "Option+Space") || !strings.Contains(f.logs[0], "ランチャーを開く") {
 		t.Errorf("logs = %q", f.logs)
 	}
-	// 断られなくなれば、次の Resume（ウィンドウを出すとき・隠すときに呼ばれる）で登録される。
 	f.Resume()
 	equal(t, "still rejected", f.reg.list(), []string{"Ctrl+Option+V"})
 	delete(f.reg.reject, "Option+Space")
 	f.Resume()
 	equal(t, "registered once accepted", f.reg.list(), []string{"Ctrl+Option+V", "Option+Space"})
 
-	// 登録できていない操作も、別のキーには変えられる（外すものがなくても失敗しない）。
 	f.reg.drop("Option+Space")
 	f.reg.takeLog()
 	f.logs = nil
@@ -443,7 +419,6 @@ func TestStartWithRejectedKey(t *testing.T) {
 	equal(t, "logs", f.logs, []string(nil))
 }
 
-// 登録したはずのキーが OS 側で外れていても、Suspend / Resume / Set は破綻しない。
 func TestRegistrationLostBehindOurBack(t *testing.T) {
 	f := newFixture(t, "")
 	f.Start()
@@ -454,7 +429,6 @@ func TestRegistrationLostBehindOurBack(t *testing.T) {
 	f.Resume()
 	equal(t, "registered after Resume", f.reg.list(), []string{"Ctrl+Option+V", "Option+Space"})
 
-	// 同じ値の再設定でも、外れていれば登録し直す（記録中に今と同じキーを押した場合など）。
 	f.reg.drop("Ctrl+Option+V")
 	if err := f.Set("clipboard", "Ctrl+Option+V"); err != nil {
 		t.Fatal(err)
@@ -464,7 +438,6 @@ func TestRegistrationLostBehindOurBack(t *testing.T) {
 	equal(t, "logs", f.logs, []string(nil))
 }
 
-// ショートカットを保存しても、設定ファイルのほかの項目（履歴の件数など）は消えない。
 func TestSavingKeepsOtherSettings(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(file, []byte(`{"clipboard":{"maxEntries":500,"keepDays":30}}`), 0o600); err != nil {
@@ -484,7 +457,6 @@ func TestSavingKeepsOtherSettings(t *testing.T) {
 	equal(t, "shortcuts", shortcuts, map[string]string{"launcher": "Option+K", "clipboard": "Ctrl+Option+V"})
 }
 
-// いまは組み込まれていない操作のショートカット（外したプラグインの分など）も、保存のときに消さない。
 func TestSavingKeepsUnknownShortcuts(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(file, []byte(`{"shortcuts":{"launcher":"Option+K","snippets":"Ctrl+Option+S"}}`), 0o600); err != nil {
@@ -507,7 +479,6 @@ func TestSaveFailureKeepsTheChange(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "保存できませんでした") {
 		t.Fatalf("error = %v", err)
 	}
-	// 保存はできなくても、キー自体は変わっている（画面とメニューの表示も追従する）。
 	equal(t, "registered", f.reg.list(), []string{"Ctrl+Option+V", "Option+K"})
 	equal(t, "list", accelerators(f.List())[0], "launcher=Option+K")
 	equal(t, "OnChange calls", f.changes, 1)
@@ -527,7 +498,6 @@ func TestNewRejectsBadDefaults(t *testing.T) {
 	}
 }
 
-// 設定画面（別スレッドからの呼び出し）とホットキーが同時に動いても壊れない。
 func TestConcurrentUse(t *testing.T) {
 	f := newFixture(t, "")
 	f.OnChange = nil
@@ -557,7 +527,6 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 	f.Resume()
 
-	// 最後は、設定されている2つがちょうど登録されている。
 	items := f.List()
 	want := []string{items[0].Accelerator, items[1].Accelerator}
 	sort.Strings(want)

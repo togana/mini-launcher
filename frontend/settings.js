@@ -1,12 +1,3 @@
-// 設定画面。
-//
-// 行は上から、ショートカット（ランチャーと、専用のタブを持つプラグイン）と、プラグインの
-// 設定項目（クリップボード履歴に残す件数など）。どんな項目があるかは Go 側が決めていて、
-// 値の検証と保存も Go 側（internal/hotkeys と各プラグイン）が行う。ここは表示とキー操作だけを受け持つ。
-//
-//   ショートカットの行: ↵ で「記録」を始め、押されたキーの組み合わせをそのまま登録する
-//   設定項目の行:       ← → で隣の値に変える。失われるものがある変更は ↵ での確認を挟む
-
 import { $, call, element, errorText, glyph, hint } from "./common.js";
 
 const listEl = $("settings-list");
@@ -23,22 +14,19 @@ const NOTE_SHORTCUT =
   "Spotlight の ⌘Space を使うときは、先にシステム設定でそちらのショートカットをオフにしてください。";
 const NOTE_RECORDING = "割り当てたいキーを押してください。⌘ ⌃ ⌥ のいずれかと、英数字・Space・F1〜F20 を組み合わせます。";
 
-let views = []; // 画面のビューの一覧（app.js から受け取る。行のアイコンと、Tab で戻る先の名前に使う）
-let view = null; // Go の Settings() が返した内容。読み込み前と閉じたあとは null
-let rows = []; // 画面の行（上から順）
+let views = [];
+let view = null;
+let rows = [];
 let selected = 0;
-let recording = null; // キーを記録中の行の id
-let held = []; // 記録中に押されている修飾キー（表示用）
-let pending = null; // { id, value, warning }: 失われるものがあるので確認を待っている変更
-let notice = ""; // 直前の操作が断られた理由
-let session = 0; // 開くたび・閉じるたびに増える番号。古い応答を捨てるために使う
-let queue = Promise.resolve(); // Go への変更の依頼を、押された順に1つずつ送るための列
+let recording = null;
+let held = [];
+let pending = null;
+let notice = "";
+let session = 0;
+let queue = Promise.resolve();
 let lastMouse = "";
 let mouseArmed = false;
 
-// ---- 開く・閉じる ----
-
-// open は設定画面に切り替わったときに呼ばれる。
 export function open(currentViews) {
   views = currentViews;
   reset();
@@ -47,8 +35,6 @@ export function open(currentViews) {
   enqueue(reload);
 }
 
-// close は設定画面を離れるとき・ウィンドウを閉じるときに呼ばれる。
-// キーの記録中だった場合は、外していたショートカットを元に戻す。
 export function close() {
   if (recording) enqueue(() => call("ResumeShortcuts"));
   reset();
@@ -69,16 +55,12 @@ function reset() {
   noteEl.dataset.tone = "";
 }
 
-// capturing は、キーを記録中（すべてのキー入力を受け取りたい状態）かどうか。
 export const capturing = () => recording !== null;
 
-// refresh は、プラグインの候補が増減したときに、保存量などの表示を更新する。
 export function refresh() {
   if (view && !recording && !pending) enqueue(reload);
 }
 
-// enqueue は Go への依頼を列に並べる。前の依頼の返事を待ってから次を送るので、
-// 「記録の開始 → 取り消し」のような続けての操作が、順番どおりに届く。
 function enqueue(task) {
   queue = queue.then(task).catch((err) => console.error(err));
   return queue;
@@ -87,20 +69,17 @@ function enqueue(task) {
 async function reload() {
   const mine = session;
   const next = await call("Settings");
-  if (mine !== session) return; // 待っている間に閉じられた
+  if (mine !== session) return;
   view = next;
   render();
 }
 
-// ---- 表示 ----
-
-// buildRows は Go の Settings() の結果を、画面の行に直す。
 function buildRows() {
   const shortcuts = view.shortcuts.map((s) => ({
     kind: "shortcut",
     id: s.id,
     label: s.label,
-    glyph: views.find((v) => v.id === s.id)?.glyph, // そのショートカットで開くビューのアイコン
+    glyph: views.find((v) => v.id === s.id)?.glyph,
     keys: s.keys,
     isDefault: s.isDefault,
   }));
@@ -113,7 +92,7 @@ function buildRows() {
     glyph: o.glyph,
     value: o.value,
     default: o.default,
-    choices: o.choices, // ← → で動く順に並んでいる
+    choices: o.choices,
     note: o.note,
     isDefault: o.value === o.default,
   }));
@@ -127,7 +106,6 @@ function render() {
 
   const children = [];
   rows.forEach((row, index) => {
-    // ショートカットの行と、履歴の行のあいだに区切りを入れる。
     if (row.kind === "choice" && rows[index - 1]?.kind === "shortcut") {
       const divider = element("li", "divider");
       divider.setAttribute("role", "presentation");
@@ -199,10 +177,8 @@ function stepButton(row, from, direction) {
   return button;
 }
 
-// labelOf は値 value の書き方（"200 件" など）を返す。
 const labelOf = (row, value) => row.choices.find((c) => c.value === value)?.label ?? String(value);
 
-// neighbour は、選べる値のうち from の隣（direction が負なら手前）を返す。なければ undefined。
 function neighbour(row, from, direction) {
   const index = row.choices.findIndex((c) => c.value === from);
   return index < 0 ? undefined : row.choices[index + direction]?.value;
@@ -258,15 +234,12 @@ function select(index) {
   render();
 }
 
-// ---- ショートカットの記録 ----
-
 function startRecording(row) {
   recording = row.id;
   held = [];
   pending = null;
   notice = "";
   render();
-  // 記録中は、いまのショートカットを押してもランチャーが開かないよう、一時的に外す。
   enqueue(() => call("SuspendShortcuts"));
 }
 
@@ -282,10 +255,8 @@ function stopRecording() {
 }
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn", "FnLock", "Hyper", "Super", "OS", "AltGraph"]);
-// 入力ソースを切り替えるキー（JIS キーボードの「英数」「かな」など）。記録中に押されても何もしない。
 const INPUT_SOURCE_CODES = new Set(["Lang1", "Lang2", "KanaMode", "Convert", "NonConvert"]);
 
-// modifiers は、押されている修飾キーを macOS の表示順（⌃ ⌥ ⇧ ⌘）で返す。
 function modifiers(event) {
   const all = [
     [event.ctrlKey, "Ctrl", "⌃"],
@@ -296,12 +267,9 @@ function modifiers(event) {
   return { names: all.map(([, name]) => name), symbols: all.map(([, , symbol]) => symbol) };
 }
 
-// keyName は押されたキーを、ショートカットの表記（"V", "1", "Space", "F5"）にする。
-// ショートカットに使えないキーなら null。
 function keyName(event) {
   const code = event.code ?? "";
-  if (code.startsWith("Numpad")) return null; // テンキーの数字は、数字の段とは別のキー
-  // いまのキーボード配列で、そのキーに刻印されている英数字。
+  if (code.startsWith("Numpad")) return null;
   if (/^[a-z0-9]$/i.test(event.key)) return event.key.toUpperCase();
   // ⌥ や ⇧ を押していると key は記号になる（⌥V は「√」）ので、キーの位置から求める。
   let m;
@@ -312,12 +280,11 @@ function keyName(event) {
   return null;
 }
 
-// record は記録中のキー入力を受け取る。組み合わせが決まったら Go に登録を頼む。
 function record(event) {
   if (event.repeat) return;
   const mods = modifiers(event);
   if (MODIFIER_KEYS.has(event.key)) {
-    held = mods.symbols; // 修飾キーだけ押された: 途中経過として表示する
+    held = mods.symbols;
     render();
     return;
   }
@@ -326,7 +293,6 @@ function record(event) {
     return;
   }
   if (INPUT_SOURCE_CODES.has(event.code)) return;
-  // 使えないキーも、そのまま Go に渡して断ってもらう（理由の文面を1か所にまとめるため）。
   const accelerator = [...mods.names, keyName(event) ?? (event.code || event.key)].join("+");
   const id = recording;
   enqueue(async () => {
@@ -335,7 +301,7 @@ function record(event) {
       await call("SetShortcut", id, accelerator);
     } catch (err) {
       if (recording !== id) return;
-      notice = errorText(err); // 記録は続ける。別のキーを押してもらう
+      notice = errorText(err);
       held = [];
       render();
       return;
@@ -344,9 +310,6 @@ function record(event) {
   });
 }
 
-// ---- 設定項目 ----
-
-// step は選択中の行の値を、隣の値に変える。
 function step(direction) {
   enqueue(async () => {
     const row = rows[selected];
@@ -357,13 +320,11 @@ function step(direction) {
   });
 }
 
-// setChoice は行の値を value に変える。失われるものがある変更は、confirmed が true のときだけ通る。
-// そうでなければ Go は何も変えずに確認の文を返すので、確認待ち（pending）にする。
 async function setChoice(row, value, confirmed) {
   const mine = session;
   notice = "";
   if (value === row.value) {
-    pending = null; // 元の値に戻った
+    pending = null;
     render();
     return;
   }
@@ -392,7 +353,6 @@ function confirmPending() {
   });
 }
 
-// resetSelected は選択中の行を既定値に戻す。
 function resetSelected() {
   enqueue(async () => {
     const mine = session;
@@ -413,10 +373,6 @@ function resetSelected() {
   });
 }
 
-// ---- キーとマウス ----
-
-// keydown は設定画面でのキー入力を処理する。処理したら true を返す
-// （false のとき、Esc と Tab は app.js が「閉じる」「アプリへ」として扱う）。
 export function keydown(event) {
   if (recording) {
     record(event);
@@ -449,7 +405,6 @@ export function keydown(event) {
   return true;
 }
 
-// keyup は、記録中に修飾キーが離されたときの表示を更新する。
 export function keyup(event) {
   if (recording && MODIFIER_KEYS.has(event.key)) {
     held = modifiers(event).symbols;
@@ -457,7 +412,6 @@ export function keyup(event) {
   }
 }
 
-// マウスを実際に動かしたときだけ、下にある行を選ぶ（一覧と同じ考え方）。
 listEl.addEventListener("mousemove", (event) => {
   const position = `${event.screenX},${event.screenY}`;
   const moved = mouseArmed && position !== lastMouse;
@@ -472,7 +426,6 @@ listEl.addEventListener("click", (event) => {
   if (!target || !view) return;
   const index = Number(target.dataset.index);
   if (recording) {
-    // 記録中のクリックは取り消し。別の行をクリックした場合は、その行を選ぶところまで行う。
     const same = rows[index].id === recording;
     stopRecording();
     if (!same) select(index);

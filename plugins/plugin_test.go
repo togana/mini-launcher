@@ -34,9 +34,9 @@ func TestOneLineAndCutUTF8(t *testing.T) {
 		{"  a\n\tb   c  ", 10, "a b c"},
 		{"abcdefghij", 10, "abcdefghij"},
 		{"abcdefghijk", 10, "abcdefghij…"},
-		{"あいうえお", 7, "あい…"}, // 文字の途中では切らない（1文字 3 バイト）
+		{"あいうえお", 7, "あい…"},
 		{strings.Repeat("x", 1000), 10, "xxxxxxxxxx…"},
-		{strings.Repeat(" ", 1000) + "tail", 10, "…"}, // 先頭の粗い切り取りで本文まで届かない場合
+		{strings.Repeat(" ", 1000) + "tail", 10, "…"},
 		{"", 10, ""},
 	}
 	for _, c := range cases {
@@ -79,13 +79,12 @@ func TestURL(t *testing.T) {
 	}
 }
 
-// 画面（frontend/app.js）が読む項目名。空の項目は送らない。
 func TestItemJSON(t *testing.T) {
 	full, _ := json.Marshal(Item{ID: "1", Title: "t", Subtitle: "s", Icon: "i", Thumb: "th", Glyph: "g", Time: time.Unix(0, 0).UTC()})
 	if string(full) != `{"id":"1","title":"t","subtitle":"s","icon":"i","thumb":"th","glyph":"g","time":"1970-01-01T00:00:00Z"}` {
 		t.Errorf("full item = %s", full)
 	}
-	minimal, _ := json.Marshal(Item{ID: "1", Title: "t", Weak: true}) // Weak は並べ替えに使うだけで、画面には送らない
+	minimal, _ := json.Marshal(Item{ID: "1", Title: "t", Weak: true})
 	if string(minimal) != `{"id":"1","title":"t"}` {
 		t.Errorf("minimal item = %s", minimal)
 	}
@@ -106,26 +105,26 @@ func TestMatch(t *testing.T) {
 		want  bool
 	}{
 		{[]string{"base64"}, true},
-		{[]string{"bas"}, true},              // 3文字からは前方一致
-		{[]string{"ba"}, false},              // 英数字の2文字では当たらない
-		{[]string{"b"}, false},               //
-		{[]string{"エン"}, true},               // かなは2文字から
-		{[]string{"エ"}, false},               //
-		{[]string{"変換"}, true},               //
-		{[]string{"変"}, false},               //
-		{[]string{"v7"}, true},               // 短くても、名前とちょうど同じなら当たる
-		{[]string{"id"}, true},               //
-		{[]string{"i"}, false},               //
-		{[]string{"v"}, false},               //
-		{[]string{"v70"}, false},             // 名前より長い語は当たらない
-		{[]string{"ase64"}, false},           // 途中からの一致は見ない
-		{[]string{"base64", "エンコ"}, true},    // すべての語が当たること
-		{[]string{"エンコ", "bas", "v7"}, true}, // 順番は問わない
-		{[]string{"base64", "デコード"}, false},  //
-		{[]string{"base64", "ba"}, false},    //
-		{[]string{"base64", "base64"}, true}, // 同じ語が2回あってもよい
-		{nil, false},                         // 語がなければ当たらない
-		{[]string{}, false},                  //
+		{[]string{"bas"}, true},
+		{[]string{"ba"}, false},
+		{[]string{"b"}, false},
+		{[]string{"エン"}, true},
+		{[]string{"エ"}, false},
+		{[]string{"変換"}, true},
+		{[]string{"変"}, false},
+		{[]string{"v7"}, true},
+		{[]string{"id"}, true},
+		{[]string{"i"}, false},
+		{[]string{"v"}, false},
+		{[]string{"v70"}, false},
+		{[]string{"ase64"}, false},
+		{[]string{"base64", "エンコ"}, true},
+		{[]string{"エンコ", "bas", "v7"}, true},
+		{[]string{"base64", "デコード"}, false},
+		{[]string{"base64", "ba"}, false},
+		{[]string{"base64", "base64"}, true},
+		{nil, false},
+		{[]string{}, false},
 	}
 	for _, c := range cases {
 		if got := Match(names, c.words); got != c.want {

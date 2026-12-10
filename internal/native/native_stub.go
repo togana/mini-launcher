@@ -4,10 +4,6 @@ package native
 
 import "unsafe"
 
-// macOS 以外（または cgo 無効）向けの何もしない実装。
-// アプリ本体は macOS 専用だが、ロジック部分のテストを他の環境でも
-// 実行できるようにするために置いている。
-
 func ChangeCount() int64                   { return 0 }
 func PasteboardInfo() Info                 { return Info{} }
 func ReadString() string                   { return "" }

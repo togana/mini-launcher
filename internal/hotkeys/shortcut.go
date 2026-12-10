@@ -1,10 +1,3 @@
-// Package hotkeys はグローバルショートカットの設定を管理する。
-//
-//   - shortcut.go: ショートカットの文字列（"Ctrl+Option+V" など）の解釈と、使えるかどうかの判定
-//   - manager.go:  設定の保存と、実行中の登録し直し
-//
-// OS への登録は Registrar インターフェース越しに行うので、このパッケージ自体は
-// GUI フレームワークに依存せず、単体でテストできる。
 package hotkeys
 
 import (
@@ -14,14 +7,11 @@ import (
 	"strings"
 )
 
-// Shortcut は修飾キーとキー1つの組み合わせ。
 type Shortcut struct {
 	Ctrl, Option, Shift, Cmd bool
-	Key                      string // "A"〜"Z"、"0"〜"9"、"Space"、"F1"〜"F20"
+	Key                      string
 }
 
-// Parse は "Ctrl+Option+V" のような文字列を解釈する。
-// 大文字小文字と修飾キーの順番は問わない。
 func Parse(s string) (Shortcut, error) {
 	var sc Shortcut
 	parts := strings.Split(s, "+")
@@ -71,8 +61,6 @@ func (s Shortcut) isFunctionKey() bool { return len(s.Key) >= 2 && s.Key[0] == '
 func (s Shortcut) isLetter() bool      { return len(s.Key) == 1 && s.Key[0] >= 'A' }
 func (s Shortcut) isDigit() bool       { return len(s.Key) == 1 && s.Key[0] <= '9' }
 
-// Validate は、グローバルショートカットとして使ってよい組み合わせかを判定する。
-//
 // グローバルショートカットはどのアプリを使っていても先に横取りされるので、
 // うっかり ⌘V などを登録すると、すべてのアプリで貼り付けができなくなる。
 // そうした事故になる組み合わせはここで断る。
@@ -81,7 +69,7 @@ func (s Shortcut) Validate() error {
 		return errors.New("キーが指定されていません。")
 	}
 	if s.isFunctionKey() {
-		return nil // F1〜F20 は単独でも使える
+		return nil
 	}
 	if !s.Ctrl && !s.Option && !s.Cmd {
 		return errors.New("⌘ ⌃ ⌥ のいずれかと組み合わせてください。")
@@ -97,8 +85,6 @@ func (s Shortcut) Validate() error {
 	return nil
 }
 
-// String は保存や OS への登録に使う表記を返す（例: "Ctrl+Option+V"）。
-// 修飾キーは macOS の表示順（⌃ ⌥ ⇧ ⌘）で並べる。
 func (s Shortcut) String() string {
 	var parts []string
 	if s.Ctrl {
@@ -116,7 +102,6 @@ func (s Shortcut) String() string {
 	return strings.Join(append(parts, s.Key), "+")
 }
 
-// Keys は画面に出すためのキーの並びを返す（例: ["⌃", "⌥", "V"]）。
 func (s Shortcut) Keys() []string {
 	var keys []string
 	if s.Ctrl {
@@ -134,7 +119,6 @@ func (s Shortcut) Keys() []string {
 	return append(keys, s.Key)
 }
 
-// parseValid は Parse と Validate をまとめて行う。
 func parseValid(s string) (Shortcut, error) {
 	sc, err := Parse(s)
 	if err != nil {

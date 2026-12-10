@@ -7,24 +7,20 @@ import (
 	"minilauncher/plugins"
 )
 
-// tier は検索語とアプリ名の一致の強さ。大きいほど上位に並ぶ。
 type tier int
 
 const (
-	tierNone       tier = iota
-	tierFuzzy           // 文字が順番どおりに含まれる（"sfr" → Safari）
-	tierSubstring       // 途中に含まれる（"ord" → Word）
-	tierAcronym         // 単語の頭文字（"vsc" → Visual Studio Code）
-	tierWordPrefix      // 2語目以降の先頭（"code" → Visual Studio Code）
-	tierPrefix          // 先頭一致
-	tierExact           // 完全一致
+	tierNone tier = iota
+	tierFuzzy
+	tierSubstring
+	tierAcronym
+	tierWordPrefix
+	tierPrefix
+	tierExact
 )
 
-// normalize は比較用に文字列をそろえる（小文字、全角→半角、ひらがな→カタカナ）。
 func normalize(s string) string { return plugins.Fold(s) }
 
-// splitWords は表示名を単語に分ける。空白・記号のほか、
-// "TextEdit" のような大文字の切れ目でも分割する。結果は normalize 済み。
 func splitWords(s string) []string {
 	var words []string
 	var cur []rune
@@ -51,7 +47,6 @@ func splitWords(s string) []string {
 	return words
 }
 
-// isSubsequence は q の文字が t に順番どおり現れるかを返す。
 func isSubsequence(q, t string) bool {
 	qr := []rune(q)
 	if len(qr) == 0 {
@@ -69,8 +64,6 @@ func isSubsequence(q, t string) bool {
 	return false
 }
 
-// match は normalize 済みの検索語 q が、名前（norm と words）にどの強さで
-// 一致するかを返す。
 func match(q, norm string, words []string) tier {
 	if q == "" || norm == "" {
 		return tierNone

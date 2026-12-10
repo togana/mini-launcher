@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// testPNG は w×h の単色（左上だけ別の色）の PNG を作る。
 func testPNG(t *testing.T, w, h int, c color.Color) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -57,8 +56,6 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// ---- Store ----
-
 func TestStoreTextOrderAndDedupe(t *testing.T) {
 	s := openStore(t, t.TempDir(), Options{})
 	for _, v := range []string{"one", "two", "three"} {
@@ -70,7 +67,6 @@ func TestStoreTextOrderAndDedupe(t *testing.T) {
 		t.Fatalf("list = %v, want %v", got, want)
 	}
 
-	// 同じ内容をもう一度コピーすると、増えずに先頭へ移る。
 	id := s.List("", 0)[2].ID
 	s.AddText("one", "Browser")
 	list := s.List("", 0)
@@ -81,7 +77,6 @@ func TestStoreTextOrderAndDedupe(t *testing.T) {
 		t.Errorf("deduped entry = %+v, want same id %s with app Browser", list[0], id)
 	}
 
-	// 記録しないもの。
 	if s.AddText("   \n\t", "") {
 		t.Error("blank text was recorded")
 	}
@@ -104,15 +99,14 @@ func TestStoreLimitsAndSearch(t *testing.T) {
 		t.Fatalf("AddImage = %v, %v", ok, err)
 	}
 	s.AddText("gamma", "Notes")
-	// 上限3件なので、いちばん古い Alpha が押し出される。
 	if got, want := texts(s.List("", 0)), []string{"gamma", "<image>", "beta"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("list = %v, want %v", got, want)
 	}
 
-	if got := texts(s.List("BET", 0)); !reflect.DeepEqual(got, []string{"beta"}) { // 大文字小文字は区別しない
+	if got := texts(s.List("BET", 0)); !reflect.DeepEqual(got, []string{"beta"}) {
 		t.Errorf("List(BET) = %v", got)
 	}
-	if got := texts(s.List("preview", 0)); !reflect.DeepEqual(got, []string{"<image>"}) { // コピー元アプリ名でも探せる
+	if got := texts(s.List("preview", 0)); !reflect.DeepEqual(got, []string{"<image>"}) {
 		t.Errorf("List(preview) = %v", got)
 	}
 	if got := texts(s.List("", 2)); !reflect.DeepEqual(got, []string{"gamma", "<image>"}) {
@@ -146,7 +140,6 @@ func TestStoreImagesAndPersistence(t *testing.T) {
 	if thumbCfg.Width != 100 || thumbCfg.Height != 50 {
 		t.Errorf("thumb = %dx%d, want 100x50", thumbCfg.Width, thumbCfg.Height)
 	}
-	// 本人しか読めない権限で保存されている。
 	for _, p := range []string{s.ImagePath(img.ID), s.ThumbPath(img.ID), filepath.Join(dir, "history.json")} {
 		st, err := os.Stat(p)
 		if err != nil {
@@ -157,7 +150,6 @@ func TestStoreImagesAndPersistence(t *testing.T) {
 		}
 	}
 
-	// 同じ画像は増えない。PNG でないデータ・空データは記録しない。
 	s.AddImage(big, "")
 	if s.Len() != 1 {
 		t.Errorf("Len after duplicate image = %d, want 1", s.Len())
@@ -169,14 +161,12 @@ func TestStoreImagesAndPersistence(t *testing.T) {
 		t.Error("AddImage(nil) = true")
 	}
 
-	// 開き直しても残っている。
 	s.AddText("hello", "")
 	s2 := openStore(t, dir, Options{MaxEntries: 2})
 	if got, want := texts(s2.List("", 0)), []string{"hello", "<image>"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("reopened list = %v, want %v", got, want)
 	}
 
-	// 上限で押し出された画像は、ファイルも消える。
 	s2.AddText("a", "")
 	s2.AddText("b", "")
 	if exists(s2.ImagePath(img.ID)) || exists(s2.ThumbPath(img.ID)) {
@@ -207,7 +197,7 @@ func TestStoreDeleteClearTouch(t *testing.T) {
 	list := s.List("", 0)
 	imgID := list[1].ID
 
-	s.Touch(list[2].ID) // "a" を先頭へ
+	s.Touch(list[2].ID)
 	if got, want := texts(s.List("", 0)), []string{"a", "c", "<image>"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after Touch = %v, want %v", got, want)
 	}
@@ -238,8 +228,6 @@ func TestOpenRecoversFromBadState(t *testing.T) {
 	s := openStore(t, dir, Options{})
 	s.AddText("keep", "")
 
-	// 一覧にない古い画像ファイルは起動時に掃除される。
-	// できたばかりのものは、別プロセスが書いている途中かもしれないので残す。
 	orphan, fresh := s.ImagePath("orphan123"), s.ThumbPath("fresh456")
 	os.WriteFile(orphan, []byte("x"), 0o600)
 	os.WriteFile(fresh, []byte("x"), 0o600)
@@ -256,7 +244,6 @@ func TestOpenRecoversFromBadState(t *testing.T) {
 		t.Fatalf("Len = %d, want 1", s.Len())
 	}
 
-	// 一覧が壊れていても起動でき、壊れたファイルは退避される。
 	os.WriteFile(filepath.Join(dir, "history.json"), []byte("{broken"), 0o600)
 	s = openStore(t, dir, Options{})
 	if s.Len() != 0 || !exists(filepath.Join(dir, "history.json.broken")) {
@@ -277,15 +264,12 @@ func TestValidID(t *testing.T) {
 	}
 }
 
-// ---- サムネイル ----
-
 func TestMakeThumb(t *testing.T) {
 	small := testPNG(t, 50, 20, color.White)
 	if got, err := makeThumb(small, 100); err != nil || !bytes.Equal(got, small) {
 		t.Errorf("small image should be returned unchanged (err=%v)", err)
 	}
 
-	// 縦長: 長辺が maxSide になり、縦横比は保たれる。
 	tall, err := makeThumb(testPNG(t, 300, 900, color.White), 90)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +279,6 @@ func TestMakeThumb(t *testing.T) {
 		t.Errorf("tall thumb = %dx%d, want 30x90", cfg.Width, cfg.Height)
 	}
 
-	// 極端に細長くても 0 ピクセルにはならない。
 	thin, err := makeThumb(testPNG(t, 2000, 2, color.White), 100)
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +290,6 @@ func TestMakeThumb(t *testing.T) {
 }
 
 func TestMakeThumbAveragesColors(t *testing.T) {
-	// 左半分が赤・右半分が青の 200x100 を 2x1 に縮めると、左が赤・右が青になる。
 	src := image.NewNRGBA(image.Rect(0, 0, 200, 100))
 	for y := 0; y < 100; y++ {
 		for x := 0; x < 200; x++ {
@@ -332,7 +314,6 @@ func TestMakeThumbAveragesColors(t *testing.T) {
 		t.Errorf("right pixel = %v, want blue", got)
 	}
 
-	// 半透明の白: 縮小しても白のまま（透明部分の黒が混ざらない）。
 	half := image.NewNRGBA(image.Rect(0, 0, 100, 100))
 	for y := 0; y < 100; y++ {
 		for x := 0; x < 100; x++ {
@@ -354,9 +335,6 @@ func TestMakeThumbAveragesColors(t *testing.T) {
 	}
 }
 
-// ---- Watcher ----
-
-// fakePasteboard はテスト用のクリップボード。
 type fakePasteboard struct {
 	count  int64
 	info   Contents
@@ -390,7 +368,6 @@ func (f *fakePasteboard) WriteImagePNG(b []byte) int64 {
 	return f.count
 }
 
-// copy は他のアプリがコピーした状況をつくる。
 func (f *fakePasteboard) copy(info Contents, text string, png []byte, paths ...string) {
 	f.count++
 	f.info, f.text, f.png, f.paths = info, text, png, paths
@@ -401,11 +378,9 @@ func TestWatcherCapturesTextAndImages(t *testing.T) {
 	s := openStore(t, t.TempDir(), Options{})
 	w := NewWatcher(pb, s, 0)
 
-	// 起動前からクリップボードにあったものは取り込まない。
 	if w.Poll() || s.Len() != 0 {
 		t.Fatal("first Poll captured pre-existing content")
 	}
-	// 変化がなければ中身を読みに行かない。
 	w.Poll()
 	if pb.reads != 0 {
 		t.Fatalf("pasteboard was read %d times without a change", pb.reads)
@@ -443,7 +418,7 @@ func TestWatcherClassification(t *testing.T) {
 		text  string
 		png   []byte
 		paths []string
-		want  string // 履歴の先頭に来るはずのもの。"" なら記録されない
+		want  string
 	}{
 		{name: "プレーンテキスト", info: Contents{HasString: true}, text: "plain", want: "plain"},
 		{name: "スクリーンショット", info: Contents{HasImage: true}, png: shot, want: "<image>"},
@@ -495,9 +470,8 @@ func TestCopyToPasteboard(t *testing.T) {
 	w.Poll()
 	pb.copy(Contents{HasString: true}, "third", nil)
 	w.Poll()
-	list := s.List("", 0) // third, <image>, first
+	list := s.List("", 0)
 
-	// テキストを書き戻す → 先頭に移り、自分の書き込みは新しいコピーとして拾わない。
 	if err := w.CopyToPasteboard(list[2].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +485,6 @@ func TestCopyToPasteboard(t *testing.T) {
 		t.Fatalf("history = %v, want %v", got, want)
 	}
 
-	// 画像を書き戻す → 保存してあった PNG がそのまま載る。
 	if err := w.CopyToPasteboard(list[1].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +505,6 @@ func TestCopyToPasteboard(t *testing.T) {
 		t.Error("CopyToPasteboard(missing) returned nil error")
 	}
 
-	// 書き戻したあとに他のアプリがコピーすれば、また普通に記録される。
 	pb.copy(Contents{HasString: true}, "fourth", nil)
 	if !w.Poll() || s.List("", 0)[0].Text != "fourth" {
 		t.Error("copy after write-back was not captured")

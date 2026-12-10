@@ -32,7 +32,6 @@ type pluginFixture struct {
 	changes    int
 }
 
-// newPluginFixture は、偽のクリップボードと進められる時計をつないだプラグインを作る。
 func newPluginFixture(t *testing.T, configPath string) *pluginFixture {
 	t.Helper()
 	if configPath == "" {
@@ -85,7 +84,7 @@ func TestPluginInfo(t *testing.T) {
 
 func TestPluginSearchAndPreview(t *testing.T) {
 	f := newPluginFixture(t, "")
-	long := strings.Repeat("あいうえお", 6000) // 9万バイト
+	long := strings.Repeat("あいうえお", 6000)
 	f.Store.AddText("func main() {\n\tfmt.Println(\"hi\")\n}\n", "Xcode")
 	f.now = f.now.Add(time.Minute)
 	f.Store.AddText(long, "")
@@ -99,7 +98,6 @@ func TestPluginSearchAndPreview(t *testing.T) {
 	}
 	img, big, code := items[0], items[1], items[2]
 
-	// 一覧: 画像は大きさと縮小画像、テキストは1行にまとめた冒頭。
 	if img.Title != "画像 120 × 80" || img.Thumb != "/plugin/clipboard/thumb/"+img.ID || img.Glyph != "" || !img.Time.Equal(f.now) {
 		t.Errorf("image item = %+v", img)
 	}
@@ -116,7 +114,6 @@ func TestPluginSearchAndPreview(t *testing.T) {
 		t.Errorf("Search(zzz) = %+v, want nothing", none)
 	}
 
-	// プレビュー: テキストは全文（長すぎる場合は途中まで）、画像は原寸の URL。下端にコピー元と大きさ。
 	eq(t, "Preview(code)", mustPreview(t, f, code.ID), plugins.Preview{Text: "func main() {\n\tfmt.Println(\"hi\")\n}\n", Left: "Xcode からコピー", Right: "35 文字"})
 	p := mustPreview(t, f, big.ID)
 	if !utf8.ValidString(p.Text) || len(p.Text) > 20100 || !strings.HasSuffix(p.Text, "…（以下省略）") || p.Left != "" || p.Right != "30,000 文字" {
@@ -148,7 +145,6 @@ func TestPluginRunAndRemove(t *testing.T) {
 	items := f.Search("")
 	img, older := items[0], items[1]
 
-	// 選ぶとクリップボードに戻り、一覧の先頭に移る。
 	if err := f.Run(older.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -178,13 +174,11 @@ func TestPluginRunAndRemove(t *testing.T) {
 		t.Errorf("after Remove: %+v", got)
 	}
 
-	// すべて消去（メニューバーから）。画面にも知らせる。
 	f.changes = 0
 	f.Clear()
 	eq(t, "after Clear", []int{len(f.Search("")), f.changes}, []int{0, 1})
 }
 
-// ほかのプラグイン（計算・変換など）に渡す、クリップボードの読み取り。
 func TestPluginReadText(t *testing.T) {
 	f := newPluginFixture(t, "")
 	cases := []struct {
@@ -209,19 +203,16 @@ func TestPluginReadText(t *testing.T) {
 		if text != c.want || ok != c.ok {
 			t.Errorf("%s: ReadText() = %q, %v; want %q, %v", c.name, text, ok, c.want, c.ok)
 		}
-		// 読んではいけない内容・文字がない内容は、中身を取りに行くこともしない。
 		if !c.info.HasString || c.info.Concealed {
 			eq(t, c.name+": pasteboard reads", f.pb.reads, reads)
 		}
 	}
-	eq(t, "history after reading", len(f.Search("")), 0) // 読むだけでは履歴は増えない
+	eq(t, "history after reading", len(f.Search("")), 0)
 }
 
-// ほかのプラグインに渡す、クリップボードへの書き込み。
 func TestPluginCopyText(t *testing.T) {
 	f := newPluginFixture(t, "")
 
-	// 起動直後（監視がまだ1回も確かめていない）でも、自分で書いた分を拾い直さない。
 	if err := f.CopyText("1320"); err != nil {
 		t.Fatal(err)
 	}
@@ -234,10 +225,8 @@ func TestPluginCopyText(t *testing.T) {
 	if len(items) != 1 || items[0].Title != "1320" {
 		t.Fatalf("history after CopyText: %+v", items)
 	}
-	// コピー元は、最前面のアプリ（Safari）ではなくこのアプリ。
 	eq(t, "source", mustPreview(t, f, items[0].ID).Left, "MiniLauncher からコピー")
 
-	// ほかのアプリのコピーを挟んで、同じ文字をもう一度: 2件にならず、先頭に戻る。
 	f.pb.copy(Contents{HasString: true}, "from another app", nil)
 	if !f.Watcher.Poll() {
 		t.Fatal("copy from another app was not captured")
@@ -253,7 +242,6 @@ func TestPluginCopyText(t *testing.T) {
 		t.Error("the watcher captured our own write again")
 	}
 
-	// 履歴に残せない文字（大きすぎる・空白だけ）も、クリップボードには入る。画面への知らせは出さない。
 	f.changes = 0
 	huge := strings.Repeat("x", 1<<20+1)
 	for _, text := range []string{huge, " \n"} {
@@ -269,7 +257,6 @@ func TestPluginCopyText(t *testing.T) {
 	}
 	eq(t, "history and changes", []int{len(f.Search("")), f.changes}, []int{2, 0})
 
-	// このあとの、ほかのアプリでのコピーは普通に拾う。
 	f.pb.copy(Contents{HasString: true}, "next", nil)
 	if !f.Watcher.Poll() || f.Search("")[0].Title != "next" {
 		t.Error("a later copy from another app was not captured")
@@ -292,10 +279,8 @@ func TestPluginImages(t *testing.T) {
 	f.Store.AddImage(big, "")
 	items := f.Search("")
 	img, text := items[0], items[1]
-	// 本体（internal/backend）が "/plugin/clipboard" を外してから渡してくるのと同じ形にする。
 	h := http.StripPrefix("/plugin/clipboard", f.Plugin)
 
-	// 原寸はそのまま、縮小版は小さくなっている。
 	code, ctype, body := fetch(t, h, mustPreview(t, f, img.ID).Image)
 	if code != 200 || ctype != "image/png" || !bytes.Equal(body, big) {
 		t.Errorf("GET image: %d %s (%d bytes)", code, ctype, len(body))
@@ -305,13 +290,11 @@ func TestPluginImages(t *testing.T) {
 	if code != 200 || err != nil || cfg.Width != 240 || cfg.Height != 120 {
 		t.Errorf("GET thumb: %d %v %dx%d", code, err, cfg.Width, cfg.Height)
 	}
-	// 縮小版がなければ原寸で代用する。
 	os.Remove(f.Store.ThumbPath(img.ID))
 	if code, _, body := fetch(t, h, img.Thumb); code != 200 || !bytes.Equal(body, big) {
 		t.Errorf("GET thumb without thumb file: %d (%d bytes)", code, len(body))
 	}
 
-	// 画像でない id、存在しない id、パスをさかのぼろうとする id、ほかの URL では何も返さない。
 	for _, target := range []string{
 		"/plugin/clipboard/image/" + text.ID,
 		"/plugin/clipboard/image/doesnotexist",
@@ -331,7 +314,6 @@ func TestPluginImages(t *testing.T) {
 	}
 }
 
-// lockedPasteboard は、監視の goroutine とテストの両方から触れる偽のクリップボード。
 type lockedPasteboard struct {
 	mu sync.Mutex
 	fakePasteboard
@@ -370,7 +352,7 @@ func (l *lockedPasteboard) copyText(text string) {
 
 func TestPluginStartWatchesAndExpires(t *testing.T) {
 	pb := &lockedPasteboard{}
-	var clock atomic.Int64 // 現在時刻（Unix ナノ秒）
+	var clock atomic.Int64
 	clock.Store(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC).UnixNano())
 	p, err := New(Config{
 		Dir:               filepath.Join(t.TempDir(), "clipboard"),
@@ -387,8 +369,6 @@ func TestPluginStartWatchesAndExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 監視は、最初の1回でそのときの状態を覚えるだけ（起動前からあった内容は取り込まない）。
-	// ここで済ませておき、このあとのコピーが確実に「起動後の変化」になるようにする。
 	p.Watcher.Poll()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -404,13 +384,11 @@ func TestPluginStartWatchesAndExpires(t *testing.T) {
 		}
 	}
 
-	// ほかのアプリでのコピーを拾って、画面に知らせる。
 	pb.copyText("copied in another app")
 	wait("a copy")
 	if got := p.Search(""); len(got) != 1 || got[0].Title != "copied in another app" {
 		t.Errorf("Search after a copy = %+v", got)
 	}
-	// 期限（既定値の 7 日）を過ぎたら消して、画面に知らせる。
 	clock.Add(int64(8 * 24 * time.Hour))
 	wait("the entry expired")
 	if got := p.Search(""); len(got) != 0 {
@@ -449,7 +427,6 @@ func TestPluginOptions(t *testing.T) {
 	if options[0].Glyph == "" || options[1].Glyph == "" {
 		t.Error("options have no glyph")
 	}
-	// いまの値と既定値は、必ず選べる値の中にある（画面が ← → で隣の値に動けるように）。
 	for _, o := range options {
 		has := map[int]bool{}
 		for _, c := range o.Choices {
@@ -459,7 +436,6 @@ func TestPluginOptions(t *testing.T) {
 			t.Errorf("%s: value %d or default %d is not among the choices", o.ID, o.Value, o.Default)
 		}
 	}
-	// 選べる値はどれも設定できる範囲に入っている。
 	for _, n := range maxEntriesChoices {
 		for _, d := range keepDaysChoices {
 			if r := (retention{n, d}); !r.valid() {
@@ -468,14 +444,12 @@ func TestPluginOptions(t *testing.T) {
 		}
 	}
 
-	// 期間を決めると、説明もその値に合わせる。
 	f.SetOption(optionKeepDays, 90, false)
 	eq(t, "note for 90 days", f.Options()[1].Note, "最後にコピーしてから 90 日を過ぎた履歴は、自動で消えます。")
 	f.SetOption(optionKeepDays, 365, false)
 	eq(t, "note for a year", f.Options()[1].Note, "最後にコピーしてから 1 年を過ぎた履歴は、自動で消えます。")
 }
 
-// 設定ファイルを手で書き換えた値（選べる値にないもの）も、範囲内なら使える。
 func TestPluginOptionsFromHandEditedFile(t *testing.T) {
 	write := func(content string) *pluginFixture {
 		t.Helper()
@@ -501,7 +475,6 @@ func TestPluginOptionsFromHandEditedFile(t *testing.T) {
 		{"smallest", `{"clipboard":{"maxEntries":1,"keepDays":1}}`, map[string]int{"maxEntries": 1, "keepDays": 1}},
 		{"only one number", `{"clipboard":{"keepDays":7}}`, map[string]int{"maxEntries": 200, "keepDays": 7}},
 		{"explicit zero days", `{"clipboard":{"maxEntries":100,"keepDays":0}}`, map[string]int{"maxEntries": 100, "keepDays": 0}},
-		// 範囲外・読めない値は、その項目だけ既定値にする。
 		{"zero entries", `{"clipboard":{"maxEntries":0,"keepDays":7}}`, map[string]int{"maxEntries": 200, "keepDays": 7}},
 		{"negative", `{"clipboard":{"maxEntries":-5,"keepDays":-1}}`, map[string]int{"maxEntries": 200, "keepDays": 0}},
 		{"too large", fmt.Sprintf(`{"clipboard":{"maxEntries":%d,"keepDays":%d}}`, EntriesLimit+1, DaysLimit+1), map[string]int{"maxEntries": 200, "keepDays": 0}},
@@ -534,7 +507,6 @@ func TestPluginSetOption(t *testing.T) {
 		return []any{warning, err}
 	}
 
-	// 何も消えない変更は、そのまま反映して保存する。
 	eq(t, "more entries", set("maxEntries", 500, false), []any{"", nil})
 	eq(t, "30 days", set("keepDays", 30, false), []any{"", nil})
 	eq(t, "saved", saved(), map[string]int{"maxEntries": 500, "keepDays": 30})
@@ -542,13 +514,11 @@ func TestPluginSetOption(t *testing.T) {
 	eq(t, "options", optionValues(f.Options()), map[string]int{"maxEntries": 500, "keepDays": 30})
 	eq(t, "changes reported", f.changes, 0)
 
-	// 消える履歴がある変更は、確認が取れるまで何も変えずに、消える件数を知らせる。
 	eq(t, "fewer entries, unconfirmed", set("maxEntries", 50, false), []any{"50 件にすると、古い 13 件が消えます。", nil})
 	eq(t, "shorter period, unconfirmed", set("keepDays", 7, false), []any{"7 日にすると、それより古い 3 件が消えます。", nil})
 	eq(t, "saved (unchanged)", saved(), map[string]int{"maxEntries": 500, "keepDays": 30})
 	eq(t, "history (unchanged)", f.Store.Len(), 63)
 
-	// 確認が取れたら消して反映する。消えたことは画面にも知らせる。
 	eq(t, "shorter period, confirmed", set("keepDays", 7, true), []any{"", nil})
 	eq(t, "fewer entries, confirmed", set("maxEntries", 50, true), []any{"", nil})
 	eq(t, "history", f.Store.Len(), 50)
@@ -556,7 +526,6 @@ func TestPluginSetOption(t *testing.T) {
 	eq(t, "changes reported", f.changes, 2)
 	eq(t, "summary", strings.HasPrefix(f.Summary(), "クリップボード履歴 50 件・"), true)
 
-	// 無期限（0）に戻せる。範囲外の値・知らない項目は断る。
 	eq(t, "no time limit", set("keepDays", 0, false), []any{"", nil})
 	for _, bad := range []struct {
 		id    string
@@ -569,7 +538,6 @@ func TestPluginSetOption(t *testing.T) {
 	eq(t, "saved (after rejected values)", saved(), map[string]int{"maxEntries": 50, "keepDays": 0})
 	eq(t, "history (after rejected values)", f.Store.Len(), 50)
 
-	// 次回の起動でも同じ設定で始まる。
 	f2 := newPluginFixture(t, f.configPath)
 	eq(t, "after restart", optionValues(f2.Options()), map[string]int{"maxEntries": 50, "keepDays": 0})
 	eq(t, "store limits after restart", f2.Store.Limits(), Limits{MaxEntries: 50})
@@ -581,7 +549,6 @@ func TestPluginSetOptionReportsSaveFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "保存できませんでした") || warning != "" {
 		t.Errorf("SetOption = %q, %v", warning, err)
 	}
-	// 保存はできなくても、動作と画面の表示は新しい値でそろっている。
 	eq(t, "store limits", f.Store.Limits().MaxEntries, 100)
 	eq(t, "options", optionValues(f.Options())["maxEntries"], 100)
 }
@@ -596,7 +563,6 @@ func TestPluginSummary(t *testing.T) {
 	}
 }
 
-// 設定ファイルの形（前の版と同じ場所・同じ名前で読み書きする）。
 func TestPluginSettingsFormat(t *testing.T) {
 	f := newPluginFixture(t, "")
 	f.SetOption("maxEntries", 100, false)
