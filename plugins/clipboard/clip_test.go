@@ -1,0 +1,582 @@
+package clipboard
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// testPNG は w×h の単色（左上だけ別の色）の PNG を作る。
+func testPNG(t *testing.T, w, h int, c color.Color) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	img.Set(0, 0, color.NRGBA{1, 2, 3, 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func openStore(t *testing.T, dir string, opts Options) *Store {
+	t.Helper()
+	s, err := Open(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func texts(entries []Entry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		if e.Kind == KindImage {
+			out[i] = "<image>"
+		} else {
+			out[i] = e.Text
+		}
+	}
+	return out
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// ---- Store ----
+
+func TestStoreTextOrderAndDedupe(t *testing.T) {
+	s := openStore(t, t.TempDir(), Options{})
+	for _, v := range []string{"one", "two", "three"} {
+		if !s.AddText(v, "Editor") {
+			t.Fatalf("AddText(%q) = false", v)
+		}
+	}
+	if got, want := texts(s.List("", 0)), []string{"three", "two", "one"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("list = %v, want %v", got, want)
+	}
+
+	// 同じ内容をもう一度コピーすると、増えずに先頭へ移る。
+	id := s.List("", 0)[2].ID
+	s.AddText("one", "Browser")
+	list := s.List("", 0)
+	if got, want := texts(list), []string{"one", "three", "two"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after dedupe = %v, want %v", got, want)
+	}
+	if list[0].ID != id || list[0].App != "Browser" {
+		t.Errorf("deduped entry = %+v, want same id %s with app Browser", list[0], id)
+	}
+
+	// 記録しないもの。
+	if s.AddText("   \n\t", "") {
+		t.Error("blank text was recorded")
+	}
+	if s.AddText(string([]byte{0xff, 0xfe, 'a'}), "") {
+		t.Error("invalid UTF-8 was recorded")
+	}
+	if s.Len() != 3 {
+		t.Errorf("Len = %d, want 3", s.Len())
+	}
+}
+
+func TestStoreLimitsAndSearch(t *testing.T) {
+	s := openStore(t, t.TempDir(), Options{MaxEntries: 3, MaxTextBytes: 10})
+	if s.AddText("this is longer than ten bytes", "") {
+		t.Error("oversized text was recorded")
+	}
+	s.AddText("Alpha", "Notes")
+	s.AddText("beta", "Safari")
+	if ok, err := s.AddImage(testPNG(t, 8, 8, color.White), "Preview"); !ok || err != nil {
+		t.Fatalf("AddImage = %v, %v", ok, err)
+	}
+	s.AddText("gamma", "Notes")
+	// 上限3件なので、いちばん古い Alpha が押し出される。
+	if got, want := texts(s.List("", 0)), []string{"gamma", "<image>", "beta"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("list = %v, want %v", got, want)
+	}
+
+	if got := texts(s.List("BET", 0)); !reflect.DeepEqual(got, []string{"beta"}) { // 大文字小文字は区別しない
+		t.Errorf("List(BET) = %v", got)
+	}
+	if got := texts(s.List("preview", 0)); !reflect.DeepEqual(got, []string{"<image>"}) { // コピー元アプリ名でも探せる
+		t.Errorf("List(preview) = %v", got)
+	}
+	if got := texts(s.List("", 2)); !reflect.DeepEqual(got, []string{"gamma", "<image>"}) {
+		t.Errorf("List(limit 2) = %v", got)
+	}
+	if got := s.List("nothing", 0); len(got) != 0 {
+		t.Errorf("List(nothing) = %v", texts(got))
+	}
+}
+
+func TestStoreImagesAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir, Options{MaxEntries: 2, ThumbSide: 100})
+
+	big := testPNG(t, 400, 200, color.NRGBA{200, 30, 30, 255})
+	if ok, err := s.AddImage(big, "Screenshot"); !ok || err != nil {
+		t.Fatalf("AddImage = %v, %v", ok, err)
+	}
+	img := s.List("", 0)[0]
+	if img.Kind != KindImage || img.Width != 400 || img.Height != 200 || img.Bytes != len(big) {
+		t.Fatalf("image entry = %+v", img)
+	}
+	if !ValidID(img.ID) {
+		t.Fatalf("id %q is not valid", img.ID)
+	}
+	saved, err := os.ReadFile(s.ImagePath(img.ID))
+	if err != nil || !bytes.Equal(saved, big) {
+		t.Fatalf("stored image differs from the original (err=%v)", err)
+	}
+	thumbCfg := decodeConfig(t, s.ThumbPath(img.ID))
+	if thumbCfg.Width != 100 || thumbCfg.Height != 50 {
+		t.Errorf("thumb = %dx%d, want 100x50", thumbCfg.Width, thumbCfg.Height)
+	}
+	// 本人しか読めない権限で保存されている。
+	for _, p := range []string{s.ImagePath(img.ID), s.ThumbPath(img.ID), filepath.Join(dir, "history.json")} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Errorf("%s has mode %v, want 0600", filepath.Base(p), st.Mode().Perm())
+		}
+	}
+
+	// 同じ画像は増えない。PNG でないデータ・空データは記録しない。
+	s.AddImage(big, "")
+	if s.Len() != 1 {
+		t.Errorf("Len after duplicate image = %d, want 1", s.Len())
+	}
+	if ok, err := s.AddImage([]byte("not a png"), ""); ok || err == nil {
+		t.Errorf("AddImage(garbage) = %v, %v", ok, err)
+	}
+	if ok, _ := s.AddImage(nil, ""); ok {
+		t.Error("AddImage(nil) = true")
+	}
+
+	// 開き直しても残っている。
+	s.AddText("hello", "")
+	s2 := openStore(t, dir, Options{MaxEntries: 2})
+	if got, want := texts(s2.List("", 0)), []string{"hello", "<image>"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reopened list = %v, want %v", got, want)
+	}
+
+	// 上限で押し出された画像は、ファイルも消える。
+	s2.AddText("a", "")
+	s2.AddText("b", "")
+	if exists(s2.ImagePath(img.ID)) || exists(s2.ThumbPath(img.ID)) {
+		t.Error("image files of an evicted entry were left behind")
+	}
+}
+
+func decodeConfig(t *testing.T, path string) image.Config {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cfg, err := png.DecodeConfig(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestStoreDeleteClearTouch(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir, Options{})
+	s.AddText("a", "")
+	s.AddImage(testPNG(t, 4, 4, color.Black), "")
+	s.AddText("c", "")
+	list := s.List("", 0)
+	imgID := list[1].ID
+
+	s.Touch(list[2].ID) // "a" を先頭へ
+	if got, want := texts(s.List("", 0)), []string{"a", "c", "<image>"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after Touch = %v, want %v", got, want)
+	}
+
+	if !s.Delete(imgID) || s.Delete("nope") {
+		t.Error("Delete returned the wrong result")
+	}
+	if exists(s.ImagePath(imgID)) {
+		t.Error("image file was not removed on Delete")
+	}
+	if _, ok := s.Get(imgID); ok {
+		t.Error("Get found a deleted entry")
+	}
+
+	s.AddImage(testPNG(t, 4, 4, color.White), "")
+	id2 := s.List("", 0)[0].ID
+	s.Clear()
+	if s.Len() != 0 || exists(s.ImagePath(id2)) {
+		t.Error("Clear left entries or files behind")
+	}
+	if got := openStore(t, dir, Options{}).Len(); got != 0 {
+		t.Errorf("reopened after Clear: Len = %d", got)
+	}
+}
+
+func TestOpenRecoversFromBadState(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir, Options{})
+	s.AddText("keep", "")
+
+	// 一覧にない古い画像ファイルは起動時に掃除される。
+	// できたばかりのものは、別プロセスが書いている途中かもしれないので残す。
+	orphan, fresh := s.ImagePath("orphan123"), s.ThumbPath("fresh456")
+	os.WriteFile(orphan, []byte("x"), 0o600)
+	os.WriteFile(fresh, []byte("x"), 0o600)
+	old := time.Now().Add(-2 * time.Minute)
+	os.Chtimes(orphan, old, old)
+	s = openStore(t, dir, Options{})
+	if exists(orphan) {
+		t.Error("old orphan image was not removed")
+	}
+	if !exists(fresh) {
+		t.Error("a file that was just created was removed")
+	}
+	if s.Len() != 1 {
+		t.Fatalf("Len = %d, want 1", s.Len())
+	}
+
+	// 一覧が壊れていても起動でき、壊れたファイルは退避される。
+	os.WriteFile(filepath.Join(dir, "history.json"), []byte("{broken"), 0o600)
+	s = openStore(t, dir, Options{})
+	if s.Len() != 0 || !exists(filepath.Join(dir, "history.json.broken")) {
+		t.Error("corrupt history.json was not set aside")
+	}
+}
+
+func TestValidID(t *testing.T) {
+	for _, id := range []string{newID(), "abc123"} {
+		if !ValidID(id) {
+			t.Errorf("ValidID(%q) = false", id)
+		}
+	}
+	for _, id := range []string{"", "..", "../etc/passwd", "a/b", "ABC", "a.png", strings.Repeat("a", 41)} {
+		if ValidID(id) {
+			t.Errorf("ValidID(%q) = true", id)
+		}
+	}
+}
+
+// ---- サムネイル ----
+
+func TestMakeThumb(t *testing.T) {
+	small := testPNG(t, 50, 20, color.White)
+	if got, err := makeThumb(small, 100); err != nil || !bytes.Equal(got, small) {
+		t.Errorf("small image should be returned unchanged (err=%v)", err)
+	}
+
+	// 縦長: 長辺が maxSide になり、縦横比は保たれる。
+	tall, err := makeThumb(testPNG(t, 300, 900, color.White), 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := png.DecodeConfig(bytes.NewReader(tall))
+	if cfg.Width != 30 || cfg.Height != 90 {
+		t.Errorf("tall thumb = %dx%d, want 30x90", cfg.Width, cfg.Height)
+	}
+
+	// 極端に細長くても 0 ピクセルにはならない。
+	thin, err := makeThumb(testPNG(t, 2000, 2, color.White), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ = png.DecodeConfig(bytes.NewReader(thin))
+	if cfg.Width != 100 || cfg.Height != 1 {
+		t.Errorf("thin thumb = %dx%d, want 100x1", cfg.Width, cfg.Height)
+	}
+}
+
+func TestMakeThumbAveragesColors(t *testing.T) {
+	// 左半分が赤・右半分が青の 200x100 を 2x1 に縮めると、左が赤・右が青になる。
+	src := image.NewNRGBA(image.Rect(0, 0, 200, 100))
+	for y := 0; y < 100; y++ {
+		for x := 0; x < 200; x++ {
+			if x < 100 {
+				src.Set(x, y, color.NRGBA{255, 0, 0, 255})
+			} else {
+				src.Set(x, y, color.NRGBA{0, 0, 255, 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	png.Encode(&buf, src)
+	out, err := makeThumb(buf.Bytes(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := png.Decode(bytes.NewReader(out))
+	if got := color.NRGBAModel.Convert(img.At(0, 0)); got != (color.NRGBA{255, 0, 0, 255}) {
+		t.Errorf("left pixel = %v, want red", got)
+	}
+	if got := color.NRGBAModel.Convert(img.At(1, 0)); got != (color.NRGBA{0, 0, 255, 255}) {
+		t.Errorf("right pixel = %v, want blue", got)
+	}
+
+	// 半透明の白: 縮小しても白のまま（透明部分の黒が混ざらない）。
+	half := image.NewNRGBA(image.Rect(0, 0, 100, 100))
+	for y := 0; y < 100; y++ {
+		for x := 0; x < 100; x++ {
+			if (x+y)%2 == 0 {
+				half.Set(x, y, color.NRGBA{255, 255, 255, 255})
+			}
+		}
+	}
+	buf.Reset()
+	png.Encode(&buf, half)
+	out, err = makeThumb(buf.Bytes(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ = png.Decode(bytes.NewReader(out))
+	got := color.NRGBAModel.Convert(img.At(5, 5)).(color.NRGBA)
+	if got.R < 250 || got.G < 250 || got.B < 250 || got.A < 120 || got.A > 135 {
+		t.Errorf("half-transparent white became %v", got)
+	}
+}
+
+// ---- Watcher ----
+
+// fakePasteboard はテスト用のクリップボード。
+type fakePasteboard struct {
+	count  int64
+	info   Contents
+	text   string
+	png    []byte
+	paths  []string
+	front  string
+	reads  int
+	writes []string
+}
+
+func (f *fakePasteboard) ChangeCount() int64 { return f.count }
+func (f *fakePasteboard) Contents() Contents { return f.info }
+func (f *fakePasteboard) ReadString() string { f.reads++; return f.text }
+func (f *fakePasteboard) ReadImagePNG() []byte {
+	f.reads++
+	return f.png
+}
+func (f *fakePasteboard) ReadFilePaths() []string { f.reads++; return f.paths }
+func (f *fakePasteboard) FrontmostApp() string    { return f.front }
+func (f *fakePasteboard) WriteString(s string) int64 {
+	f.count++
+	f.info, f.text, f.png, f.paths = Contents{HasString: true}, s, nil, nil
+	f.writes = append(f.writes, "text:"+s)
+	return f.count
+}
+func (f *fakePasteboard) WriteImagePNG(b []byte) int64 {
+	f.count++
+	f.info, f.text, f.png, f.paths = Contents{HasImage: true}, "", b, nil
+	f.writes = append(f.writes, "image")
+	return f.count
+}
+
+// copy は他のアプリがコピーした状況をつくる。
+func (f *fakePasteboard) copy(info Contents, text string, png []byte, paths ...string) {
+	f.count++
+	f.info, f.text, f.png, f.paths = info, text, png, paths
+}
+
+func TestWatcherCapturesTextAndImages(t *testing.T) {
+	pb := &fakePasteboard{count: 41, info: Contents{HasString: true}, text: "from before launch", front: "Safari"}
+	s := openStore(t, t.TempDir(), Options{})
+	w := NewWatcher(pb, s, 0)
+
+	// 起動前からクリップボードにあったものは取り込まない。
+	if w.Poll() || s.Len() != 0 {
+		t.Fatal("first Poll captured pre-existing content")
+	}
+	// 変化がなければ中身を読みに行かない。
+	w.Poll()
+	if pb.reads != 0 {
+		t.Fatalf("pasteboard was read %d times without a change", pb.reads)
+	}
+
+	pb.copy(Contents{HasString: true}, "hello", nil)
+	if !w.Poll() {
+		t.Fatal("text copy was not captured")
+	}
+	if w.Poll() {
+		t.Fatal("same change was captured twice")
+	}
+
+	shot := testPNG(t, 30, 20, color.White)
+	pb.front = "Screenshot"
+	pb.copy(Contents{HasImage: true}, "", shot)
+	if !w.Poll() {
+		t.Fatal("image copy was not captured")
+	}
+
+	list := s.List("", 0)
+	if got, want := texts(list), []string{"<image>", "hello"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("history = %v, want %v", got, want)
+	}
+	if list[0].App != "Screenshot" || list[1].App != "Safari" || list[0].Width != 30 {
+		t.Errorf("entries = %+v", list)
+	}
+}
+
+func TestWatcherClassification(t *testing.T) {
+	shot := testPNG(t, 10, 10, color.White)
+	cases := []struct {
+		name  string
+		info  Contents
+		text  string
+		png   []byte
+		paths []string
+		want  string // 履歴の先頭に来るはずのもの。"" なら記録されない
+	}{
+		{name: "プレーンテキスト", info: Contents{HasString: true}, text: "plain", want: "plain"},
+		{name: "スクリーンショット", info: Contents{HasImage: true}, png: shot, want: "<image>"},
+		{name: "パスワードマネージャー", info: Contents{HasString: true, Concealed: true}, text: "hunter2", want: ""},
+		{name: "印付きの画像", info: Contents{HasImage: true, Concealed: true}, png: shot, want: ""},
+		{name: "Excelのセル（文字＋書式＋画像）", info: Contents{HasString: true, HasRichText: true, HasImage: true}, text: "A1\tB1", png: shot, want: "A1\tB1"},
+		{name: "ブラウザの画像コピー（画像＋URL＋HTML）", info: Contents{HasString: true, HasRichText: true, HasImage: true}, text: "https://example.com/cat.png", png: shot, want: "<image>"},
+		{name: "画像＋URLだけ", info: Contents{HasString: true, HasImage: true}, text: "https://example.com/cat.png", png: shot, want: "<image>"},
+		{name: "画像＋HTMLだけ", info: Contents{HasRichText: true, HasImage: true}, png: shot, want: "<image>"},
+		{name: "Finderのファイル（ファイル名ではなくパスを残す）", info: Contents{HasFileURL: true, HasString: true}, text: "a.png", paths: []string{"/tmp/a.png", "/tmp/b.png"}, want: "/tmp/a.png\n/tmp/b.png"},
+		{name: "画像＋ファイル参照（撮影ツールなど）は画像", info: Contents{HasFileURL: true, HasImage: true}, png: shot, paths: []string{"/tmp/shot.png"}, want: "<image>"},
+		{name: "ファイル参照だけでパスが読めなければファイル名", info: Contents{HasFileURL: true, HasString: true}, text: "a.png", want: "a.png"},
+		{name: "画像の変換に失敗したら文字にフォールバック", info: Contents{HasString: true, HasImage: true}, text: "https://example.com/x.webp", png: nil, want: "https://example.com/x.webp"},
+		{name: "壊れた画像", info: Contents{HasImage: true}, png: []byte("garbage"), want: ""},
+		{name: "空", info: Contents{}, want: ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pb := &fakePasteboard{}
+			s := openStore(t, t.TempDir(), Options{})
+			w := NewWatcher(pb, s, 0)
+			w.Poll()
+			pb.copy(c.info, c.text, c.png, c.paths...)
+			added := w.Poll()
+			got := ""
+			if list := s.List("", 0); len(list) > 0 {
+				got = texts(list)[0]
+			}
+			if got != c.want || added != (c.want != "") {
+				t.Errorf("recorded %q (added=%v), want %q", got, added, c.want)
+			}
+			if c.info.Concealed && pb.reads != 0 {
+				t.Errorf("concealed content was read %d times", pb.reads)
+			}
+		})
+	}
+}
+
+func TestCopyToPasteboard(t *testing.T) {
+	pb := &fakePasteboard{}
+	s := openStore(t, t.TempDir(), Options{})
+	w := NewWatcher(pb, s, 0)
+	w.Poll()
+
+	shot := testPNG(t, 12, 12, color.White)
+	pb.copy(Contents{HasString: true}, "first", nil)
+	w.Poll()
+	pb.copy(Contents{HasImage: true}, "", shot)
+	w.Poll()
+	pb.copy(Contents{HasString: true}, "third", nil)
+	w.Poll()
+	list := s.List("", 0) // third, <image>, first
+
+	// テキストを書き戻す → 先頭に移り、自分の書き込みは新しいコピーとして拾わない。
+	if err := w.CopyToPasteboard(list[2].ID); err != nil {
+		t.Fatal(err)
+	}
+	if pb.text != "first" {
+		t.Errorf("pasteboard text = %q, want first", pb.text)
+	}
+	if w.Poll() {
+		t.Error("our own write was captured as a new copy")
+	}
+	if got, want := texts(s.List("", 0)), []string{"first", "third", "<image>"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("history = %v, want %v", got, want)
+	}
+
+	// 画像を書き戻す → 保存してあった PNG がそのまま載る。
+	if err := w.CopyToPasteboard(list[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(pb.png, shot) {
+		t.Error("pasteboard image differs from the stored one")
+	}
+	if w.Poll() || s.Len() != 3 {
+		t.Error("image write-back created a new entry")
+	}
+	if got := texts(s.List("", 0))[0]; got != "<image>" {
+		t.Errorf("first entry = %q, want <image>", got)
+	}
+	if !reflect.DeepEqual(pb.writes, []string{"text:first", "image"}) {
+		t.Errorf("writes = %v", pb.writes)
+	}
+
+	if err := w.CopyToPasteboard("missing"); err == nil {
+		t.Error("CopyToPasteboard(missing) returned nil error")
+	}
+
+	// 書き戻したあとに他のアプリがコピーすれば、また普通に記録される。
+	pb.copy(Contents{HasString: true}, "fourth", nil)
+	if !w.Poll() || s.List("", 0)[0].Text != "fourth" {
+		t.Error("copy after write-back was not captured")
+	}
+}
+
+func TestWatcherRun(t *testing.T) {
+	pb := &fakePasteboard{}
+	s := openStore(t, t.TempDir(), Options{})
+	w := NewWatcher(pb, s, 5*time.Millisecond)
+	changed := make(chan struct{}, 8)
+	w.OnChange = func() { changed <- struct{}{} }
+	w.Poll()
+	pb.copy(Contents{HasString: true}, "via Run", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnChange was not called")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not stop after cancel")
+	}
+	if s.Len() != 1 {
+		t.Errorf("Len = %d, want 1", s.Len())
+	}
+}
+
+func TestIsSingleURL(t *testing.T) {
+	for _, s := range []string{"https://example.com/a.png", "http://x.test", "file:///tmp/a.png", "data:image/png;base64,AAAA"} {
+		if !isSingleURL(s) {
+			t.Errorf("isSingleURL(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"hello", "see https://example.com", "https://a.test https://b.test", "mailto:a@b.c", "C:\\path", ""} {
+		if isSingleURL(s) {
+			t.Errorf("isSingleURL(%q) = true", s)
+		}
+	}
+}

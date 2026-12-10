@@ -1,0 +1,443 @@
+/*
+ * 色と寸法はここの変数にまとめている。
+ * アクセント色（--accent）は「いまどこにいるか」を示す場所だけに使う:
+ * 入力カーソル、選択行の左端の線、モードのアイコン。
+ */
+:root {
+  color-scheme: light dark;
+
+  --surface: #f7f7f8;   /* ウィンドウの地 */
+  --raised: #ffffff;    /* 一段上の面（モード切り替えの選択側、プレビューの画像の下地） */
+  --ink: #1b1c1f;       /* 本文 */
+  --ink-2: #55575d;     /* 補足 */
+  --ink-3: #606369;     /* さらに控えめな補足（選択行の上でも読める濃さ） */
+  --hairline: rgba(0, 0, 0, 0.1);
+  --select: rgba(0, 0, 0, 0.07); /* 選択行の地 */
+  --accent: #007d9c;
+
+  --row: 44px;          /* 一覧1行の高さ。440px のウィンドウにちょうど8行入る */
+  --gutter: 16px;       /* 左右の余白 */
+  --icon: 32px;         /* アイコン列の幅 */
+  --gap: 12px;          /* アイコンと文字の間 */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1f2023;
+    --raised: #2c2d31;
+    --ink: #f2f2f3;
+    --ink-2: #b0b2b7;
+    --ink-3: #9ea1a7;
+    --hairline: rgba(255, 255, 255, 0.09);
+    --select: rgba(255, 255, 255, 0.09);
+    --accent: #00add8;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; margin: 0; }
+
+body {
+  display: grid;
+  grid-template-rows: 58px minmax(0, 1fr) 30px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  font: 14px/1.3 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+/* ---- 検索欄 ---- */
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--icon);
+  height: var(--icon);
+  color: var(--accent);
+}
+
+/* 入力文字の左端は、下に並ぶ名前の左端とそろう */
+#query {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  caret-color: var(--accent);
+  font: inherit;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+#query::placeholder { color: var(--ink-3); }
+
+/* 設定画面の見出し。検索欄と同じ位置・同じ大きさに置く */
+#title {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+body[data-mode="settings"] #query { display: none; }
+body[data-mode="settings"] #title { display: block; }
+
+.modes {
+  flex: none;
+  display: flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--select);
+}
+.modes button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+}
+.modes button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 0 0 0.5px var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 設定を開くボタン。モード切り替えのすぐ右に置く */
+.tool {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-2);
+  cursor: default;
+}
+.tool:hover,
+.tool[aria-pressed="true"] { background: var(--select); color: var(--ink); }
+.tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---- 一覧とプレビュー ---- */
+
+main {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr); /* 中身が長くても main の高さを超えない（各欄の中でスクロールする） */
+  min-height: 0;
+}
+/* プレビューつきのビュー（クリップボード履歴など）は、左に一覧、右に中身 */
+body[data-preview="true"] main { grid-template-columns: 300px minmax(0, 1fr); }
+
+#list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  height: var(--row);
+  padding: 0 var(--gutter);
+}
+.row[aria-selected="true"] { background: var(--select); }
+.row[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+}
+
+.row .lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--icon);
+  height: var(--icon);
+  color: var(--ink-3);
+}
+.row .lead img { display: block; width: var(--icon); height: var(--icon); }
+.row .lead img.thumb {
+  object-fit: cover;
+  border-radius: 5px;
+  background: var(--raised);
+  box-shadow: 0 0 0 0.5px var(--hairline);
+}
+
+.row .name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.row .sub {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.row .when {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* プレビューつきのビューの行は「名前」ではなく中身の冒頭なので、本文の書体で出す */
+body[data-preview="true"] .row .name { font-weight: 400; font-size: 13px; }
+
+#preview { display: none; }
+body[data-preview="true"] #preview {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--hairline);
+}
+
+#preview-body { min-height: 0; overflow: auto; }
+
+/* コピーした文字はコードであることも多いので、桁がそろう等幅で見せる */
+#preview-body pre {
+  margin: 0;
+  padding: 14px var(--gutter);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.6 ui-monospace, "SF Mono", Menlo, "Noto Sans Mono CJK JP", monospace;
+  tab-size: 4;
+}
+
+#preview-body.image {
+  display: grid;
+  place-items: center;
+  padding: var(--gutter);
+  overflow: hidden;
+}
+#preview-body.image img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 4px;
+  background: var(--raised);
+  box-shadow: 0 0 0 0.5px var(--hairline), 0 2px 10px rgba(0, 0, 0, 0.16);
+}
+
+#preview-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap);
+  margin: 0;
+  padding: 8px var(--gutter);
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+#preview-meta:empty { display: none; }
+#meta-source { overflow: hidden; text-overflow: ellipsis; }
+#meta-size { flex: none; font-variant-numeric: tabular-nums; }
+
+/* ---- 設定画面 ---- */
+
+#settings { display: none; }
+body[data-mode="settings"] #list,
+body[data-mode="settings"] #empty { display: none; }
+body[data-mode="settings"] #settings {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+#settings-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  outline: 0;
+}
+
+/* ショートカットの2行と、履歴の2行のあいだの区切り。線は文字の左端から引く */
+#settings-list .divider {
+  height: 1px;
+  margin: 6px var(--gutter) 6px calc(var(--gutter) + var(--icon) + var(--gap));
+  background: var(--hairline);
+}
+
+/* 行の右側: いまの値 */
+.row .value {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.row[aria-selected="true"] .value { color: var(--ink); }
+.value .prompt { margin-left: 2px; }
+
+.keys { display: inline-flex; gap: 4px; }
+.keys kbd {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+/* キーの入力待ち。いま入力を受けている場所なので、入力カーソルと同じ色の枠で示す */
+.value.recording {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* 件数・期間: 値の左右に ‹ › を置く（← → で変えられる項目の目印）。選択中の行でだけ濃くする */
+.value .amount { min-width: 58px; text-align: center; }
+.value .step {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-3);
+  cursor: default;
+  opacity: 0.55;
+}
+.row[aria-selected="true"] .step { color: var(--ink-2); opacity: 1; }
+.row[aria-selected="true"] .step:hover { background: var(--select); color: var(--ink); }
+.row .value .step:disabled { opacity: 0.25; background: none; }
+
+/* 履歴が消える変更の確認待ち */
+.value.pending .amount { font-weight: 600; }
+.value .confirm {
+  height: 24px;
+  margin-left: 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+}
+
+/* 選択中の項目の説明。文字の左端を項目名にそろえる */
+#settings-note {
+  min-height: 0;
+  margin: 0;
+  padding: 12px 48px 0 calc(var(--gutter) + var(--icon) + var(--gap));
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+#settings-note[data-tone="warn"] { color: var(--ink); font-weight: 500; }
+
+/* いま保存している量と保存先。履歴のプレビュー下の欄と同じ体裁 */
+#settings-usage {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap);
+  margin: 0;
+  padding: 8px var(--gutter);
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+#usage-amount { flex: none; font-variant-numeric: tabular-nums; }
+#usage-dir { overflow: hidden; text-overflow: ellipsis; }
+
+/* 一覧が空のときの案内。一覧とプレビューの上に重ねる */
+#empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0 48px 24px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  white-space: pre-line;
+}
+#empty[hidden] { display: none; }
+
+/* ---- 下端のキー案内 ---- */
+
+#hints {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 var(--gutter);
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+#hints span { display: inline-flex; align-items: center; gap: 6px; }
+#hints .last { margin-left: auto; }
+
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--select);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+}

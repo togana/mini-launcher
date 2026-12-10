@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MiniLauncher</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-mode="launcher" data-preview="false">
+
+  <header class="search">
+    <!-- いまのビューを示すアイコン。一覧のアイコンと同じ列に置く（中身は app.js が入れる） -->
+    <span class="glyph" id="glyph" aria-hidden="true"></span>
+
+    <input id="query" type="text" role="combobox" aria-controls="list" aria-expanded="true"
+           aria-autocomplete="list" autocomplete="off" autocorrect="off" autocapitalize="off"
+           spellcheck="false" autofocus>
+    <!-- 設定画面では、検索欄の代わりに見出しを出す -->
+    <h1 id="title">設定</h1>
+
+    <!-- ビューの切り替え。ボタンは、組み込まれているプラグインに合わせて app.js が作る -->
+    <div class="modes" id="modes"></div>
+    <button type="button" id="settings-button" class="tool" aria-label="設定" aria-pressed="false" title="設定（⌘,）" tabindex="-1">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 7h9.5M18.5 7H20M4 12h1.5M10.5 12H20M4 17h7.5M16.5 17H20"/>
+        <circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="12" r="2.5"/><circle cx="14" cy="17" r="2.5"/>
+      </svg>
+    </button>
+  </header>
+
+  <main>
+    <ul id="list" role="listbox" aria-label="検索結果"></ul>
+    <section id="preview" aria-label="プレビュー">
+      <div id="preview-body"></div>
+      <p id="preview-meta"><span id="meta-source"></span><span id="meta-size"></span></p>
+    </section>
+    <p id="empty" hidden></p>
+
+    <!-- 設定画面（frontend/settings.js）。行は一覧と同じ見た目にしている -->
+    <section id="settings" aria-label="設定">
+      <ul id="settings-list" role="listbox" aria-label="設定項目" tabindex="-1"></ul>
+      <p id="settings-note" role="status"></p>
+      <p id="settings-usage"><span id="usage-amount"></span><span id="usage-dir"></span></p>
+    </section>
+  </main>
+
+  <footer id="hints"></footer>
+
+</body>
+</html>
