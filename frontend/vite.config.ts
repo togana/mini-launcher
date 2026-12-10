@@ -2,8 +2,13 @@ import { defineConfig } from "vite";
 import solid from "@solidjs/vite-plugin";
 import panda from "@pandacss/vite";
 
+// 開発サーバーは IPv4 で待つ（Wails の転送は localhost を IPv4 でつなぐ）。画面は Wails の
+// オリジンから開かれるので、ホットリロードの WebSocket は Vite に直接つながせる。
+const host = "127.0.0.1";
+const port = 9245;
+
 export default defineConfig({
   plugins: [panda(), solid()],
-  server: { port: 9245, strictPort: true },
+  server: { host, port, strictPort: true, hmr: { protocol: "ws", host, port } },
   build: { outDir: "dist", emptyOutDir: true },
 });
