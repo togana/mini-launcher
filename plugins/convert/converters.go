@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -31,8 +30,6 @@ var converters = []Converter{
 	{ID: "base64-decode", Name: "Base64 デコード", Keywords: []string{"b64", "decode"}, Convert: base64Decode},
 	{ID: "url-encode", Name: "URL エンコード", Keywords: []string{"percent", "encode"}, Convert: urlEncode},
 	{ID: "url-decode", Name: "URL デコード", Keywords: []string{"percent", "decode"}, Convert: urlDecode},
-	{ID: "url-encode-whole", Name: "URL エンコード（全体）", Keywords: []string{"percent", "encode", "uri", "full", "全体"}, Convert: urlEncodeWhole},
-	{ID: "url-decode-whole", Name: "URL デコード（全体）", Keywords: []string{"percent", "decode", "uri", "full", "全体"}, Convert: urlDecodeWhole},
 	{ID: "html-escape", Name: "HTML エスケープ", Keywords: []string{"entity", "encode", "エンコード"}, Convert: htmlEscape},
 	{ID: "html-unescape", Name: "HTML アンエスケープ", Keywords: []string{"entity", "decode", "デコード"}, Convert: htmlUnescape},
 	{ID: "unicode-escape", Name: "Unicode エスケープ", Keywords: []string{"ユニコード", "encode", "エンコード"}, Convert: unicodeEscape},
@@ -67,24 +64,20 @@ func base64Decode(input string) (string, error) {
 	return string(decoded), nil
 }
 
-func urlEncode(input string) (string, error) {
-	return strings.ReplaceAll(url.QueryEscape(input), "+", "%20"), nil
-}
-
-// URL の区切りに使う文字（RFC 3986 の reserved）。全体のエンコードではそのまま残し、
-// 全体のデコードでは、これを表す %XX を戻さずに残す（戻すと URL の区切りが変わってしまう）。
+// URL の区切りに使う文字（RFC 3986 の reserved）。エンコードではそのまま残し、
+// デコードでは、これを表す %XX を戻さずに残す（戻すと URL の区切りが変わってしまう）。
 const urlReserved = ":/?#[]@!$&'()*+,;="
 
 // もとから %XX になっている箇所も残す。二重にエンコードしないためで、JavaScript の encodeURI とはここが違う。
-const urlWholeKeep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" + urlReserved
+const urlKeep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" + urlReserved
 
-func urlEncodeWhole(input string) (string, error) {
+func urlEncode(input string) (string, error) {
 	input = strings.TrimSpace(input)
 	var b strings.Builder
 	for i := 0; i < len(input); i++ {
 		c := input[i]
 		switch {
-		case strings.IndexByte(urlWholeKeep, c) >= 0:
+		case strings.IndexByte(urlKeep, c) >= 0:
 			b.WriteByte(c)
 		case c == '%' && i+2 < len(input) && isHex(input[i+1]) && isHex(input[i+2]):
 			b.WriteByte(c)
@@ -95,7 +88,7 @@ func urlEncodeWhole(input string) (string, error) {
 	return b.String(), nil
 }
 
-func urlDecodeWhole(input string) (string, error) {
+func urlDecode(input string) (string, error) {
 	input = strings.TrimSpace(input)
 	var b strings.Builder
 	for i := 0; i < len(input); i++ {
@@ -120,17 +113,6 @@ func urlDecodeWhole(input string) (string, error) {
 
 func isHex(c byte) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
-}
-
-func urlDecode(input string) (string, error) {
-	decoded, err := url.QueryUnescape(input)
-	if err != nil {
-		return "", errors.New("URL エンコードとして読めません（% のあとが16進数2桁になっていません）。")
-	}
-	if !utf8.ValidString(decoded) {
-		return "", errors.New("デコードした結果が文字になりません（UTF-8 以外の文字コードかもしれません）。")
-	}
-	return decoded, nil
 }
 
 // " は、よく使われる書き方の &quot; にする（標準ライブラリの html.EscapeString は &#34; と書く）。
