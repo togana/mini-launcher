@@ -28,6 +28,12 @@ test("ショートカット、設定項目の順に行にする", () => {
   ]);
 });
 
+test("ショートカットが自分の記号を持っていれば、ビューの記号より優先する", () => {
+  const view = { ...SETTINGS, shortcuts: [{ ...SETTINGS.shortcuts[0], glyph: "M7 7" }] };
+
+  expect(buildRows(view, [LAUNCHER])[0].glyph).toBe("M7 7");
+});
+
 test("既定と違う値の項目は、既定でないとわかる", () => {
   const changed = { ...SETTINGS, options: [{ ...SETTINGS.options[0], value: 50 }] };
 

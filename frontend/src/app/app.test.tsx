@@ -429,6 +429,14 @@ describe("閉じる", () => {
     backend.emit("toggle", "launcher");
     await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
   });
+
+  test("Go に閉じるよう言われたら閉じる（スクリーンショットに写り込まないため）", async () => {
+    screen = await openScreen(backend);
+
+    backend.emit("close", undefined);
+    await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
+    expect(screen.rows()).toHaveLength(0);
+  });
 });
 
 describe("履歴の削除", () => {
