@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { css } from "../../../styled-system/css";
 import type { Item } from "../../api/wails";
-import { keyOf } from "./create-launcher";
+import { keyOf, rowId } from "./create-launcher";
 import { ago } from "../../ui/format";
 import { Glyph } from "../../ui/glyph";
 import * as row from "../../ui/styles";
@@ -17,11 +17,11 @@ export function ResultList(props: {
   onPick: (index: number) => void;
 }) {
   return (
-    <ul ref={props.ref} id="list" role="listbox" aria-label="検索結果" class={[row.list, { [hidden]: props.hidden }]}>
+    <ul ref={props.ref} id="list" role="listbox" aria-label="検索結果" class={[row.list, { [row.hidden]: props.hidden }]}>
       <For each={props.items} keyed={keyOf}>
         {(item, index) => (
           <li
-            id={"row-" + index()}
+            id={rowId(index())}
             data-index={index()}
             role="option"
             aria-selected={index() === props.selected ? "true" : "false"}
@@ -74,7 +74,6 @@ export function EmptyMessage(props: { text: string }) {
   );
 }
 
-const hidden = css({ display: "none!" });
 const empty = css({
   position: "absolute",
   inset: 0,

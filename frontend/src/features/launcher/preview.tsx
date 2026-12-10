@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import { css, cva } from "../../../styled-system/css";
-import { footerBar, tabular, truncate } from "../../ui/styles";
+import { footerBar, hidden, tabular, truncate } from "../../ui/styles";
 import { ago } from "../../ui/format";
 import type { Shown } from "./create-launcher";
 
@@ -12,7 +12,7 @@ export function Preview(props: { shown: Shown | null; visible: boolean; ref: (el
   };
 
   return (
-    <section id="preview" aria-label="プレビュー" class={[styles.section, { [styles.hidden]: !props.visible }]}>
+    <section id="preview" aria-label="プレビュー" class={[styles.section, { [hidden]: !props.visible }]}>
       <div ref={props.ref} id="preview-body" class={styles.body({ image: !!props.shown?.content.image })}>
         <Show
           when={props.shown?.content.image}
@@ -59,7 +59,6 @@ const styles = {
     minHeight: 0,
     borderLeft: "1px solid {colors.hairline}",
   }),
-  hidden: css({ display: "none" }),
   body: cva({
     base: { minHeight: 0, overflow: "auto" },
     variants: { image: { true: { display: "grid", placeItems: "center", p: "gutter", overflow: "hidden" } } },

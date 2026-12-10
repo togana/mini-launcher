@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import { css } from "../../styled-system/css";
 import type { View } from "../api/wails";
 import { Glyph } from "../ui/glyph";
-import { focusRing } from "../ui/styles";
+import { focusRing, hidden } from "../ui/styles";
 
 // 上の帯。一覧のビューでは検索欄、設定画面では見出しを出す。右にビューの切り替えと設定のボタン。
 export function Header(props: {
@@ -25,7 +25,7 @@ export function Header(props: {
       <input
         ref={props.inputRef}
         id="query"
-        class={[styles.query, { [styles.hidden]: props.inSettings }]}
+        class={[styles.query, { [hidden]: props.inSettings }]}
         type="text"
         role="combobox"
         aria-controls="list"
@@ -40,7 +40,7 @@ export function Header(props: {
         placeholder={props.placeholder}
         onInput={() => props.onInput()}
       />
-      <h1 id="title" class={[styles.title, { [styles.hidden]: !props.inSettings }]}>
+      <h1 id="title" class={[styles.title, { [hidden]: !props.inSettings }]}>
         設定
       </h1>
       <div id="modes" class={styles.modes}>
@@ -81,7 +81,6 @@ export function Header(props: {
 }
 
 const styles = {
-  hidden: css({ display: "none!" }),
   search: css({
     display: "flex",
     alignItems: "center",

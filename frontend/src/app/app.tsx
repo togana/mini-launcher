@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import { css, cva } from "../../styled-system/css";
 import { Preview } from "../features/launcher/preview";
+import { rowId } from "../features/launcher/create-launcher";
 import { EmptyMessage, ResultList } from "../features/launcher/result-list";
 import { SettingsPanel } from "../features/settings/settings-panel";
 import { Hints } from "../ui/hints";
@@ -19,11 +20,11 @@ export function App() {
         glyph={panel.glyph()}
         inSettings={panel.inSettings()}
         placeholder={panel.view()?.placeholder ?? ""}
-        activeDescendant={launcher.items().length ? "row-" + launcher.selected() : undefined}
+        activeDescendant={launcher.items().length ? rowId(launcher.selected()) : undefined}
         views={panel.views()}
         mode={panel.mode()}
         inputRef={panel.bindInput}
-        onInput={panel.refresh}
+        onInput={launcher.refresh}
         onMode={panel.switchMode}
         onSettings={panel.toggleSettings}
       />

@@ -73,4 +73,7 @@ export const footerBar = css({
 export const truncate = css({ overflow: "hidden", textOverflow: "ellipsis" });
 export const tabular = css({ flex: "none", fontVariantNumeric: "tabular-nums" });
 
+// 条件で隠す要素に足す。display を持つクラスと並べても負けないよう、! をつけている。
+export const hidden = css({ display: "none!" });
+
 export const focusRing = { outline: "2px solid {colors.accent}", outlineOffset: "1px" } as const;

@@ -1,6 +1,7 @@
 import { createMemo, createSignal, flush } from "solid-js";
 import { api, errorText, type SettingsView, type View } from "../../api/wails";
 import type { HintSpec } from "../../ui/hints";
+import { createPointer, rowStep } from "../../ui/input";
 import { INPUT_SOURCE_CODES, keyName, MODIFIER_KEYS, modifiers } from "./keys";
 import { buildRows, neighbour, type ChoiceRow, type Row } from "./rows";
 
@@ -10,6 +11,9 @@ const NOTE_SHORTCUT =
 const NOTE_RECORDING = "割り当てたいキーを押してください。⌘ ⌃ ⌥ のいずれかと、英数字・Space・F1〜F20 を組み合わせます。";
 
 type Pending = { id: string; value: number; warning: string };
+
+// 行の中で押された場所。値の前後のボタン、「消して変更」のボタン、それ以外。
+export type RowPart = "row" | "less" | "more" | "confirm";
 
 export type SettingsController = ReturnType<typeof createSettings>;
 
@@ -23,8 +27,7 @@ export function createSettings(views: () => View[]) {
 
   let session = 0;
   let queue: Promise<void> = Promise.resolve();
-  let lastMouse = "";
-  let mouseArmed = false;
+  const pointer = createPointer();
 
   const rows = createMemo(() => buildRows(view(), views()));
   const index = createMemo(() => Math.max(0, Math.min(selected(), rows().length - 1)));
@@ -81,7 +84,7 @@ export function createSettings(views: () => View[]) {
     setPending(null);
     setHeld([]);
     setNotice("");
-    mouseArmed = false;
+    pointer.reset();
     flush();
   }
 
@@ -229,11 +232,10 @@ export function createSettings(views: () => View[]) {
     }
     if (!view()) return false;
 
-    const ctrlOnly = event.ctrlKey && !event.metaKey && !event.altKey;
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const { key } = event;
+    const move = rowStep(event);
     const row = current();
-    if (key === "ArrowDown" || (ctrlOnly && key === "n")) select(index() + 1);
-    else if (key === "ArrowUp" || (ctrlOnly && key === "p")) select(index() - 1);
+    if (move) select(index() + move);
     else if (key === "ArrowLeft") step(-1);
     else if (key === "ArrowRight") step(1);
     else if (key === "Enter") {
@@ -251,22 +253,12 @@ export function createSettings(views: () => View[]) {
     if (recording() && MODIFIER_KEYS.has(event.key)) setHeld(modifiers(event).symbols);
   }
 
-  const rowIndexOf = (event: Event) => {
-    const target = (event.target as Element).closest<HTMLElement>("[role=option]");
-    return target ? Number(target.dataset.index) : -1;
-  };
-
-  function mousemove(event: MouseEvent) {
-    const position = `${event.screenX},${event.screenY}`;
-    const moved = mouseArmed && position !== lastMouse;
-    lastMouse = position;
-    mouseArmed = true;
-    const i = rowIndexOf(event);
-    if (moved && i >= 0 && !recording()) select(i);
+  // i は行の番号。行の外なら -1。
+  function hover(event: MouseEvent, i: number) {
+    if (pointer.moved(event) && i >= 0 && !recording()) select(i);
   }
 
-  function click(event: MouseEvent) {
-    const i = rowIndexOf(event);
+  function click(i: number, part: RowPart) {
     if (i < 0 || !view()) return;
     if (recording()) {
       const same = rows()[i].id === recording();
@@ -274,12 +266,9 @@ export function createSettings(views: () => View[]) {
       if (!same) select(i);
       return;
     }
-    const target = event.target as Element;
-    const stepButton = target.closest<HTMLElement>("[data-step]");
-    const confirm = target.closest("[data-confirm]");
     select(i);
-    if (stepButton) step(Number(stepButton.dataset.step));
-    else if (confirm) confirmPending();
+    if (part === "less" || part === "more") step(part === "less" ? -1 : 1);
+    else if (part === "confirm") confirmPending();
     else if (rows()[i].kind === "shortcut") startRecording(rows()[i]);
   }
 
@@ -295,10 +284,9 @@ export function createSettings(views: () => View[]) {
     open,
     close,
     refresh,
-    capturing: () => recording() !== null,
     keydown,
     keyup,
-    mousemove,
+    hover,
     click,
   };
 }

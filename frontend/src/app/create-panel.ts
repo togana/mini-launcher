@@ -4,6 +4,7 @@ import { createLauncher, keyOf } from "../features/launcher/create-launcher";
 import { createSettings } from "../features/settings/create-settings";
 import { GLYPH_SETTINGS } from "../ui/glyph";
 import type { HintSpec } from "../ui/hints";
+import { ctrlOnly, rowStep } from "../ui/input";
 
 const SETTINGS = "settings";
 
@@ -16,8 +17,6 @@ const painted = () =>
 
 const isSettingsKey = (event: KeyboardEvent) =>
   event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "," || event.code === "Comma");
-
-export type Panel = ReturnType<typeof createPanel>;
 
 // ウィンドウ1枚ぶんの状態。いまのモード（一覧のビューか設定画面か）、開く・閉じる、↵ での実行、
 // キーと Go からのイベントの振り分けを受け持ち、一覧（launcher）と設定（settings）をつなぐ。
@@ -138,7 +137,7 @@ export function createPanel() {
   }
 
   function settingsKeydown(event: KeyboardEvent) {
-    if (!settings.capturing() && isSettingsKey(event)) toggleSettings();
+    if (!settings.recording() && isSettingsKey(event)) toggleSettings();
     else if (settings.keydown(event)) return true;
     else if (event.key === "Escape") closePanel();
     else if (event.key === "Tab") switchMode(views()[0].id);
@@ -159,19 +158,17 @@ export function createPanel() {
     // WebKit は確定の Enter で isComposing が false になるため keyCode 229 も見る。
     if (event.isComposing || event.keyCode === 229) return;
 
-    const ctrlOnly = event.ctrlKey && !event.metaKey && !event.altKey;
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const step = rowStep(event);
     if (isSettingsKey(event)) toggleSettings();
-    else if (key === "ArrowDown" || (ctrlOnly && key === "n")) launcher.select(launcher.selected() + 1);
-    else if (key === "ArrowUp" || (ctrlOnly && key === "p")) launcher.select(launcher.selected() - 1);
-    else if (key === "Enter") launcher.searched().then(() => activate(launcher.current()));
-    else if (key === "Tab") switchMode(nextView(event.shiftKey ? -1 : 1).id);
-    else if (key === "Escape") {
+    else if (step) launcher.select(launcher.selected() + step);
+    else if (event.key === "Enter") launcher.searched().then(() => activate(launcher.current()));
+    else if (event.key === "Tab") switchMode(nextView(event.shiftKey ? -1 : 1).id);
+    else if (event.key === "Escape") {
       if (input.value) {
         input.value = "";
         launcher.refresh();
       } else closePanel();
-    } else if (ctrlOnly && key === "x" && view()!.removable) launcher.remove();
+    } else if (ctrlOnly(event) && event.key.toLowerCase() === "x" && view()!.removable) launcher.remove();
     else return;
     event.preventDefault();
   }
@@ -263,7 +260,6 @@ export function createPanel() {
     glyph: () => (inSettings() ? GLYPH_SETTINGS : view()?.glyph),
     switchMode,
     toggleSettings,
-    refresh: () => launcher.refresh(),
     pick(index: number) {
       launcher.select(index, false);
       activate(launcher.current());

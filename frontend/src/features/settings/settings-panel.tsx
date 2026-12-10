@@ -1,14 +1,27 @@
 import { For, Show } from "solid-js";
 import { css, cva } from "../../../styled-system/css";
 import { Glyph } from "../../ui/glyph";
-import { footerBar, lead, name, row as rowStyle, tabular, truncate } from "../../ui/styles";
-import type { SettingsController } from "./create-settings";
+import { footerBar, hidden, lead, name, row as rowStyle, tabular, truncate } from "../../ui/styles";
+import type { RowPart, SettingsController } from "./create-settings";
 import { ChoiceValue, ShortcutValue } from "./setting-value";
+
+const rowIndexOf = (event: Event) => {
+  const row = (event.target as Element).closest<HTMLElement>("[role=option]");
+  return row ? Number(row.dataset.index) : -1;
+};
+
+// 行のどこを押したか。‹ › と「消して変更」は setting-value.tsx のボタン。
+const partOf = (event: Event): RowPart => {
+  const target = event.target as Element;
+  const step = target.closest<HTMLElement>("[data-step]");
+  if (step) return Number(step.dataset.step) < 0 ? "less" : "more";
+  return target.closest("[data-confirm]") ? "confirm" : "row";
+};
 
 export function SettingsPanel(props: { settings: SettingsController; visible: boolean; listRef: (el: HTMLElement) => void }) {
   const s = props.settings;
   return (
-    <section id="settings" aria-label="設定" class={[styles.section, { [styles.hidden]: !props.visible }]}>
+    <section id="settings" aria-label="設定" class={[styles.section, { [hidden]: !props.visible }]}>
       <ul
         ref={props.listRef}
         id="settings-list"
@@ -17,8 +30,8 @@ export function SettingsPanel(props: { settings: SettingsController; visible: bo
         tabindex="-1"
         aria-activedescendant={s.rows().length ? "setting-" + s.rows()[s.index()].id : undefined}
         class={styles.list}
-        onMouseMove={(event) => s.mousemove(event)}
-        onClick={(event) => s.click(event)}
+        onMouseMove={(event) => s.hover(event, rowIndexOf(event))}
+        onClick={(event) => s.click(rowIndexOf(event), partOf(event))}
       >
         <For each={s.rows()}>
           {(row, i) => (
@@ -60,7 +73,6 @@ export function SettingsPanel(props: { settings: SettingsController; visible: bo
 
 const styles = {
   section: css({ display: "grid", gridTemplateRows: "auto minmax(0, 1fr) auto", minHeight: 0 }),
-  hidden: css({ display: "none" }),
   list: css({ m: 0, p: 0, listStyle: "none", outline: 0 }),
   divider: css({
     h: "1px",

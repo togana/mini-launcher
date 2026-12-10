@@ -1,12 +1,12 @@
 import { createSignal, flush } from "solid-js";
 import { api, type Item, type PreviewContent, type View } from "../../api/wails";
+import { createPointer } from "../../ui/input";
 
 // プレビューに出しているもの。どの行のものかも持つ。
 export type Shown = { content: PreviewContent; item: Item };
 
 export const keyOf = (item?: Item) => item && item.plugin + "\n" + item.id;
-
-export type Launcher = ReturnType<typeof createLauncher>;
+export const rowId = (index: number) => "row-" + index;
 
 // 一覧を出すビュー（ランチャーと履歴）の状態と操作。どのビューを出しているかと、
 // 検索欄の文字と、閉じかけているかどうかは、呼び出し側から受け取る。
@@ -23,10 +23,9 @@ export function createLauncher(options: { view: () => View | undefined; query: (
   let previewSeq = 0;
   let flashTimer = 0;
   let searched: Promise<void> = Promise.resolve();
-  let ignoreNextMouseMove = true;
-  let lastMouse = "";
   let previewBody: HTMLElement | undefined;
   const previews = new Map<string, PreviewContent>();
+  const pointer = createPointer();
 
   const current = () => items()[selected()];
 
@@ -46,7 +45,7 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     setSelected(next);
     clearFlash();
     flush();
-    if (scroll) document.getElementById("row-" + next)?.scrollIntoView({ block: "nearest" });
+    if (scroll) document.getElementById(rowId(next))?.scrollIntoView({ block: "nearest" });
     preview(items()[next]);
   }
 
@@ -125,13 +124,8 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     await refresh(keyOf(neighbour));
   }
 
-  // 開いた直後は、マウスが止まっていても mousemove が来ることがある。その1回では選択を動かさない。
   function hover(event: MouseEvent, index: number) {
-    const position = `${event.screenX},${event.screenY}`;
-    const moved = position !== lastMouse && !ignoreNextMouseMove;
-    lastMouse = position;
-    ignoreNextMouseMove = false;
-    if (moved && index !== selected()) select(index, false);
+    if (pointer.moved(event) && index !== selected()) select(index, false);
   }
 
   return {
@@ -152,7 +146,7 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     hover,
     // 開くたびに呼ぶ。プレビューは開き直したら取り直す。
     reopen() {
-      ignoreNextMouseMove = true;
+      pointer.reset();
       previews.clear();
     },
     forgetPreviews: () => previews.clear(),
