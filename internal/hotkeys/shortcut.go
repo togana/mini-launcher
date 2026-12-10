@@ -85,36 +85,31 @@ func (s Shortcut) Validate() error {
 	return nil
 }
 
+type modifier struct {
+	held         bool
+	name, symbol string
+}
+
+func (s Shortcut) modifiers() []modifier {
+	return []modifier{{s.Ctrl, "Ctrl", "⌃"}, {s.Option, "Option", "⌥"}, {s.Shift, "Shift", "⇧"}, {s.Cmd, "Cmd", "⌘"}}
+}
+
 func (s Shortcut) String() string {
 	var parts []string
-	if s.Ctrl {
-		parts = append(parts, "Ctrl")
-	}
-	if s.Option {
-		parts = append(parts, "Option")
-	}
-	if s.Shift {
-		parts = append(parts, "Shift")
-	}
-	if s.Cmd {
-		parts = append(parts, "Cmd")
+	for _, m := range s.modifiers() {
+		if m.held {
+			parts = append(parts, m.name)
+		}
 	}
 	return strings.Join(append(parts, s.Key), "+")
 }
 
 func (s Shortcut) Keys() []string {
 	var keys []string
-	if s.Ctrl {
-		keys = append(keys, "⌃")
-	}
-	if s.Option {
-		keys = append(keys, "⌥")
-	}
-	if s.Shift {
-		keys = append(keys, "⇧")
-	}
-	if s.Cmd {
-		keys = append(keys, "⌘")
+	for _, m := range s.modifiers() {
+		if m.held {
+			keys = append(keys, m.symbol)
+		}
 	}
 	return append(keys, s.Key)
 }
