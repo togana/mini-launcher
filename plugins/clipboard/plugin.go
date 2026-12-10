@@ -59,9 +59,10 @@ type retention struct {
 	KeepDays   int `json:"keepDays"`
 }
 
-func (r retention) valid() bool {
-	return r.MaxEntries >= 1 && r.MaxEntries <= EntriesLimit && r.KeepDays >= 0 && r.KeepDays <= DaysLimit
-}
+func validEntries(n int) bool { return n >= 1 && n <= EntriesLimit }
+func validDays(n int) bool    { return n >= 0 && n <= DaysLimit }
+
+func (r retention) valid() bool { return validEntries(r.MaxEntries) && validDays(r.KeepDays) }
 
 func (r retention) limits() Limits {
 	return Limits{MaxEntries: r.MaxEntries, MaxAge: time.Duration(r.KeepDays) * 24 * time.Hour}
@@ -86,10 +87,10 @@ func (p *Plugin) retention() retention {
 	}
 	p.cfg.Settings.Load(id, &saved)
 	r := retention{MaxEntries: p.cfg.DefaultMaxEntries, KeepDays: p.cfg.DefaultKeepDays}
-	if n := saved.MaxEntries; n != nil && (retention{MaxEntries: *n}).valid() {
+	if n := saved.MaxEntries; n != nil && validEntries(*n) {
 		r.MaxEntries = *n
 	}
-	if n := saved.KeepDays; n != nil && (retention{MaxEntries: 1, KeepDays: *n}).valid() {
+	if n := saved.KeepDays; n != nil && validDays(*n) {
 		r.KeepDays = *n
 	}
 	return r
