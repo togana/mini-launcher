@@ -86,7 +86,7 @@ $V doctor
 
 `$V ab <agent-browser のコマンド>` は、この実行専用のセッション（`mlverify-<RUN_ID>`）で `agent-browser` を呼ぶ。ほかの実行やユーザーのブラウザとは混ざらない。
 
-画面のつかみどころは、`frontend/src/app.tsx`・`settings.tsx`・`preview.tsx` にある次の要素。
+画面のつかみどころは、`frontend/src/app/header.tsx`・`features/launcher/`・`features/settings/` にある次の要素。
 
 | 対象 | セレクタ / 名前 |
 | --- | --- |

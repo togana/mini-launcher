@@ -1,10 +1,8 @@
 import { createSignal, Show } from "solid-js";
-import { css, cva } from "../styled-system/css";
-import { footerBar, tabular, truncate } from "./styles";
-import { ago } from "./ui";
-import type { Item, PreviewContent } from "./wails";
-
-export type Shown = { content: PreviewContent; item: Item };
+import { css, cva } from "../../../styled-system/css";
+import { footerBar, tabular, truncate } from "../../ui/styles";
+import { ago } from "../../ui/format";
+import type { Shown } from "./create-launcher";
 
 export function Preview(props: { shown: Shown | null; visible: boolean; ref: (el: HTMLElement) => void }) {
   const source = () => {

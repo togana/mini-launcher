@@ -1,4 +1,4 @@
-import { css, cva } from "../styled-system/css";
+import { css, cva } from "../../styled-system/css";
 
 const ellipsis = { minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" } as const;
 
