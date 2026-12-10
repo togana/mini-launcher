@@ -13,11 +13,9 @@
     "solid-js": "2.0.5"
   },
   "devDependencies": {
-    "@babel/core": "7.29.17",
     "@pandacss/dev": "2.7.0",
     "@pandacss/preset-base": "2.7.0",
     "@pandacss/vite": "2.7.0",
-    "@solidjs/babel-plugin": "2.0.4",
     "@solidjs/vite-plugin": "3.0.1",
     "typescript": "7.0.2",
     "vite": "8.4.2"
