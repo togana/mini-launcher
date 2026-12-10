@@ -9,6 +9,7 @@
 - `convert-error`: 変換できない中身では、行に理由（例: 「Base64 として読めません」）が出る。↵ を押しても閉じず、クリップボードも書き換えず、選択もその行に残る。
 - `convert-filter`: 名前の途中（`enc`、`エンコ`）や2語（`url enc`）で絞り込める。`変換` で全部が出る。
 - `convert-csv`: CSV → TSV。引用符の中のカンマ・改行・`""` を正しく読む。
+- `convert-url-whole`: URL エンコード（全体）。`uri https://example.com/検索?q=日本` で、`:` `/` `?` は残して日本語だけを `%XX` にする。
 
 ## How to get to it (user POV)
 
@@ -27,6 +28,7 @@ Preconditions:
 - **↵ でコピーする。** `$V ab press Enter` のあと `sleep 1`。`pbpaste` が `aGVsbG8=` を返す。`$V history` の先頭が `"text": "aGVsbG8="`、`"app": "MiniLauncher"` になっている。`$V evidence convert-inline` を実行する。
 - **クリップボードの中身を変換する。** `$V reset` のあと、`printf 'mlverify-a b&c' | pbcopy` と `sleep 1` を実行する。続けて `$V ab fill '#query' 'url enc'` と `$V ab wait 600` を実行する。先頭が `option "URL エンコード クリップボード → mlverify-a%20b%26c" [selected]` になっている（変換の元がクリップボードのときは「クリップボード」と出る）。`$V ab press Enter` のあと、`pbpaste` が `mlverify-a%20b%26c` を返す。`$V shot convert-clipboard-after` と `$V evidence convert-clipboard` を実行する。
 - **変換できない中身。** `$V reset` のあと、`$V ab fill '#query' 'b64 hello'`、`$V ab wait 600`、`$V ab press ArrowDown` を実行する。選択中の行が `option "Base64 デコード Base64 として読めません"` になる。`B=$(pbpaste)`、`$V ab press Enter`、`sleep 1` を実行する。`[ "$(pbpaste)" = "$B" ]` が成り立ち（クリップボードは変わらない）、`#query` の値も `b64 hello` のまま残っている（`$V ab get value '#query'`）。`#hints` が「Base64 として読めません。」に変わる。選択はデコードの行に残っている（`$V ab snapshot` で `[selected]` がデコードの行にある）。もう一度 ↵ を押しても、エンコードの結果はコピーされない。`$V shot convert-error` を実行する。
+- **URL 全体をエンコードする。** `$V reset` のあと、`$V ab fill '#query' 'uri https://example.com/検索?q=日本 語'` と `$V ab wait 600` を実行する。候補は1行だけで、`option "URL エンコード（全体） → https://example.com/%E6%A4%9C%E7%B4%A2?q=%E6%97%A5%E6%9C%AC%20%E8%AA%9E" [selected]` になっている。`$V ab press Enter` のあと `sleep 1`。`pbpaste` が同じ文字列を返す。`$V shot convert-url-whole` と `$V evidence convert-url-whole` を実行する。
 - **片付け。** `$V clip restore` を実行する。
 
 ## Gotchas

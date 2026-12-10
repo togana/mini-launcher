@@ -37,6 +37,12 @@ func TestConverters(t *testing.T) {
 		{"url-encode", "日本語", "%E6%97%A5%E6%9C%AC%E8%AA%9E"},
 		{"url-encode", "A-Z_a.z~0", "A-Z_a.z~0"},
 		{"url-encode", "1+1", "1%2B1"},
+		{"url-encode-whole", "https://example.com/検索?q=日本 語&lang=ja#見出し", "https://example.com/%E6%A4%9C%E7%B4%A2?q=%E6%97%A5%E6%9C%AC%20%E8%AA%9E&lang=ja#%E8%A6%8B%E5%87%BA%E3%81%97"},
+		{"url-encode-whole", "https://example.com/a%20b?q=%E6%97%A5本", "https://example.com/a%20b?q=%E6%97%A5%E6%9C%AC"},
+		{"url-encode-whole", "100% 50%z %4", "100%25%2050%25z%20%254"},
+		{"url-encode-whole", "http://[::1]:8080/p;x=1,2?a=b+c&d=e*f!(g)'h'$@~", "http://[::1]:8080/p;x=1,2?a=b+c&d=e*f!(g)'h'$@~"},
+		{"url-encode-whole", "  https://example.com/a\"b<c>{d}|e^f`g\\h\n", "https://example.com/a%22b%3Cc%3E%7Bd%7D%7Ce%5Ef%60g%5Ch"},
+		{"url-encode-whole", "", ""},
 		{"url-decode", "a%20b%26c%3Dd", "a b&c=d"},
 		{"url-decode", "https://example.com/?q=%E6%97%A5%E6%9C%AC&x=a+b", "https://example.com/?q=日本&x=a b"},
 		{"url-decode", "1%2B1", "1+1"},
@@ -114,6 +120,21 @@ func TestConverters(t *testing.T) {
 	}
 }
 
+func TestURLEncodeWholeTwiceIsOnce(t *testing.T) {
+	samples := []string{"hello", "a b+c&d=e/f?g#h%i", "日本語 と emoji 😀", "<tag attr=\"v\">'&'</tag>", "100%", "%E6%97%A5本", `back\slash`}
+	for _, sample := range samples {
+		once, _ := urlEncodeWhole(sample)
+		twice, _ := urlEncodeWhole(once)
+		decoded, err := urlDecode(once)
+		if twice != once {
+			t.Errorf("%q: once %q, twice %q", sample, once, twice)
+		}
+		if err != nil || strings.ContainsAny(once, " <>\"\\") || decoded == "" {
+			t.Errorf("%q → %q → %q, %v", sample, once, decoded, err)
+		}
+	}
+}
+
 func TestTableSize(t *testing.T) {
 	cases := map[string]string{
 		"a\tb\tc\n1\t2\t3": "3 列 × 2 行",
@@ -186,7 +207,7 @@ func TestSearchByName(t *testing.T) {
 		t.Errorf("Info() = %+v", info)
 	}
 
-	all := []string{"Base64 エンコード", "Base64 デコード", "URL エンコード", "URL デコード", "HTML エスケープ", "HTML アンエスケープ", "Unicode エスケープ", "Unicode アンエスケープ", "CSV → TSV"}
+	all := []string{"Base64 エンコード", "Base64 デコード", "URL エンコード", "URL エンコード（全体）", "URL デコード", "HTML エスケープ", "HTML アンエスケープ", "Unicode エスケープ", "Unicode アンエスケープ", "CSV → TSV"}
 	cases := []struct {
 		query string
 		want  []string
@@ -196,25 +217,29 @@ func TestSearchByName(t *testing.T) {
 		{"ｂａｓｅ６４", all[0:2]},
 		{"b64", all[0:2]},
 		{"bas", all[0:2]},
-		{"url", all[2:4]},
-		{"html", all[4:6]},
-		{"unicode", all[6:8]},
-		{"ゆにこーど", all[6:8]},
-		{"csv", all[8:]},
-		{"tsv", all[8:]},
-		{"csv2tsv", all[8:]},
-		{"csv tsv", all[8:]},
-		{"タブ", all[8:]},
-		{"encode", []string{all[0], all[2], all[4], all[6]}},
-		{"エンコード", []string{all[0], all[2], all[4], all[6]}},
-		{"えんこ", []string{all[0], all[2], all[4], all[6]}},
-		{"decode", []string{all[1], all[3], all[5], all[7]}},
-		{"デコード", []string{all[1], all[3], all[5], all[7]}},
-		{"エスケープ", []string{all[4], all[6]}},
-		{"アンエスケープ", []string{all[5], all[7]}},
+		{"url", all[2:5]},
+		{"uri", all[3:4]},
+		{"全体", all[3:4]},
+		{"url 全体", all[3:4]},
+		{"url enc", all[2:4]},
+		{"html", all[5:7]},
+		{"unicode", all[7:9]},
+		{"ゆにこーど", all[7:9]},
+		{"csv", all[9:]},
+		{"tsv", all[9:]},
+		{"csv2tsv", all[9:]},
+		{"csv tsv", all[9:]},
+		{"タブ", all[9:]},
+		{"encode", []string{all[0], all[2], all[3], all[5], all[7]}},
+		{"エンコード", []string{all[0], all[2], all[3], all[5], all[7]}},
+		{"えんこ", []string{all[0], all[2], all[3], all[5], all[7]}},
+		{"decode", []string{all[1], all[4], all[6], all[8]}},
+		{"デコード", []string{all[1], all[4], all[6], all[8]}},
+		{"エスケープ", []string{all[5], all[7]}},
+		{"アンエスケープ", []string{all[6], all[8]}},
 		{"base64 encode", all[0:1]},
-		{"デコード url", all[3:4]},
-		{"  url   dec  ", all[3:4]},
+		{"デコード url", all[4:5]},
+		{"  url   dec  ", all[4:5]},
 		{"", nil},
 		{"   ", nil},
 		{"safari", nil},
@@ -356,6 +381,7 @@ func TestSearchWithTypedText(t *testing.T) {
 		{"ｂ６４　ＡＢＣ", "base64-encode", "ＡＢＣ", "→ 77yh77yi77yj"},
 		{"unicode あ", "unicode-escape", "あ", `→ \u3042`},
 		{"b64 url", "base64-encode", "url", "→ dXJs"},
+		{"uri https://example.com/a b?q=日本", "url-encode-whole", "https://example.com/a b?q=日本", "→ https://example.com/a%20b?q=%E6%97%A5%E6%9C%AC"},
 	}
 	for _, c := range cases {
 		items := f.Search(c.query)

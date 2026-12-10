@@ -30,6 +30,7 @@ var converters = []Converter{
 	{ID: "base64-encode", Name: "Base64 エンコード", Keywords: []string{"b64", "encode"}, Convert: base64Encode},
 	{ID: "base64-decode", Name: "Base64 デコード", Keywords: []string{"b64", "decode"}, Convert: base64Decode},
 	{ID: "url-encode", Name: "URL エンコード", Keywords: []string{"percent", "encode"}, Convert: urlEncode},
+	{ID: "url-encode-whole", Name: "URL エンコード（全体）", Keywords: []string{"percent", "encode", "uri", "full", "全体"}, Convert: urlEncodeWhole},
 	{ID: "url-decode", Name: "URL デコード", Keywords: []string{"percent", "decode"}, Convert: urlDecode},
 	{ID: "html-escape", Name: "HTML エスケープ", Keywords: []string{"entity", "encode", "エンコード"}, Convert: htmlEscape},
 	{ID: "html-unescape", Name: "HTML アンエスケープ", Keywords: []string{"entity", "decode", "デコード"}, Convert: htmlUnescape},
@@ -67,6 +68,31 @@ func base64Decode(input string) (string, error) {
 
 func urlEncode(input string) (string, error) {
 	return strings.ReplaceAll(url.QueryEscape(input), "+", "%20"), nil
+}
+
+// URL の区切りに使う文字（RFC 3986 の reserved）と、もとから %XX になっている箇所はそのまま残す。
+// 二重にエンコードしないためで、JavaScript の encodeURI とはここが違う。
+const urlWholeKeep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;="
+
+func urlEncodeWhole(input string) (string, error) {
+	input = strings.TrimSpace(input)
+	var b strings.Builder
+	for i := 0; i < len(input); i++ {
+		c := input[i]
+		switch {
+		case strings.IndexByte(urlWholeKeep, c) >= 0:
+			b.WriteByte(c)
+		case c == '%' && i+2 < len(input) && isHex(input[i+1]) && isHex(input[i+2]):
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String(), nil
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 func urlDecode(input string) (string, error) {
