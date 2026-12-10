@@ -10,6 +10,7 @@ import (
 	"path"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -40,6 +41,9 @@ type Plugin struct {
 
 	cfg     Config
 	changed func()
+
+	// 保存件数と保存日数の変更は、設定の読み出しから保存までを1つの変更として行う。
+	optionMu sync.Mutex
 }
 
 const id = "clipboard"
@@ -277,6 +281,8 @@ func choices(presets []int, label func(int) string, extra ...int) []plugins.Choi
 }
 
 func (p *Plugin) SetOption(optionID string, value int, confirmed bool) (confirmPrompt string, err error) {
+	p.optionMu.Lock()
+	defer p.optionMu.Unlock()
 	next := p.retention()
 	switch optionID {
 	case optionMaxEntries:

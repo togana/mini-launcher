@@ -233,4 +233,3 @@ func (ix *Index) RecordLaunch(path string) {
 	}
 	_ = atomicfile.Write(ix.usageFile, data, 0o600)
 }
-

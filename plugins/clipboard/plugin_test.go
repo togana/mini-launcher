@@ -573,3 +573,16 @@ func TestPluginSettingsFormat(t *testing.T) {
 	}
 	eq(t, "settings.json", file, map[string]map[string]int{"clipboard": {"maxEntries": 100, "keepDays": 0}})
 }
+
+func TestPluginSetOptionConcurrently(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		f := newPluginFixture(t, "")
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); f.SetOption(optionMaxEntries, 500, true) }()
+		go func() { defer wg.Done(); f.SetOption(optionKeepDays, 30, true) }()
+		wg.Wait()
+		eq(t, "both changes are kept", optionValues(f.Options()), map[string]int{"maxEntries": 500, "keepDays": 30})
+		eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 500, MaxAge: 30 * 24 * time.Hour})
+	}
+}
