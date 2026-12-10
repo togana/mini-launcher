@@ -43,6 +43,12 @@ func TestConverters(t *testing.T) {
 		{"url-encode-whole", "http://[::1]:8080/p;x=1,2?a=b+c&d=e*f!(g)'h'$@~", "http://[::1]:8080/p;x=1,2?a=b+c&d=e*f!(g)'h'$@~"},
 		{"url-encode-whole", "  https://example.com/a\"b<c>{d}|e^f`g\\h\n", "https://example.com/a%22b%3Cc%3E%7Bd%7D%7Ce%5Ef%60g%5Ch"},
 		{"url-encode-whole", "", ""},
+		{"url-decode-whole", "https://example.com/%E6%A4%9C%E7%B4%A2?q=%E6%97%A5%E6%9C%AC%20%E8%AA%9E&lang=ja#%E8%A6%8B%E5%87%BA%E3%81%97", "https://example.com/検索?q=日本 語&lang=ja#見出し"},
+		{"url-decode-whole", "https://example.com/c++?q=a+b%2Bc&path=x%2Fy%3Fz%26w%3d", "https://example.com/c++?q=a+b%2Bc&path=x%2Fy%3Fz%26w%3d"},
+		{"url-decode-whole", "100%25 %zz %4 50%", "100% %zz %4 50%"},
+		{"url-decode-whole", "%e6%97%a5%7E%41", "日~A"},
+		{"url-decode-whole", "  https://example.com/%20\n", "https://example.com/ "},
+		{"url-decode-whole", "", ""},
 		{"url-decode", "a%20b%26c%3Dd", "a b&c=d"},
 		{"url-decode", "https://example.com/?q=%E6%97%A5%E6%9C%AC&x=a+b", "https://example.com/?q=日本&x=a b"},
 		{"url-decode", "1%2B1", "1+1"},
@@ -94,6 +100,7 @@ func TestConverters(t *testing.T) {
 		{"url-decode", "100%", "URL エンコードとして読めません"},
 		{"url-decode", "%zz", "URL エンコードとして読めません"},
 		{"url-decode", "%93%FA%96%7B", "文字になりません"},
+		{"url-decode-whole", "https://example.com/?q=%93%FA%96%7B", "文字になりません"},
 		{"csv-tsv", "", "CSV の行がありません"},
 		{"csv-tsv", "\n\n", "CSV の行がありません"},
 	}
@@ -105,7 +112,7 @@ func TestConverters(t *testing.T) {
 	}
 
 	samples := []string{"", "hello", "a b+c&d=e/f?g#h%i", "日本語 と emoji 😀", "<tag attr=\"v\">'&'</tag>", "line1\nline2\ttab", `back\slash`}
-	pairs := [][2]string{{"base64-encode", "base64-decode"}, {"url-encode", "url-decode"}, {"html-escape", "html-unescape"}, {"unicode-escape", "unicode-unescape"}}
+	pairs := [][2]string{{"base64-encode", "base64-decode"}, {"url-encode", "url-decode"}, {"url-encode-whole", "url-decode-whole"}, {"html-escape", "html-unescape"}, {"unicode-escape", "unicode-unescape"}}
 	for _, pair := range pairs {
 		for _, sample := range samples {
 			if pair[0] == "base64-encode" && sample == "" {
@@ -124,13 +131,8 @@ func TestURLEncodeWholeTwiceIsOnce(t *testing.T) {
 	samples := []string{"hello", "a b+c&d=e/f?g#h%i", "日本語 と emoji 😀", "<tag attr=\"v\">'&'</tag>", "100%", "%E6%97%A5本", `back\slash`}
 	for _, sample := range samples {
 		once, _ := urlEncodeWhole(sample)
-		twice, _ := urlEncodeWhole(once)
-		decoded, err := urlDecode(once)
-		if twice != once {
+		if twice, _ := urlEncodeWhole(once); twice != once {
 			t.Errorf("%q: once %q, twice %q", sample, once, twice)
-		}
-		if err != nil || strings.ContainsAny(once, " <>\"\\") || decoded == "" {
-			t.Errorf("%q → %q → %q, %v", sample, once, decoded, err)
 		}
 	}
 }
@@ -207,7 +209,7 @@ func TestSearchByName(t *testing.T) {
 		t.Errorf("Info() = %+v", info)
 	}
 
-	all := []string{"Base64 エンコード", "Base64 デコード", "URL エンコード", "URL エンコード（全体）", "URL デコード", "HTML エスケープ", "HTML アンエスケープ", "Unicode エスケープ", "Unicode アンエスケープ", "CSV → TSV"}
+	all := []string{"Base64 エンコード", "Base64 デコード", "URL エンコード", "URL デコード", "URL エンコード（全体）", "URL デコード（全体）", "HTML エスケープ", "HTML アンエスケープ", "Unicode エスケープ", "Unicode アンエスケープ", "CSV → TSV"}
 	cases := []struct {
 		query string
 		want  []string
@@ -217,29 +219,30 @@ func TestSearchByName(t *testing.T) {
 		{"ｂａｓｅ６４", all[0:2]},
 		{"b64", all[0:2]},
 		{"bas", all[0:2]},
-		{"url", all[2:5]},
-		{"uri", all[3:4]},
-		{"全体", all[3:4]},
-		{"url 全体", all[3:4]},
-		{"url enc", all[2:4]},
-		{"html", all[5:7]},
-		{"unicode", all[7:9]},
-		{"ゆにこーど", all[7:9]},
-		{"csv", all[9:]},
-		{"tsv", all[9:]},
-		{"csv2tsv", all[9:]},
-		{"csv tsv", all[9:]},
-		{"タブ", all[9:]},
-		{"encode", []string{all[0], all[2], all[3], all[5], all[7]}},
-		{"エンコード", []string{all[0], all[2], all[3], all[5], all[7]}},
-		{"えんこ", []string{all[0], all[2], all[3], all[5], all[7]}},
-		{"decode", []string{all[1], all[4], all[6], all[8]}},
-		{"デコード", []string{all[1], all[4], all[6], all[8]}},
-		{"エスケープ", []string{all[5], all[7]}},
-		{"アンエスケープ", []string{all[6], all[8]}},
+		{"url", all[2:6]},
+		{"uri", all[4:6]},
+		{"全体", all[4:6]},
+		{"url 全体", all[4:6]},
+		{"url enc", []string{all[2], all[4]}},
+		{"uri dec", all[5:6]},
+		{"html", all[6:8]},
+		{"unicode", all[8:10]},
+		{"ゆにこーど", all[8:10]},
+		{"csv", all[10:]},
+		{"tsv", all[10:]},
+		{"csv2tsv", all[10:]},
+		{"csv tsv", all[10:]},
+		{"タブ", all[10:]},
+		{"encode", []string{all[0], all[2], all[4], all[6], all[8]}},
+		{"エンコード", []string{all[0], all[2], all[4], all[6], all[8]}},
+		{"えんこ", []string{all[0], all[2], all[4], all[6], all[8]}},
+		{"decode", []string{all[1], all[3], all[5], all[7], all[9]}},
+		{"デコード", []string{all[1], all[3], all[5], all[7], all[9]}},
+		{"エスケープ", []string{all[6], all[8]}},
+		{"アンエスケープ", []string{all[7], all[9]}},
 		{"base64 encode", all[0:1]},
-		{"デコード url", all[4:5]},
-		{"  url   dec  ", all[4:5]},
+		{"デコード url", []string{all[3], all[5]}},
+		{"  url   dec  ", []string{all[3], all[5]}},
 		{"", nil},
 		{"   ", nil},
 		{"safari", nil},

@@ -30,8 +30,9 @@ var converters = []Converter{
 	{ID: "base64-encode", Name: "Base64 エンコード", Keywords: []string{"b64", "encode"}, Convert: base64Encode},
 	{ID: "base64-decode", Name: "Base64 デコード", Keywords: []string{"b64", "decode"}, Convert: base64Decode},
 	{ID: "url-encode", Name: "URL エンコード", Keywords: []string{"percent", "encode"}, Convert: urlEncode},
-	{ID: "url-encode-whole", Name: "URL エンコード（全体）", Keywords: []string{"percent", "encode", "uri", "full", "全体"}, Convert: urlEncodeWhole},
 	{ID: "url-decode", Name: "URL デコード", Keywords: []string{"percent", "decode"}, Convert: urlDecode},
+	{ID: "url-encode-whole", Name: "URL エンコード（全体）", Keywords: []string{"percent", "encode", "uri", "full", "全体"}, Convert: urlEncodeWhole},
+	{ID: "url-decode-whole", Name: "URL デコード（全体）", Keywords: []string{"percent", "decode", "uri", "full", "全体"}, Convert: urlDecodeWhole},
 	{ID: "html-escape", Name: "HTML エスケープ", Keywords: []string{"entity", "encode", "エンコード"}, Convert: htmlEscape},
 	{ID: "html-unescape", Name: "HTML アンエスケープ", Keywords: []string{"entity", "decode", "デコード"}, Convert: htmlUnescape},
 	{ID: "unicode-escape", Name: "Unicode エスケープ", Keywords: []string{"ユニコード", "encode", "エンコード"}, Convert: unicodeEscape},
@@ -70,9 +71,12 @@ func urlEncode(input string) (string, error) {
 	return strings.ReplaceAll(url.QueryEscape(input), "+", "%20"), nil
 }
 
-// URL の区切りに使う文字（RFC 3986 の reserved）と、もとから %XX になっている箇所はそのまま残す。
-// 二重にエンコードしないためで、JavaScript の encodeURI とはここが違う。
-const urlWholeKeep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;="
+// URL の区切りに使う文字（RFC 3986 の reserved）。全体のエンコードではそのまま残し、
+// 全体のデコードでは、これを表す %XX を戻さずに残す（戻すと URL の区切りが変わってしまう）。
+const urlReserved = ":/?#[]@!$&'()*+,;="
+
+// もとから %XX になっている箇所も残す。二重にエンコードしないためで、JavaScript の encodeURI とはここが違う。
+const urlWholeKeep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" + urlReserved
 
 func urlEncodeWhole(input string) (string, error) {
 	input = strings.TrimSpace(input)
@@ -87,6 +91,29 @@ func urlEncodeWhole(input string) (string, error) {
 		default:
 			fmt.Fprintf(&b, "%%%02X", c)
 		}
+	}
+	return b.String(), nil
+}
+
+func urlDecodeWhole(input string) (string, error) {
+	input = strings.TrimSpace(input)
+	var b strings.Builder
+	for i := 0; i < len(input); i++ {
+		if input[i] == '%' && i+2 < len(input) {
+			if c, err := strconv.ParseUint(input[i+1:i+3], 16, 8); err == nil {
+				if strings.IndexByte(urlReserved, byte(c)) >= 0 {
+					b.WriteString(input[i : i+3])
+				} else {
+					b.WriteByte(byte(c))
+				}
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(input[i])
+	}
+	if !utf8.ValidString(b.String()) {
+		return "", errors.New("デコードした結果が文字になりません（UTF-8 以外の文字コードかもしれません）。")
 	}
 	return b.String(), nil
 }
