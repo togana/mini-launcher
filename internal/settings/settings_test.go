@@ -161,3 +161,29 @@ func TestConcurrentSaves(t *testing.T) {
 		}
 	}
 }
+
+func TestBrokenFileIsKeptAside(t *testing.T) {
+	content := `{"shortcuts":{"launcher":"Cmd+Space"},"clipboard":{"maxEntries":500`
+	path := write(t, content)
+	f := Open(path)
+	if err := f.Save("clipboard", limits{MaxEntries: 100}); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(path + ".broken")
+	if err != nil || string(kept) != content {
+		t.Errorf("settings.json.broken = %q, %v; want the original content", kept, err)
+	}
+	got := limits{}
+	Open(path).Load("clipboard", &got)
+	if got.MaxEntries != 100 {
+		t.Errorf("saved value was not written: %+v", got)
+	}
+}
+
+func TestEmptyFileIsNotSetAside(t *testing.T) {
+	path := write(t, " \n")
+	Open(path)
+	if _, err := os.Stat(path + ".broken"); err == nil {
+		t.Error("an empty file was moved to .broken")
+	}
+}

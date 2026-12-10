@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"minilauncher/internal/atomicfile"
 )
 
 type Kind string
@@ -90,20 +93,29 @@ func Open(dir string, opts Options) (*Store, error) {
 		}
 	}
 	data, err := os.ReadFile(s.indexPath())
+	readable := true
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, &s.entries); err != nil {
-			_ = os.Rename(s.indexPath(), s.indexPath()+".broken")
+			readable = false
 			s.entries = nil
+			if err := atomicfile.SetAside(s.indexPath()); err != nil {
+				return nil, err
+			}
+			log.Printf("履歴を読めなかったので history.json.broken に移しました: %v", err)
 		}
 	}
 	if s.applyLimitsLocked() > 0 {
 		s.saveLocked()
 	}
-	s.removeOrphans()
+	// 一覧が読めなかったときは、どの画像も一覧に載っていないように見える。
+	// そこで片付けると、.broken から戻せたはずの画像まで消してしまう。
+	if readable {
+		s.removeOrphans()
+	}
 	return s, nil
 }
 
@@ -301,14 +313,12 @@ func (s *Store) removeFiles(e Entry) {
 
 func (s *Store) saveLocked() {
 	data, err := json.MarshalIndent(s.entries, "", " ")
+	if err == nil {
+		err = atomicfile.Write(s.indexPath(), data, 0o600)
+	}
 	if err != nil {
-		return
+		log.Printf("履歴を保存できませんでした: %v", err)
 	}
-	tmp := s.indexPath() + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, s.indexPath())
 }
 
 func (s *Store) removeOrphans() {

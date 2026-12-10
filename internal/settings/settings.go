@@ -1,9 +1,13 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"sync"
+
+	"minilauncher/internal/atomicfile"
 )
 
 type File struct {
@@ -15,11 +19,22 @@ type File struct {
 
 func Open(path string) *File {
 	f := &File{path: path, sections: map[string]json.RawMessage{}}
-	if raw, err := os.ReadFile(path); err == nil {
-		var sections map[string]json.RawMessage
-		if json.Unmarshal(raw, &sections) == nil && sections != nil {
-			f.sections = sections
+	raw, err := os.ReadFile(path)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return f
+	}
+	var sections map[string]json.RawMessage
+	if parseErr := json.Unmarshal(raw, &sections); parseErr != nil {
+		// 読めないまま次の保存で上書きすると、ほかの節まで消える。元のファイルを残しておく。
+		if err := atomicfile.SetAside(path); err != nil {
+			log.Printf("読めない設定ファイルを退避できませんでした: %v", err)
+		} else {
+			log.Printf("設定ファイルを読めなかったので %s.broken に移しました: %v", path, parseErr)
 		}
+		return f
+	}
+	if sections != nil {
+		f.sections = sections
 	}
 	return f
 }
@@ -46,13 +61,5 @@ func (f *File) Save(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := f.path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, f.path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(f.path, append(raw, '\n'), 0o600)
 }

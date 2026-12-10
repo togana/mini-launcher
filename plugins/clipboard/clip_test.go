@@ -251,6 +251,28 @@ func TestOpenRecoversFromBadState(t *testing.T) {
 	}
 }
 
+func TestUnreadableIndexKeepsImages(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir, Options{})
+	if _, err := s.AddImage(testPNG(t, 4, 4, color.White), "Preview"); err != nil {
+		t.Fatal(err)
+	}
+	id := s.List("", 0)[0].ID
+	old := time.Now().Add(-time.Hour)
+	for _, p := range []string{s.ImagePath(id), s.ThumbPath(id)} {
+		os.Chtimes(p, old, old)
+	}
+
+	os.WriteFile(filepath.Join(dir, "history.json"), []byte(`[{"id":"`+id+`","kind":"image","time":"broken"}]`), 0o600)
+	openStore(t, dir, Options{})
+	if !exists(s.ImagePath(id)) || !exists(s.ThumbPath(id)) {
+		t.Error("images were deleted although the index could not be read")
+	}
+	if !exists(filepath.Join(dir, "history.json.broken")) {
+		t.Error("the unreadable index was not kept")
+	}
+}
+
 func TestValidID(t *testing.T) {
 	for _, id := range []string{newID(), "abc123"} {
 		if !ValidID(id) {

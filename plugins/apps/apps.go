@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minilauncher/internal/atomicfile"
 )
 
 type App struct {
@@ -229,13 +231,6 @@ func (ix *Index) RecordLaunch(path string) {
 	if err != nil || ix.usageFile == "" {
 		return
 	}
-	_ = writeFileAtomic(ix.usageFile, data, 0o600)
+	_ = atomicfile.Write(ix.usageFile, data, 0o600)
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
