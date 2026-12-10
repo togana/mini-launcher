@@ -52,6 +52,9 @@ type Item struct {
 	// 行に出した値をコピーするなど、実行に検索時の結果が要るときに使う。ID は行を見分けるためだけに使う。
 	Data string `json:"data,omitempty"`
 
+	// Action は、この行で ↵ を押したときにすること。空なら Info.Action。
+	Action string `json:"-"`
+
 	Weak bool `json:"-"`
 }
 
@@ -97,6 +100,19 @@ type Option struct {
 type Choice struct {
 	Value int    `json:"value"`
 	Label string `json:"label"`
+}
+
+// Triggerer は、ランチャーを開かずにグローバルショートカットで動かせる操作を持つ。
+// 設定画面にショートカットの項目が、メニューバーのメニューに同じ名前の項目が増える。
+type Triggerer interface {
+	Trigger() Trigger
+}
+
+type Trigger struct {
+	Label  string
+	Hotkey string
+	// Run はすぐに返すこと（ショートカットの通知を受けたスレッドから呼ばれる）。
+	Run func()
 }
 
 // Clearer は、メニューバーのメニューに「<Name>をすべて消去」を出す。

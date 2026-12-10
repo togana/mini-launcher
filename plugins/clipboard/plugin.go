@@ -194,6 +194,28 @@ func (p *Plugin) CopyText(text string) error {
 	return err
 }
 
+func (p *Plugin) HasImage() bool {
+	contents := p.cfg.Pasteboard.Contents()
+	return contents.HasImage && !contents.Concealed
+}
+
+// ReadImage は、いまクリップボードにある画像を PNG で返す。履歴に残せない大きさの画像は返さない。
+func (p *Plugin) ReadImage() (png []byte, ok bool) {
+	if !p.HasImage() {
+		return nil, false
+	}
+	png = p.cfg.Pasteboard.ReadImagePNG(p.Store.opts.MaxImageBytes, maxImagePixels)
+	return png, len(png) > 0
+}
+
+func (p *Plugin) CopyImage(png []byte) error {
+	recorded, err := p.Watcher.WriteImage(png, p.cfg.AppName)
+	if recorded {
+		p.changed()
+	}
+	return err
+}
+
 func (p *Plugin) Start(ctx context.Context, changed func()) {
 	p.changed = changed
 	p.Watcher.OnChange = changed

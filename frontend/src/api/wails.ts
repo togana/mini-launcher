@@ -25,7 +25,7 @@ export type Item = {
 
 export type PreviewContent = { text?: string; image?: string; left?: string; right?: string };
 
-export type Shortcut = { id: string; label: string; accelerator: string; keys: string[]; isDefault: boolean };
+export type Shortcut = { id: string; label: string; accelerator: string; keys: string[]; isDefault: boolean; glyph?: string };
 export type Choice = { value: number; label: string };
 export type Option = {
   plugin: string;
@@ -39,6 +39,9 @@ export type Option = {
 };
 export type SettingsView = { shortcuts: Shortcut[]; options: Option[]; summary: string; dir: string };
 export type OptionResult = { applied: boolean; warning: string };
+
+// 注釈の画面に出す1枚。scale は、画面上の 1 ポイントが何ピクセルか（Retina なら 2）。
+export type EditorShot = { id: string; url: string; width: number; height: number; scale: number; token: number };
 
 const call = <T,>(method: string, ...args: unknown[]) =>
   Call.ByName("main.Service." + method, ...args) as Promise<T>;
@@ -58,6 +61,14 @@ export const api = {
   resetShortcut: (id: string) => call<void>("ResetShortcut", id),
   suspendShortcuts: () => call<void>("SuspendShortcuts"),
   resumeShortcuts: () => call<void>("ResumeShortcuts"),
+  editorShot: () => call<EditorShot | null>("EditorShot"),
+  editorReady: (token: number) => call<void>("EditorReady", token),
+  editorClose: (token: number) => call<void>("EditorClose", token),
+  // 注釈を入れた画像（PNG）をクリップボードに入れる。
+  async copyImage(png: Blob) {
+    const response = await fetch("/plugin/screenshot/copy", { method: "POST", body: png });
+    if (!response.ok) throw new Error((await response.text()).trim() || "コピーできませんでした。");
+  },
 };
 
 export const on = (name: string, handler: (data: any) => void) =>

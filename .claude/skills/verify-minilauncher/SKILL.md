@@ -34,6 +34,7 @@ Go 側の処理（計算、アプリ一覧、クリップボードの読み書�
 - WKWebView 固有のキー入力
   - 日本語入力（IME）変換中の `isComposing` / `keyCode 229` の扱い。
   - 操作に使うのは Chromium なので、WebKit との差は拾えない。
+- スクリーンショットの範囲選択（`screencapture -i`。本物の画面とマウスが要る）と「画面収録」の許可、注釈のウィンドウの大きさ・位置
 - 単一起動（2回目の起動でランチャーが開く）
 - `./build.sh` が作る `.app` のアドホック署名と、「ほかのアプリからペースト」の許可ダイアログ
 
@@ -58,6 +59,7 @@ eval "$($V env)"   # RUN / RUN_ID / VERIFY_URL / VERIFY_SESSION をシェルに�
   - `build` は `./build.sh` で上書きしないよう止まる。上書きすると、署名が変わって「ほかのアプリからペースト」の許可が外れることがある。
   - `SKIP_BUILD_SH=1 $V build` で、検証用ビルドだけを作れる（画面の `npm run build` はこちらでも行う）。その場合は、出荷用ビルドは確かめていないと報告する。
 - **ポート `47821` がふさがっているとき:** `VERIFY_PORT=<別の番号> $V launch` で起動する。
+- **ほかのセッションも同時に検証しているとき:** `$TMPDIR/minilauncher-verify/current` は全セッションで共有なので、相手の `build` で向き先が変わる。そのまま `$V launch` や `$V cleanup` を打つと、相手の実行を起動したり止めたりしてしまう（2026-12 に実際に起きた）。`build` が出した `RUN_ID` を `export RUN_ID=<id> VERIFY_PORT=<別の番号>` で固定してから、以降のコマンドを打つ。
 - **実行ディレクトリ:** `${VERIFY_ROOT:-$TMPDIR/minilauncher-verify}/<RUN_ID>/`。`$TMPDIR/minilauncher-verify/current` が最新の実行を指す。前の実行を使うときは `RUN_ID=<id> $V …` で指定する。
 - **止めるとき:** Cleanup の手順で止める。
 

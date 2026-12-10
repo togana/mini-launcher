@@ -19,6 +19,8 @@ type Action struct {
 	Label   string
 	Default string
 	Run     func()
+	// Glyph は、設定画面の行に出すアイコン。ビューを開く操作は、画面がビューのものを出すので空でよい。
+	Glyph string
 }
 
 type Item struct {
@@ -27,6 +29,7 @@ type Item struct {
 	Accelerator string   `json:"accelerator"`
 	Keys        []string `json:"keys"`
 	IsDefault   bool     `json:"isDefault"`
+	Glyph       string   `json:"glyph,omitempty"`
 }
 
 // メインスレッドからは呼ばないこと。登録・解除は Wails がメインスレッドに
@@ -142,7 +145,7 @@ func (m *Manager) List() []Item {
 		def, _ := Parse(a.Default)
 		items[i] = Item{
 			ID: a.ID, Label: a.Label, Accelerator: sc.String(), Keys: sc.Keys(),
-			IsDefault: sc == def,
+			IsDefault: sc == def, Glyph: a.Glyph,
 		}
 	}
 	return items

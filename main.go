@@ -20,6 +20,7 @@ import (
 	"minilauncher/plugins/clipboard"
 	"minilauncher/plugins/convert"
 	"minilauncher/plugins/ids"
+	"minilauncher/plugins/screenshot"
 )
 
 // 画面は frontend/（Solid + Panda CSS）を npm run build したもの。./build.sh が先に作る。
@@ -61,6 +62,17 @@ func main() {
 		log.Fatal(err)
 	}
 
+	svc := &Service{editor: &editor{}}
+	shots := screenshot.New(screenshot.Config{
+		HasImage:  history.HasImage,
+		ReadImage: history.ReadImage,
+		CopyImage: history.CopyImage,
+		Hide:      svc.hideForCapture,
+		Open:      svc.editor.show,
+		Hotkey:    defaultHotkeyShot,
+	})
+	svc.editor.discard = shots.Discard
+
 	host, err := backend.New([]plugins.Plugin{
 		calc.New(history.CopyText),
 		apps.New(apps.Config{
@@ -72,13 +84,14 @@ func main() {
 		}),
 		convert.New(history.ReadText, history.CopyText),
 		ids.New(history.CopyText),
+		shots,
 		history,
 	}, backend.Config{DataDir: dataDir, MaxResults: maxResults})
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	svc := &Service{Backend: host}
+	svc.Backend = host
 
 	app := application.New(application.Options{
 		Name:        appName,
@@ -99,7 +112,7 @@ func main() {
 			},
 		},
 	})
-	svc.app = app
+	svc.app, svc.editor.app = app, app
 
 	// アプリのメニューは「編集」だけにする。検索欄で ⌘C / ⌘V / ⌘A を効かせるのに必要。
 	// 標準のメニューを残すと、ランチャー表示中の ⌘Q でこのアプリ自体が終了してしまう。
@@ -140,6 +153,34 @@ func main() {
 		svc.resumeHotkeys()
 	})
 
+	// スクリーンショットに注釈を入れる画面。フォーカスが外れても閉じない（esc かコピーで閉じる）。
+	// ランチャーと同じく、元のアプリをアクティブにしたまま手前に出す。大きさは、出すたびに画像に合わせる。
+	editorWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:                       "editor",
+		Title:                      appName,
+		Width:                      editorMinWidth,
+		Height:                     editorMinHeight,
+		URL:                        "/?window=editor",
+		Hidden:                     true,
+		Frameless:                  true,
+		DisableResize:              true,
+		DefaultContextMenuDisabled: true,
+		BackgroundColour:           application.NewRGB(31, 32, 35),
+		Mac: application.MacWindow{
+			WindowClass:      application.MacWindowClassPanel,
+			PanelPreferences: application.MacPanelPreferences{NonActivating: true},
+			WindowLevel:      application.MacWindowLevelFloating,
+			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
+				application.MacWindowCollectionBehaviorFullScreenAuxiliary,
+			TitleBar: application.MacTitleBar{AppearsTransparent: true, Hide: true},
+		},
+	})
+	svc.editor.window = editorWindow
+	editorWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		app.Event.Emit("editor-close")
+	})
+
 	// 起動前の登録は、Wails がアプリの開始時にまとめて行う。
 	keys, err := hotkeys.New(config, app.GlobalShortcut, backend.Actions(host, defaultHotkeyLauncher, svc.toggle))
 	if err != nil {
@@ -159,6 +200,12 @@ func main() {
 		item := menu.Add(name).OnClick(func(*application.Context) { svc.show(view.ID) })
 		relabel = append(relabel, func() {
 			item.SetLabel(strings.TrimSpace(name + "　" + keys.Display(view.ID)))
+		})
+	}
+	for _, trigger := range backend.Triggers(host) {
+		item := menu.Add(trigger.Label).OnClick(func(*application.Context) { trigger.Run() })
+		relabel = append(relabel, func() {
+			item.SetLabel(strings.TrimSpace(trigger.Label + "　" + keys.Display(trigger.ID)))
 		})
 	}
 	labelMenu := func() {

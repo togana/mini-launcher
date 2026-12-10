@@ -145,6 +145,9 @@ func (b *Backend) Search(view, query string) []Row {
 		_ = guard(info.ID, func() error { items = b.plugins[i].Search(query); return nil })
 		for _, item := range items {
 			row := Row{Item: item, Plugin: info.ID, Action: info.Action}
+			if item.Action != "" {
+				row.Action = item.Action
+			}
 			if item.Weak {
 				weak = append(weak, row)
 			} else {
@@ -300,7 +303,41 @@ func Actions(b *Backend, launcherHotkey string, open func(view string)) []hotkey
 			Run: func() { open(info.ID) },
 		})
 	}
+	for _, trigger := range Triggers(b) {
+		actions = append(actions, hotkeys.Action{
+			ID: trigger.ID, Label: trigger.Label, Default: trigger.Hotkey, Run: trigger.Run, Glyph: trigger.Glyph,
+		})
+	}
 	return actions
+}
+
+// TriggerItem は、プラグインがショートカットで動かせるようにしている操作。ID はプラグインの ID。
+type TriggerItem struct {
+	ID     string
+	Label  string
+	Glyph  string
+	Hotkey string
+	Run    func()
+}
+
+func Triggers(b *Backend) []TriggerItem {
+	var items []TriggerItem
+	for i, info := range b.infos {
+		t, ok := b.plugins[i].(plugins.Triggerer)
+		if !ok {
+			continue
+		}
+		var trigger plugins.Trigger
+		_ = guard(info.ID, func() error { trigger = t.Trigger(); return nil })
+		if trigger.Run == nil || trigger.Hotkey == "" {
+			continue
+		}
+		items = append(items, TriggerItem{
+			ID: info.ID, Label: trigger.Label, Glyph: info.Glyph, Hotkey: trigger.Hotkey,
+			Run: func() { _ = guard(info.ID, func() error { trigger.Run(); return nil }) },
+		})
+	}
+	return items
 }
 
 type MenuItem struct {

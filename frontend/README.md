@@ -37,6 +37,10 @@ features/
     setting-value.tsx   行の右側の値（キー、‹ 値 ›）
     rows.ts             設定の行の形と、値の前後
     keys.ts             キーの記録で使う、キーボードイベントの読み方
+  editor/            スクリーンショットに注釈を入れる画面（別のウィンドウ。main.tsx が ?window=editor で出し分ける）
+    create-editor.ts    画像・道具・色・図形の一覧・テキスト入力の状態と、描く・取り消す・コピーする操作
+    editor.tsx          道具の帯、画像と注釈の canvas、テキストの入力欄
+    shapes.ts           図形の形と、canvas への描き方（画面に出すときとコピーするときで同じものを使う）
 ui/                  見た目の部品。api も features も知らない
 api/wails.ts         Go の呼び出しとイベント。いちばん下
 ```

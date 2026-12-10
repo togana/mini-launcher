@@ -594,3 +594,65 @@ func TestClearItems(t *testing.T) {
 	eq(t, "cleared", f.clip.cleared, 1)
 	items[1].Run()
 }
+
+type triggerPlugin struct {
+	fakePlugin
+	trigger plugins.Trigger
+}
+
+func (p *triggerPlugin) Trigger() plugins.Trigger {
+	if p.info.ID == "broken" {
+		panic("broken trigger")
+	}
+	return p.trigger
+}
+
+func TestTriggers(t *testing.T) {
+	pressed := 0
+	shot := &triggerPlugin{
+		fakePlugin: fakePlugin{
+			info: plugins.Info{ID: "screenshot", Name: "スクリーンショット", Glyph: "M2 2", Action: "撮る"},
+			search: func(string) []plugins.Item {
+				return []plugins.Item{{ID: "capture", Title: "撮る"}, {ID: "clipboard", Title: "注釈", Action: "注釈を入れる"}}
+			},
+		},
+		trigger: plugins.Trigger{Label: "スクリーンショットを撮る", Hotkey: "Ctrl+Option+S", Run: func() { pressed++ }},
+	}
+	panics := &triggerPlugin{
+		fakePlugin: fakePlugin{info: plugins.Info{ID: "panics", Name: "こわれる"}},
+		trigger:    plugins.Trigger{Label: "こわれる", Hotkey: "Ctrl+Option+P", Run: func() { panic("boom") }},
+	}
+	// ショートカットのないものと、Trigger 自体が panic するものは、項目にしない。
+	silent := &triggerPlugin{fakePlugin: fakePlugin{info: plugins.Info{ID: "silent", Name: "なし"}}}
+	broken := &triggerPlugin{fakePlugin: fakePlugin{info: plugins.Info{ID: "broken", Name: "だめ"}}}
+	clip := &fakePlugin{info: plugins.Info{ID: "clipboard", Name: "クリップボード履歴", Tab: &plugins.Tab{Hotkey: "Ctrl+Option+V"}}}
+	b, err := New([]plugins.Plugin{shot, panics, silent, broken, clip}, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	triggers := Triggers(b)
+	eq(t, "count", len(triggers), 2)
+	eq(t, "first", []string{triggers[0].ID, triggers[0].Label, triggers[0].Hotkey}, []string{"screenshot", "スクリーンショットを撮る", "Ctrl+Option+S"})
+
+	reg := &fakeRegistrar{registered: map[string]func(){}}
+	keys, err := hotkeys.New(settings.Open(filepath.Join(t.TempDir(), "settings.json")), reg, Actions(b, "Option+Space", func(string) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys.Start()
+	b.Hotkeys = keys
+	labels := []string{}
+	for _, s := range b.Settings().Shortcuts {
+		labels = append(labels, s.ID+"="+s.Label+s.Glyph)
+	}
+	eq(t, "shortcuts", labels, []string{"launcher=ランチャーを開く", "clipboard=クリップボード履歴を開く", "screenshot=スクリーンショットを撮るM2 2", "panics=こわれる"})
+
+	reg.press("Ctrl+Option+S")
+	reg.press("Ctrl+Option+P") // panic しても落ちない
+	eq(t, "pressed", pressed, 1)
+
+	// 行ごとの Action が、プラグインの Action より優先される。
+	rows := b.Search("launcher", "x")
+	eq(t, "row actions", []string{rows[0].Action, rows[1].Action}, []string{"撮る", "注釈を入れる"})
+}

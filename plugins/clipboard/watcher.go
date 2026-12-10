@@ -161,6 +161,21 @@ func (w *Watcher) WriteText(text, source string) (recorded bool, err error) {
 	return w.store.AddText(text, source), nil
 }
 
+func (w *Watcher) WriteImage(png []byte, source string) (recorded bool, err error) {
+	w.mu.Lock()
+	n, err := w.pb.WriteImagePNG(png)
+	if err == nil {
+		w.last, w.primed = n, true
+	}
+	w.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	// 履歴に残せない大きさでも、クリップボードには入っているので失敗にはしない。
+	recorded, _ = w.store.AddImage(png, source)
+	return recorded, nil
+}
+
 func (w *Watcher) CopyToPasteboard(id string) error {
 	e, ok := w.store.Get(id)
 	if !ok {

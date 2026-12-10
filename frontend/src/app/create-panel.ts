@@ -203,6 +203,10 @@ export function createPanel() {
         if (!blanked && mode() === next) closePanel();
         else api.show(next).catch(console.error);
       }),
+      // スクリーンショットを撮る前に、写り込まないよう閉じる。
+      on("close", () => {
+        if (!blanked) closePanel();
+      }),
       on("changed", (changed: string) => {
         if (inSettings()) {
           settings.refresh();

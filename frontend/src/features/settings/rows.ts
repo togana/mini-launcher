@@ -23,7 +23,7 @@ export function buildRows(view: SettingsView | null, views: View[]): Row[] {
     kind: "shortcut",
     id: s.id,
     label: s.label,
-    glyph: views.find((v) => v.id === s.id)?.glyph,
+    glyph: s.glyph ?? views.find((v) => v.id === s.id)?.glyph,
     keys: s.keys,
     isDefault: s.isDefault,
   }));

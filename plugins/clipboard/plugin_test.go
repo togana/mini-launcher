@@ -610,3 +610,42 @@ func TestPluginReportsRefusedWrites(t *testing.T) {
 		t.Error("a copy made after the refused write was not captured")
 	}
 }
+
+func TestPluginCopyImage(t *testing.T) {
+	f := newPluginFixture(t, "")
+	if f.HasImage() {
+		t.Error("HasImage on an empty pasteboard")
+	}
+	if _, ok := f.ReadImage(); ok {
+		t.Error("ReadImage on an empty pasteboard")
+	}
+
+	shot := testPNG(t, 64, 32, color.White)
+	if err := f.CopyImage(shot); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "writes and changes", []any{f.pb.writes, f.changes}, []any{[]string{"image"}, 1})
+	if f.Watcher.Poll() {
+		t.Error("the watcher captured our own write again")
+	}
+	items := f.Search("")
+	if len(items) != 1 || items[0].Title != "画像 64 × 32" {
+		t.Fatalf("history after CopyImage: %+v", items)
+	}
+	eq(t, "source", mustPreview(t, f, items[0].ID).Left, "MiniLauncher からコピー")
+
+	got, ok := f.ReadImage()
+	if !f.HasImage() || !ok || !bytes.Equal(got, shot) {
+		t.Errorf("ReadImage after CopyImage: ok=%v, %d bytes", ok, len(got))
+	}
+	f.pb.info.Concealed = true
+	if _, ok := f.ReadImage(); ok || f.HasImage() {
+		t.Error("a concealed image was offered for annotation")
+	}
+
+	f.pb.refuseWrites = true
+	if err := f.CopyImage(testPNG(t, 8, 8, color.Black)); err == nil {
+		t.Error("CopyImage reported success although the pasteboard refused the write")
+	}
+	eq(t, "history after a refused write", len(f.Search("")), 1)
+}

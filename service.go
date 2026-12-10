@@ -21,6 +21,7 @@ type Service struct {
 
 	app    *application.App
 	window *application.WebviewWindow
+	editor *editor
 
 	mu    sync.Mutex
 	shows int
@@ -100,4 +101,38 @@ func (s *Service) show(view string) {
 	s.window.Show()
 	s.window.Focus()
 	application.InvokeSync(func() { native.FocusWebview(s.window.NativeWindow()) })
+}
+
+// EditorShot は、注釈の画面が読み込まれたときに、いま出すべき画像を返す。なければ null。
+func (s *Service) EditorShot() *editorShot {
+	return s.editor.current()
+}
+
+// EditorReady は、注釈の画面が画像を描き終えたときに呼ぶ。token は "shot" で受け取った番号。
+func (s *Service) EditorReady(token int) {
+	s.editor.reveal(token)
+}
+
+// EditorClose は、注釈の画面が閉じる準備（表示を空にする）を終えたあとに呼ぶ。
+func (s *Service) EditorClose(token int) {
+	s.editor.close(token)
+}
+
+// hideForCapture は、スクリーンショットを撮る前に自分のウィンドウを画面から消す。
+// 返した関数は、撮るのをやめたときに注釈の画面を元に戻す。
+func (s *Service) hideForCapture() (restore func()) {
+	restore = s.editor.hide()
+	if !s.window.IsVisible() {
+		return restore
+	}
+	// ランチャーには自分で閉じてもらう（表示を空にしてから隠れる）。返事がなければ、こちらで隠す。
+	s.app.Event.Emit("close")
+	for deadline := time.Now().Add(400 * time.Millisecond); time.Now().Before(deadline) && s.window.IsVisible(); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s.window.IsVisible() {
+		s.window.Hide()
+		s.resumeHotkeys()
+	}
+	return restore
 }

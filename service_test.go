@@ -9,7 +9,7 @@ import (
 // 埋め込んだ *backend.Backend の公開メソッドも含まれる。
 func TestExportedMethodsAreTheJSAPI(t *testing.T) {
 	want := []string{
-		"Hide", "Preview", "Remove", "ResetShortcut", "ResumeShortcuts", "Run",
+		"EditorClose", "EditorReady", "EditorShot", "Hide", "Preview", "Remove", "ResetShortcut", "ResumeShortcuts", "Run",
 		"Search", "SetOption", "SetShortcut", "Settings", "Show", "SuspendShortcuts", "Views",
 	}
 	typ := reflect.TypeOf(&Service{})
