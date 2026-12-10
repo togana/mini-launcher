@@ -421,6 +421,7 @@ build/Info.plist     .app の情報
 go run .                                   # ログを見ながら動かす（デバッグ用ビルド）
 go test ./internal/... ./plugins/...       # ロジック部分のテスト
 (cd frontend && npm run typecheck)         # 画面の型チェック
+(cd frontend && npm test)                  # 画面のテスト（Go の代わりを相手に、キーやクリックで動かす）
 ```
 
 `go run .` で動かしている間は、クリップボードの許可がターミナル側のアプリに対して求められることがあります。「ログイン時に起動」は `.app` として起動しているときに使ってください。

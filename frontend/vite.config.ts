@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import solid from "@solidjs/vite-plugin";
 import panda from "@pandacss/vite";
 
@@ -11,4 +11,5 @@ export default defineConfig({
   plugins: [panda(), solid()],
   server: { host, port, strictPort: true, hmr: { protocol: "ws", host, port } },
   build: { outDir: "dist", emptyOutDir: true },
+  test: { environment: "happy-dom", setupFiles: ["src/test/setup.ts"], include: ["src/**/*.test.{ts,tsx}"] },
 });

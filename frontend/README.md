@@ -7,6 +7,7 @@ npm ci
 npm run build       # dist/ を作る
 npm run dev         # 開発サーバー。FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run . と組み合わせる（ルートの README の「開発」）
 npm run typecheck   # 型チェック
+npm test            # テスト（vitest + happy-dom）
 ```
 
 - Go の呼び出しは npm の `@wailsio/runtime`（Go 側の Wails と同じ 3.1.0）を使う。呼べるメソッドとイベントは `src/api/wails.ts` にまとめている。
@@ -46,3 +47,12 @@ api/wails.ts         Go の呼び出しとイベント。いちばん下
 ```
 
 状態と操作は `create-*.ts`（コンポーネントを持たない関数）に、見た目は `.tsx` に分ける。`.tsx` は受け取った値を出し、操作を呼ぶだけにする。
+
+## テスト
+
+`src/app/*.test.tsx` は、画面全体（`<App />`）を happy-dom の上に出し、ユーザーと同じ入口（キー、入力、クリック、Go からのイベント）で動かして、検証スキルと同じ id・role で結果を読む。Go 側は `@wailsio/runtime` を差し替えた代わり（`src/test/backend.ts`）が受け、画面が何を頼んだかを残す。`create-*.ts` の中の作りには触れないので、作りを変えてもテストはそのまま使える。
+
+- `src/test/backend.ts`: Go の代わり。返事の差し替え（`handlers`）、頼まれたことの記録（`argsOf`）、Go からのイベント（`emit`）。
+- `src/test/screen.tsx`: 画面を開いて動かす道具（`key` `type` `click` `show`）と、読む道具（`rows` `hints` `note`）。
+- 計算だけの関数（`rows.ts` `keys.ts` `ui/format.ts`）は、隣の `*.test.ts` で直接確かめる。
+- happy-dom は CSS を当てないので、見た目（色、表示・非表示、並び）は確かめていない。そこは検証スキルの `parity.sh` がスクリーンショットで比べる。
