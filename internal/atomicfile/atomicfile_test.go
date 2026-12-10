@@ -43,6 +43,29 @@ func TestWriteFailureKeepsOldContent(t *testing.T) {
 	}
 }
 
+func TestWriteFailureAfterTempIsCreatedLeavesNoTemp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data.json")
+	// 中身のあるフォルダはファイルで置き換えられないので、一時ファイルを作ったあとの置き換えで失敗する。
+	if err := os.MkdirAll(filepath.Join(path, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Write(path, []byte("x"), 0o600); err == nil {
+		t.Fatal("no error when path is a folder that is not empty")
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Name() != "data.json" {
+		t.Errorf("files left in the folder: %v", files)
+	}
+	if _, err := os.Stat(filepath.Join(path, "child")); err != nil {
+		t.Errorf("the folder at path was changed: %v", err)
+	}
+}
+
 func TestSetAside(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.json")
 	os.WriteFile(path, []byte("{broken"), 0o600)

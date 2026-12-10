@@ -560,6 +560,38 @@ func TestWatcherDropsCopyThatChangesWhileReading(t *testing.T) {
 	}
 }
 
+func TestWatcherDropsFileCopyThatChangesWhileReading(t *testing.T) {
+	cases := []struct {
+		name string
+		next Contents
+		want []string
+	}{
+		{name: "別のファイルのコピーに変わった", next: Contents{HasFileURL: true}, want: []string{"/tmp/next.txt"}},
+		{name: "履歴に残さないコピーに変わった", next: Contents{HasFileURL: true, Concealed: true}, want: []string{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pb := &fakePasteboard{}
+			s := openStore(t, t.TempDir(), Options{})
+			w := NewWatcher(pb, s, 0)
+			w.Poll()
+
+			pb.copy(Contents{HasFileURL: true}, "", nil, "/tmp/first.txt")
+			pb.onRead = func() {
+				pb.onRead = nil
+				pb.copy(c.next, "", nil, "/tmp/next.txt")
+			}
+			if w.Poll() || s.Len() != 0 {
+				t.Fatalf("recorded %v while the pasteboard changed under the read", list(s))
+			}
+			if got, want := w.Poll(), len(c.want) > 0; got != want {
+				t.Errorf("next Poll = %v, want %v", got, want)
+			}
+			same(t, "history", list(s), c.want)
+		})
+	}
+}
+
 func TestWatcherSkipsOversizedText(t *testing.T) {
 	pb := &fakePasteboard{}
 	s := openStore(t, t.TempDir(), Options{MaxTextBytes: 8})
