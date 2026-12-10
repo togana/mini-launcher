@@ -4,7 +4,7 @@ const color = (light: string, dark: string) => ({ value: { base: light, _osDark:
 
 export default defineConfig({
   presets: ["@pandacss/preset-base"],
-  preflight: true,
+  preflight: false,
   include: ["./src/**/*.{ts,tsx}"],
   outdir: "styled-system",
   jsxFramework: "solid-v2",
@@ -42,17 +42,29 @@ export default defineConfig({
   },
   globalCss: {
     ":root": { colorScheme: "light dark" },
+    "*": { boxSizing: "border-box" },
     "html, body, #root": { height: "100%", margin: 0 },
     body: {
       overflow: "hidden",
       bg: "surface",
       color: "ink",
-      fontFamily: "ui",
-      fontSize: "14px",
-      lineHeight: 1.3,
+      font: '14px/1.3 {fonts.ui}',
       WebkitFontSmoothing: "antialiased",
+      WebkitUserSelect: "none",
       userSelect: "none",
       cursor: "default",
+    },
+    kbd: {
+      display: "inline-grid",
+      placeItems: "center",
+      minWidth: "20px",
+      height: "18px",
+      padding: "0 5px",
+      borderRadius: "4px",
+      bg: "select",
+      color: "ink",
+      font: "inherit",
+      fontSize: "11px",
     },
   },
 });
