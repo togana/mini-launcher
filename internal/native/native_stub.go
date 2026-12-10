@@ -6,8 +6,8 @@ import "unsafe"
 
 func ChangeCount() int64                   { return 0 }
 func PasteboardInfo() Info                 { return Info{} }
-func ReadString() string                   { return "" }
-func ReadImagePNG() []byte                 { return nil }
+func ReadString(int) string                { return "" }
+func ReadImagePNG(int, int) []byte         { return nil }
 func ReadFilePaths() []string              { return nil }
 func WriteString(string) (int64, error)    { return 0, nil }
 func WriteImagePNG([]byte) (int64, error)  { return 0, nil }

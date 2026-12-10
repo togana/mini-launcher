@@ -21,8 +21,9 @@ type Contents struct {
 type Pasteboard interface {
 	ChangeCount() int64
 	Contents() Contents
-	ReadString() string
-	ReadImagePNG() []byte
+	// 上限を超えるものは読まずに、空の値を返す。
+	ReadString(maxBytes int) string
+	ReadImagePNG(maxBytes, maxPixels int) []byte
 	ReadFilePaths() []string
 	WriteString(s string) (int64, error)
 	WriteImagePNG(png []byte) (int64, error)
@@ -73,23 +74,31 @@ func (w *Watcher) Poll() bool {
 	if !changed {
 		return false
 	}
-	return w.capture()
+	return w.capture(n)
 }
 
-func (w *Watcher) capture() bool {
+// capture は、番号 n のコピーを履歴に残す。
+// 「履歴に残さない」の確認と中身の読み出しは別々の呼び出しなので、そのあいだに
+// パスワードなどがコピーされると、確認を通っていない中身を読んでしまう。
+// そこで残す直前に番号が n のままかを確かめ、変わっていたら捨てる（次の Poll が読み直す）。
+func (w *Watcher) capture(n int64) bool {
 	info := w.pb.Contents()
 	if info.Concealed {
 		return false
 	}
 	app := w.pb.FrontmostApp()
+	opts := w.store.opts
 
 	var text string
 	if info.HasString {
-		text = w.pb.ReadString()
+		text = w.pb.ReadString(opts.MaxTextBytes)
 	}
 
 	if info.HasImage && !isTextCopy(info, text) {
-		if png := w.pb.ReadImagePNG(); len(png) > 0 {
+		if png := w.pb.ReadImagePNG(opts.MaxImageBytes, maxImagePixels); len(png) > 0 {
+			if !w.unchanged(n) {
+				return false
+			}
 			if ok, err := w.store.AddImage(png, app); ok && err == nil {
 				return true
 			}
@@ -97,11 +106,19 @@ func (w *Watcher) capture() bool {
 	}
 	if info.HasFileURL {
 		if paths := w.pb.ReadFilePaths(); len(paths) > 0 {
+			if !w.unchanged(n) {
+				return false
+			}
 			return w.store.AddText(strings.Join(paths, "\n"), app)
 		}
 	}
+	if !w.unchanged(n) {
+		return false
+	}
 	return w.store.AddText(text, app)
 }
+
+func (w *Watcher) unchanged(n int64) bool { return w.pb.ChangeCount() == n }
 
 // Excel や Word、Keynote などは文字をコピーしても見た目の画像を一緒に載せるので、
 // 画像を優先すると表のセルが画像として記録されてしまう。そこで

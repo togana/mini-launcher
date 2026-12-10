@@ -1,6 +1,7 @@
 //go:build darwin && cgo
 
 #import <Cocoa/Cocoa.h>
+#import <ImageIO/ImageIO.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -72,14 +73,39 @@ void ml_pb_get_info(ml_pb_info *out) {
     }
 }
 
-char *ml_pb_read_string(void) {
+char *ml_pb_read_string(size_t max_bytes) {
     @autoreleasepool {
         NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
-        return s != nil ? ml_strdup(s) : NULL;
+        if (s == nil) {
+            return NULL;
+        }
+        // UTF-16 の1単位は UTF-8 で1バイト以上になるので、length が上限を超えていれば UTF-8 でも超える。
+        if (s.length > max_bytes || [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > max_bytes) {
+            return NULL;
+        }
+        return ml_strdup(s);
     }
 }
 
-void *ml_pb_read_png(size_t *out_len) {
+// 画像を展開する前に、ヘッダーに書かれた縦横の画素数だけを読んで上限と比べる。
+// 小さなファイルでも巨大な縦横を名乗れるので、展開してから確かめたのでは遅い。
+static BOOL ml_image_fits(NSData *data, size_t max_pixels) {
+    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (src == NULL) {
+        return NO;
+    }
+    NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+    CFRelease(src);
+    NSNumber *w = props[(__bridge NSString *)kCGImagePropertyPixelWidth];
+    NSNumber *h = props[(__bridge NSString *)kCGImagePropertyPixelHeight];
+    if (w == nil || h == nil) {
+        return NO;
+    }
+    unsigned long long pw = w.unsignedLongLongValue, ph = h.unsignedLongLongValue;
+    return pw > 0 && ph > 0 && pw <= max_pixels / ph;
+}
+
+void *ml_pb_read_png(size_t max_bytes, size_t max_pixels, size_t *out_len) {
     *out_len = 0;
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
@@ -88,7 +114,7 @@ void *ml_pb_read_png(size_t *out_len) {
             png = nil;
             for (NSString *type in ml_image_types()) {
                 NSData *raw = [pb dataForType:type];
-                if (raw.length == 0) {
+                if (raw.length == 0 || !ml_image_fits(raw, max_pixels)) {
                     continue;
                 }
                 NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:raw];
@@ -100,6 +126,9 @@ void *ml_pb_read_png(size_t *out_len) {
                     break;
                 }
             }
+        }
+        if (png.length > max_bytes) {
+            return NULL;
         }
         return ml_copy_data(png, out_len);
     }

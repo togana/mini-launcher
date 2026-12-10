@@ -181,7 +181,8 @@ func (p *Plugin) ReadText() (text string, ok bool) {
 	if !contents.HasString || contents.Concealed {
 		return "", false
 	}
-	text = p.cfg.Pasteboard.ReadString()
+	// 変換は利用者が選んだときだけ読むので、履歴と違って大きさの上限を設けない。
+	text = p.cfg.Pasteboard.ReadString(math.MaxInt)
 	return text, text != ""
 }
 

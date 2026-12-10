@@ -379,17 +379,35 @@ type fakePasteboard struct {
 	reads  int
 	writes []string
 
+	// onRead は、中身を読むたびに呼ばれる。読んでいる最中に別のコピーが来る場面を作るのに使う。
+	onRead func()
+
 	refuseWrites bool
 }
 
 func (f *fakePasteboard) ChangeCount() int64 { return f.count }
 func (f *fakePasteboard) Contents() Contents { return f.info }
-func (f *fakePasteboard) ReadString() string { f.reads++; return f.text }
-func (f *fakePasteboard) ReadImagePNG() []byte {
+func (f *fakePasteboard) read() {
 	f.reads++
+	if f.onRead != nil {
+		f.onRead()
+	}
+}
+func (f *fakePasteboard) ReadString(maxBytes int) string {
+	f.read()
+	if len(f.text) > maxBytes {
+		return ""
+	}
+	return f.text
+}
+func (f *fakePasteboard) ReadImagePNG(maxBytes, _ int) []byte {
+	f.read()
+	if len(f.png) > maxBytes {
+		return nil
+	}
 	return f.png
 }
-func (f *fakePasteboard) ReadFilePaths() []string { f.reads++; return f.paths }
+func (f *fakePasteboard) ReadFilePaths() []string { f.read(); return f.paths }
 func (f *fakePasteboard) FrontmostApp() string    { return f.front }
 
 var errRefused = errors.New("refused")
@@ -499,6 +517,86 @@ func TestWatcherClassification(t *testing.T) {
 				t.Errorf("concealed content was read %d times", pb.reads)
 			}
 		})
+	}
+}
+
+func TestWatcherDropsCopyThatChangesWhileReading(t *testing.T) {
+	shot := testPNG(t, 10, 10, color.White)
+	secret := testPNG(t, 10, 10, color.Black)
+	cases := []struct {
+		name string
+		info Contents
+		text string
+		png  []byte
+	}{
+		{name: "文字を読んでいる最中", info: Contents{HasString: true}, text: "plain"},
+		{name: "画像を読んでいる最中", info: Contents{HasImage: true}, png: shot},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pb := &fakePasteboard{}
+			s := openStore(t, t.TempDir(), Options{})
+			w := NewWatcher(pb, s, 0)
+			w.Poll()
+
+			pb.copy(c.info, c.text, c.png)
+			pb.onRead = func() {
+				pb.onRead = nil
+				pb.copy(Contents{HasString: true, HasImage: true, Concealed: true}, "hunter2", secret)
+			}
+			if w.Poll() || s.Len() != 0 {
+				t.Fatalf("recorded %v while the pasteboard changed under the read", texts(s.List("", 0)))
+			}
+			if w.Poll() || s.Len() != 0 {
+				t.Fatalf("recorded the concealed copy: %v", texts(s.List("", 0)))
+			}
+
+			pb.copy(Contents{HasString: true}, "after", nil)
+			if !w.Poll() {
+				t.Fatal("next copy was not captured")
+			}
+			same(t, "history", texts(s.List("", 0)), []string{"after"})
+		})
+	}
+}
+
+func TestWatcherSkipsOversizedText(t *testing.T) {
+	pb := &fakePasteboard{}
+	s := openStore(t, t.TempDir(), Options{MaxTextBytes: 8})
+	w := NewWatcher(pb, s, 0)
+	w.Poll()
+
+	pb.copy(Contents{HasString: true}, "123456789", nil)
+	if w.Poll() || s.Len() != 0 {
+		t.Fatal("text over MaxTextBytes was recorded")
+	}
+	pb.copy(Contents{HasString: true}, "12345678", nil)
+	if !w.Poll() {
+		t.Fatal("text at MaxTextBytes was not recorded")
+	}
+}
+
+func TestCanThumb(t *testing.T) {
+	cfg := func(m color.Model, w, h int) image.Config {
+		return image.Config{ColorModel: m, Width: w, Height: h}
+	}
+	cases := []struct {
+		name string
+		cfg  image.Config
+		want bool
+	}{
+		{name: "6K のスクリーンショット（8 ビット・透明あり）", cfg: cfg(color.NRGBAModel, 6016, 3384), want: true},
+		{name: "4800 万画素の写真（8 ビット・透明なし）", cfg: cfg(color.RGBAModel, 8064, 6048), want: true},
+		{name: "4800 万画素で透明あり", cfg: cfg(color.NRGBAModel, 8064, 6048), want: false},
+		{name: "16 ビットで 5000 万画素", cfg: cfg(color.NRGBA64Model, 10000, 5000), want: false},
+		{name: "16 ビットで 2000 万画素", cfg: cfg(color.NRGBA64Model, 5000, 4000), want: true},
+		{name: "パレット", cfg: cfg(color.Palette{color.Black, color.White}, 4000, 4000), want: true},
+		{name: "幅が 0", cfg: cfg(color.RGBAModel, 0, 100), want: false},
+	}
+	for _, c := range cases {
+		if got := canThumb(c.cfg); got != c.want {
+			t.Errorf("%s: canThumb = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

@@ -329,13 +329,13 @@ func (l *lockedPasteboard) Contents() Contents {
 	defer l.locked()()
 	return l.fakePasteboard.Contents()
 }
-func (l *lockedPasteboard) ReadString() string {
+func (l *lockedPasteboard) ReadString(maxBytes int) string {
 	defer l.locked()()
-	return l.fakePasteboard.ReadString()
+	return l.fakePasteboard.ReadString(maxBytes)
 }
-func (l *lockedPasteboard) ReadImagePNG() []byte {
+func (l *lockedPasteboard) ReadImagePNG(maxBytes, maxPixels int) []byte {
 	defer l.locked()()
-	return l.fakePasteboard.ReadImagePNG()
+	return l.fakePasteboard.ReadImagePNG(maxBytes, maxPixels)
 }
 func (l *lockedPasteboard) ReadFilePaths() []string {
 	defer l.locked()()

@@ -74,7 +74,9 @@ func (o *Options) fill() {
 	}
 }
 
-const maxThumbPixels = 50_000_000
+// クリップボードの画像を PNG にするために展開してよい縦×横の画素数の上限。
+// 4800 万画素のカメラの写真が収まる大きさにしてある。
+const maxImagePixels = 50_000_000
 
 type Store struct {
 	dir  string
@@ -192,7 +194,7 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	if err := os.WriteFile(s.ImagePath(id), pngData, 0o600); err != nil {
 		return false, err
 	}
-	if cfg.Width*cfg.Height <= maxThumbPixels {
+	if canThumb(cfg) {
 		if thumb, err := makeThumb(pngData, s.opts.ThumbSide); err == nil {
 			_ = os.WriteFile(s.ThumbPath(id), thumb, 0o600)
 		}

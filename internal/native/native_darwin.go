@@ -4,7 +4,7 @@ package native
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa
+#cgo LDFLAGS: -framework Cocoa -framework ImageIO
 
 #include <stdlib.h>
 #include "native_darwin.h"
@@ -13,6 +13,7 @@ import "C"
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"unsafe"
 )
@@ -30,6 +31,9 @@ func goBytes(p unsafe.Pointer, n C.size_t) []byte {
 		return nil
 	}
 	defer C.free(p)
+	if n > math.MaxInt32 {
+		return nil
+	}
 	return C.GoBytes(p, C.int(n))
 }
 
@@ -47,13 +51,20 @@ func PasteboardInfo() Info {
 	}
 }
 
-func ReadString() string { return goString(C.ml_pb_read_string()) }
+// ReadString は、maxBytes バイトを超える文字列を読まずに "" を返す。
+func ReadString(maxBytes int) string {
+	return goString(C.ml_pb_read_string(limit(maxBytes)))
+}
 
-func ReadImagePNG() []byte {
+// ReadImagePNG は、PNG にしたときに maxBytes バイトを超える画像と、
+// 縦×横が maxPixels 画素を超える画像を読まずに nil を返す。
+func ReadImagePNG(maxBytes, maxPixels int) []byte {
 	var n C.size_t
-	p := C.ml_pb_read_png(&n)
+	p := C.ml_pb_read_png(limit(maxBytes), limit(maxPixels), &n)
 	return goBytes(p, n)
 }
+
+func limit(n int) C.size_t { return C.size_t(max(n, 0)) }
 
 func ReadFilePaths() []string {
 	s := goString(C.ml_pb_read_file_paths())

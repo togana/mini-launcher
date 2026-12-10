@@ -3,9 +3,40 @@ package clipboard
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 )
+
+// サムネイルを作るために展開してよいバイト数の上限。
+const maxThumbDecodeBytes = 256 << 20
+
+// canThumb は、サムネイルを作るときの展開がバイト数の上限に収まるかを、ヘッダーだけで確かめる。
+// 画素数だけで決めると、16 ビットの画像は1画素あたりの大きさが倍になるので、
+// 小さなファイルから数百 MB を確保してしまう。
+func canThumb(cfg image.Config) bool {
+	pixels := cfg.Width * cfg.Height
+	return pixels > 0 && pixels <= maxThumbDecodeBytes/thumbBytesPerPixel(cfg.ColorModel)
+}
+
+// thumbBytesPerPixel は、png.Decode が作る画像の1画素の大きさに、
+// makeThumb が *image.RGBA に写し直すときの 4 バイトを足したもの。
+func thumbBytesPerPixel(m color.Model) int {
+	if _, ok := m.(color.Palette); ok {
+		return 1 + 4
+	}
+	switch m {
+	case color.RGBAModel:
+		return 4
+	case color.GrayModel:
+		return 1 + 4
+	case color.Gray16Model:
+		return 2 + 4
+	case color.NRGBAModel:
+		return 4 + 4
+	}
+	return 8 + 4
+}
 
 func makeThumb(pngData []byte, maxSide int) ([]byte, error) {
 	src, err := png.Decode(bytes.NewReader(pngData))

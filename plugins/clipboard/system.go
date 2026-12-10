@@ -24,8 +24,12 @@ func (systemPasteboard) ChangeCount() int64 { return locked(native.ChangeCount) 
 func (systemPasteboard) Contents() Contents {
 	return Contents(locked(native.PasteboardInfo))
 }
-func (systemPasteboard) ReadString() string      { return locked(native.ReadString) }
-func (systemPasteboard) ReadImagePNG() []byte    { return locked(native.ReadImagePNG) }
+func (systemPasteboard) ReadString(maxBytes int) string {
+	return locked(func() string { return native.ReadString(maxBytes) })
+}
+func (systemPasteboard) ReadImagePNG(maxBytes, maxPixels int) []byte {
+	return locked(func() []byte { return native.ReadImagePNG(maxBytes, maxPixels) })
+}
 func (systemPasteboard) ReadFilePaths() []string { return locked(native.ReadFilePaths) }
 func (systemPasteboard) WriteString(s string) (int64, error) {
 	systemMu.Lock()

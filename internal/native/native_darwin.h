@@ -18,8 +18,9 @@ typedef struct {
 // ---- ペーストボード（クリップボード） ----
 long ml_pb_change_count(void);
 void ml_pb_get_info(ml_pb_info *out);
-char *ml_pb_read_string(void);
-void *ml_pb_read_png(size_t *out_len);
+// 上限を超えるものは読まずに NULL を返す。画像は展開する前に縦横の画素数も確かめる。
+char *ml_pb_read_string(size_t max_bytes);
+void *ml_pb_read_png(size_t max_bytes, size_t max_pixels, size_t *out_len);
 char *ml_pb_read_file_paths(void); // 改行区切り
 // 書き込んだあとの changeCount を返す。書き込めなかったときは -1。
 long ml_pb_write_string(const char *utf8);
