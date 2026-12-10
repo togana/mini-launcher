@@ -62,17 +62,7 @@ $V doctor | tail -1 | grep -q '操作してよい'
 $V open
 eval "$($V env)"
 $V clip save
-finish() {
-	case "$(pbpaste)" in
-	1320 | mlverify-seed-5) $V clip restore ;;
-	*)
-		rm -f "$RUN/user-clipboard.txt"
-		echo "記録中にほかのアプリでコピーされたので、クリップボードは戻しません" >&2
-		;;
-	esac
-	$V cleanup >/dev/null
-}
-trap finish EXIT
+trap '$V cleanup >/dev/null' EXIT
 
 $V ab set media dark >/dev/null
 record initial

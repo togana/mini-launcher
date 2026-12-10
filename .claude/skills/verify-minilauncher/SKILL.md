@@ -129,7 +129,7 @@ $V ab press Enter
 $V shot <name>-after      # 操作のあと
 $V evidence <name>        # <name>.clipboard.txt（pbpaste）、<name>.history.txt（検証用の履歴）、
                           # <name>.settings.json / <name>.usage.json（あれば）、<name>.app.log
-$V clip restore           # ユーザーのクリップボードを戻す（cleanup でも戻す）
+$V clip restore           # 検証で入れた値が残っていれば、ユーザーのクリップボードを戻す（cleanup でも同じ）
 ```
 
 **証明の決まり:**
@@ -153,7 +153,7 @@ $V cleanup
 - 止めるのは、この実行のブラウザのセッション（`agent-browser --session mlverify-<RUN_ID> close`）と、`$RUN/pid` に記録した PID だけ。
   - PID は、コマンドのパスがこの実行のバイナリと一致するときだけ止める。
   - プロセス名で止めること（`pkill minilauncher` など）は **絶対にしない**。ユーザーの MiniLauncher まで落ちる。
-- 退避したクリップボードが残っていれば戻す。
+- 退避したクリップボードが残っていれば、`clip restore` と同じ決まりで戻す。
 - `$RUN/home`（設定・履歴）と `$RUN/bin` を消す。`app.log` は `evidence/` に写してから消す。
 - `$RUN/evidence/` は残す。cleanup の最後に一覧を表示するので、証拠が残っていることをそこで確かめる。
 - 失敗した試行のあとにも必ず実行する。ポートとプロセスを残さないため。
@@ -171,7 +171,7 @@ $V cleanup
 | `open` / `reset` | ページを開く（ビューポート 720×440）/ 開き直す |
 | `ab <args…>` | この実行のセッションで `agent-browser` を呼ぶ |
 | `shot <name>` | スクリーンショットとアクセシビリティツリーを `evidence/` に保存 |
-| `clip save` / `clip restore` | ユーザーのクリップボード（テキストだけ）の退避と復元 |
+| `clip save` / `clip restore` | ユーザーのクリップボード（テキストだけ）の退避と復元。いまの中身が検証で入れた値のときだけ戻す（下の「全体で気をつけること」） |
 | `history` | 検証用の `history.json` を1行1件（`kind` `text` `app` `time`）で出す |
 | `evidence <name>` | クリップボード・履歴・設定・使用回数・ログを `evidence/` に写す |
 | `cleanup` | 上記 |
@@ -204,7 +204,7 @@ $P compare "$TMPDIR/parity/before" "$TMPDIR/parity/after"   # 一致すれば 0�
 - 検証用インスタンスは本物のクリップボードを見ているので、記録の間にほかのアプリでコピーしたものも検証用の履歴に入る。
 - そうなると件数や「消えます」の件数が変わり、`compare` に差が出る。
 - `record` は最後に、`MiniLauncher` と `verify-seed` 以外から入った履歴を探す。見つかったら終了コード 3 で止まるので、コピーせずにやり直す。
-- 終わったときのクリップボードがこの手順で入れた値（`1320` か `mlverify-seed-5`）なら、退避したものに戻す。そうでなければ戻さない。ユーザーが記録の間にコピーしたものを、古い値で上書きしないため。
+- 終わったときは `cleanup` が `clip restore` と同じ決まりでクリップボードを戻す。記録の間にユーザーがコピーしたものは上書きしない。
 - ↵ で `1320` と `mlverify-seed-5` をコピーするので、ユーザーの MiniLauncher の履歴にもこの2件が入る。
 
 必要なもの: macOS、Go、Xcode Command Line Tools（`./build.sh` と同じ）、`agent-browser`（`/opt/homebrew/bin/agent-browser`）、`python3`（`history` で使う）。
@@ -213,6 +213,9 @@ $P compare "$TMPDIR/parity/before" "$TMPDIR/parity/after"   # 一致すれば 0�
 
 - **クリップボードはユーザーと共有している。**
   - ↵ でコピーすると、ユーザーのクリップボードが上書きされる。`clip save` / `clip restore` でテキストは戻せるが、画像などテキスト以外は戻せない。
+  - `clip restore` が戻すのは、いまのクリップボードが検証で入れた値のときだけ。検証で入れた値とは、`mlverify-` で始まる文字か、検証用の履歴に `"app": "MiniLauncher"` で残っている文字（↵ でコピーしたもの）。
+  - それ以外が入っていれば、検証の間にユーザーがコピーしたものとみなして戻さない。古い値で上書きしないため。
+  - そのため、自分で `pbcopy` する値は必ず `mlverify-` で始める。
   - **ユーザーの MiniLauncher も同じコピーを履歴に残す**（「MiniLauncher からコピー」）。報告のときに、その旨を伝える。
 - **何十件もの `pbcopy` で履歴を作らない。** ユーザーの MiniLauncher は既定で 200 件までしか残さないので、ユーザーの本物の古い履歴が押し出されて消える。件数が要る手順は `seed-history` を使う。
 - 逆に、検証中にユーザーがコピーしたものは、検証用の履歴にも入る。証拠を見るときは、自分が入れた値（`mlverify-` で始まる目印など）だけを見る。

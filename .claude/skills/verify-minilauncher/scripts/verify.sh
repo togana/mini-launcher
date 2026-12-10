@@ -264,6 +264,20 @@ cmd_shot() {
 	echo "$RUN/evidence/$name.aria.txt"
 }
 
+clipboard_is_ours() {
+	python3 - "$(pbpaste)" "$(DATA)/clipboard/history.json" <<'PY'
+import json, sys
+now, path = sys.argv[1], sys.argv[2]
+if now.startswith("mlverify-"):
+    sys.exit(0)
+try:
+    entries = json.load(open(path))
+except (OSError, ValueError):
+    entries = []
+sys.exit(0 if any(e.get("app") == "MiniLauncher" and e.get("text") == now for e in entries) else 1)
+PY
+}
+
 cmd_clip() {
 	need_run
 	case "${1:-}" in
@@ -272,11 +286,17 @@ cmd_clip() {
 		echo "ユーザーのクリップボードを退避しました（$(wc -c <"$RUN/user-clipboard.txt" | tr -d ' ') バイト。テキスト以外は退避できない）"
 		;;
 	restore)
-		if [[ -f "$RUN/user-clipboard.txt" ]]; then
+		if [[ ! -f "$RUN/user-clipboard.txt" ]]; then
+			echo "退避したものはありません"
+		elif pbpaste | cmp -s - "$RUN/user-clipboard.txt"; then
+			rm -f "$RUN/user-clipboard.txt"
+			echo "クリップボードは退避したときのままです"
+		elif clipboard_is_ours; then
 			pbcopy <"$RUN/user-clipboard.txt" && rm -f "$RUN/user-clipboard.txt"
 			echo "ユーザーのクリップボードを戻しました"
 		else
-			echo "退避したものはありません"
+			rm -f "$RUN/user-clipboard.txt"
+			echo "検証の間にほかのアプリでコピーされたものが入っているので、クリップボードは戻しません" >&2
 		fi
 		;;
 	*) echo "使い方: verify.sh clip save|restore" >&2; exit 2 ;;

@@ -25,7 +25,7 @@ Preconditions:
 
 - **名前のあとの文字を変換する。** `$V ab fill '#query' 'b64 hello'` と `$V ab wait 600` を実行する。`$V ab snapshot` の先頭が `option "Base64 エンコード → aGVsbG8=" [selected]` になっている。`#hints` の `↵` のあとが「変換してコピー」になっている。`$V shot convert-inline-before` を実行する。
 - **↵ でコピーする。** `$V ab press Enter` のあと `sleep 1`。`pbpaste` が `aGVsbG8=` を返す。`$V history` の先頭が `"text": "aGVsbG8="`、`"app": "MiniLauncher"` になっている。`$V evidence convert-inline` を実行する。
-- **クリップボードの中身を変換する。** `$V reset` のあと、`printf 'a b&c' | pbcopy` と `sleep 1` を実行する。続けて `$V ab fill '#query' 'url enc'` と `$V ab wait 600` を実行する。先頭が `option "URL エンコード クリップボード → a%20b%26c" [selected]` になっている（変換の元がクリップボードのときは「クリップボード」と出る）。`$V ab press Enter` のあと、`pbpaste` が `a%20b%26c` を返す。`$V shot convert-clipboard-after` と `$V evidence convert-clipboard` を実行する。
+- **クリップボードの中身を変換する。** `$V reset` のあと、`printf 'mlverify-a b&c' | pbcopy` と `sleep 1` を実行する。続けて `$V ab fill '#query' 'url enc'` と `$V ab wait 600` を実行する。先頭が `option "URL エンコード クリップボード → mlverify-a%20b%26c" [selected]` になっている（変換の元がクリップボードのときは「クリップボード」と出る）。`$V ab press Enter` のあと、`pbpaste` が `mlverify-a%20b%26c` を返す。`$V shot convert-clipboard-after` と `$V evidence convert-clipboard` を実行する。
 - **変換できない中身。** `$V reset` のあと、`$V ab fill '#query' 'b64 hello'`、`$V ab wait 600`、`$V ab press ArrowDown` を実行する。選択中の行が `option "Base64 デコード Base64 として読めません"` になる。`B=$(pbpaste)`、`$V ab press Enter`、`sleep 1` を実行する。`[ "$(pbpaste)" = "$B" ]` が成り立ち（クリップボードは変わらない）、`#query` の値も `b64 hello` のまま残っている（`$V ab get value '#query'`）。`#hints` が「Base64 として読めません。」に変わる。`$V shot convert-error` を実行する。
 - **片付け。** `$V clip restore` を実行する。
 
