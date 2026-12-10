@@ -164,18 +164,25 @@ func (m *Manager) Set(id, accelerator string) error {
 		return err
 	}
 
+	changed, err := m.rebind(act, next)
+	if changed && m.OnChange != nil {
+		m.OnChange()
+	}
+	return err
+}
+
+func (m *Manager) rebind(act Action, next Shortcut) (changed bool, err error) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, other := range m.actions {
-		if other.ID != id && m.current[other.ID] == next {
-			m.mu.Unlock()
-			return fmt.Errorf("「%s」と同じキーです。", other.Label)
+		if other.ID != act.ID && m.current[other.ID] == next {
+			return false, fmt.Errorf("「%s」と同じキーです。", other.Label)
 		}
 	}
-	old := m.current[id]
+	old := m.current[act.ID]
 	if acc := next.String(); !m.reg.IsRegistered(acc) {
 		if err := m.reg.Register(acc, act.Run); err != nil {
-			m.mu.Unlock()
-			return fmt.Errorf("このキーは登録できませんでした（%v）。", err)
+			return false, fmt.Errorf("このキーは登録できませんでした（%v）。", err)
 		}
 	}
 	if acc := old.String(); old != next && m.reg.IsRegistered(acc) {
@@ -183,17 +190,11 @@ func (m *Manager) Set(id, accelerator string) error {
 			m.logf("ショートカット %s の登録を解除できませんでした: %v", acc, err)
 		}
 	}
-	m.current[id] = next
-	saveErr := m.saveLocked()
-	m.mu.Unlock()
-
-	if old != next && m.OnChange != nil {
-		m.OnChange()
+	m.current[act.ID] = next
+	if err := m.saveLocked(); err != nil {
+		return old != next, fmt.Errorf("キーは変更しましたが、設定を保存できませんでした（%v）。", err)
 	}
-	if saveErr != nil {
-		return fmt.Errorf("キーは変更しましたが、設定を保存できませんでした（%v）。", saveErr)
-	}
-	return nil
+	return old != next, nil
 }
 
 func (m *Manager) Reset(id string) error {
