@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math/big"
 	"time"
+	"uuid"
 )
 
 type Generator struct {
@@ -47,8 +48,7 @@ func newUUIDv7(now time.Time, random []byte) string {
 func formatUUID(b [16]byte, version byte) string {
 	b[6] = b[6]&0x0f | version<<4
 	b[8] = b[8]&0x3f | 0x80
-	h := hex.EncodeToString(b[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+	return uuid.UUID(b).String()
 }
 
 func putMillis(dst []byte, now time.Time) {
