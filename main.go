@@ -194,8 +194,8 @@ func main() {
 	tray.SetMenu(menu)
 
 	native.DisableAppNap()
-	backend.Start(app.Context(), host, func(pluginID string) {
-		app.Event.Emit("changed", pluginID)
+	backend.Start(app.Context(), host, func(view string) {
+		app.Event.Emit("changed", view)
 	})
 
 	if err := app.Run(); err != nil {

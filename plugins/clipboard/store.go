@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"minilauncher/internal/atomicfile"
+	"minilauncher/plugins"
 )
 
 type Kind string
@@ -339,7 +340,7 @@ func (s *Store) removeOrphans() {
 }
 
 func (s *Store) List(query string, limit int) []Entry {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := plugins.Fold(query)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]Entry, 0, 32)
@@ -348,8 +349,8 @@ func (s *Store) List(query string, limit int) []Entry {
 			break
 		}
 		if q != "" &&
-			!strings.Contains(strings.ToLower(e.App), q) &&
-			!(e.Kind == KindText && strings.Contains(strings.ToLower(e.Text), q)) {
+			!strings.Contains(plugins.Fold(e.App), q) &&
+			!(e.Kind == KindText && strings.Contains(plugins.Fold(e.Text), q)) {
 			continue
 		}
 		out = append(out, e)

@@ -321,10 +321,12 @@ func ClearItems(b *Backend) []MenuItem {
 	return items
 }
 
-func Start(ctx context.Context, b *Backend, changed func(pluginID string)) {
+// Start は、裏で動くプラグインを始める。候補が変わると、そのプラグインの行が出るビューの ID で changed を呼ぶ。
+func Start(ctx context.Context, b *Backend, changed func(view string)) {
 	for i, info := range b.infos {
 		if s, ok := b.plugins[i].(plugins.Starter); ok {
-			_ = guard(info.ID, func() error { s.Start(ctx, func() { changed(info.ID) }); return nil })
+			view := viewID(info)
+			_ = guard(info.ID, func() error { s.Start(ctx, func() { changed(view) }); return nil })
 		}
 	}
 }

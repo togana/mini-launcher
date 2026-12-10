@@ -118,6 +118,17 @@ func TestStoreLimitsAndSearch(t *testing.T) {
 	}
 }
 
+func TestStoreSearchFoldsLikeTheLauncher(t *testing.T) {
+	s := openStore(t, t.TempDir(), Options{})
+	s.AddText("beta", "Safari")
+	s.AddText("かな　メモ", "Notes")
+	for q, want := range map[string]string{"ｂｅｔａ": "beta", "カナ メモ": "かな　メモ", "  かな   メモ ": "かな　メモ", "ｓａｆａｒｉ": "beta"} {
+		if got := texts(s.List(q, 0)); !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("List(%q) = %v, want [%s]", q, got, want)
+		}
+	}
+}
+
 func TestStoreImagesAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, dir, Options{MaxEntries: 2, ThumbSide: 100})

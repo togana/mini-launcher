@@ -532,6 +532,13 @@ func TestStart(t *testing.T) {
 	f.clip.started()
 	f.clip.started()
 	eq(t, "changed", changed, []string{"notes", "clipboard", "clipboard"})
+
+	inLauncher := &fullPlugin{fakePlugin: fakePlugin{info: plugins.Info{ID: "watch", Name: "見張り"}}}
+	b, _ := New([]plugins.Plugin{inLauncher}, Config{})
+	changed = nil
+	Start(context.Background(), b, func(view string) { changed = append(changed, view) })
+	inLauncher.started()
+	eq(t, "changed for a plugin without a tab", changed, []string{"launcher"})
 }
 
 func TestRoutes(t *testing.T) {

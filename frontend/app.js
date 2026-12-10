@@ -446,6 +446,8 @@ Events.On("changed", (ev) => {
     settings.refresh();
     return;
   }
-  const affected = viewOf(ev.data) ? ev.data : views[0]?.id;
-  if (mode === affected) refresh({ keep: keyOf(items[selected]) });
+  if (mode !== ev.data) return;
+  // 同じ行でも中身（コピー元のアプリなど）が変わっていることがあるので、プレビューは取り直す。
+  previews.clear();
+  refresh({ keep: keyOf(items[selected]) });
 });
