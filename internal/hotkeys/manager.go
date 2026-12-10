@@ -59,7 +59,7 @@ func New(file *settings.File, reg Registrar, actions []Action) (*Manager, error)
 	}
 
 	saved := map[string]string{}
-	file.Load(section, &saved)
+	file.Load(Section, &saved)
 	loaded := map[string]Shortcut{}
 	for _, a := range actions {
 		loaded[a.ID] = defaults[a.ID]
@@ -204,13 +204,13 @@ func (m *Manager) Reset(id string) error {
 	return m.Set(id, act.Default)
 }
 
-const section = "shortcuts"
+const Section = "shortcuts"
 
 func (m *Manager) saveLocked() error {
 	shortcuts := map[string]string{}
-	m.file.Load(section, &shortcuts)
+	m.file.Load(Section, &shortcuts)
 	for _, a := range m.actions {
 		shortcuts[a.ID] = m.current[a.ID].String()
 	}
-	return m.file.Save(section, shortcuts)
+	return m.file.Save(Section, shortcuts)
 }

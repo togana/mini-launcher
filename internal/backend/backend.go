@@ -15,7 +15,10 @@ import (
 	"minilauncher/plugins"
 )
 
-const LauncherID = "launcher"
+const (
+	LauncherID = "launcher"
+	SettingsID = "settings"
+)
 
 // Backend の公開メソッドは、すべて JavaScript から呼べるようになる
 // （main.go で Service に埋め込んで Wails に登録しているため）。
@@ -36,7 +39,7 @@ var validID = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 func New(list []plugins.Plugin) (*Backend, error) {
 	b := &Backend{plugins: list, MaxResults: 60}
-	reserved := map[string]bool{LauncherID: true, "settings": true, "shortcuts": true}
+	reserved := map[string]bool{LauncherID: true, SettingsID: true, hotkeys.Section: true}
 	seen := map[string]bool{}
 	for _, p := range list {
 		info := p.Info()

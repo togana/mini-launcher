@@ -171,7 +171,7 @@ func main() {
 	labelMenu()
 	keys.OnChange = labelMenu
 	menu.Add("設定…").OnClick(func(*application.Context) {
-		svc.show(modeSettings)
+		svc.show(backend.SettingsID)
 	})
 	menu.AddSeparator()
 	autostart, _ := app.Autostart.IsEnabled()

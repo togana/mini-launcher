@@ -1,6 +1,8 @@
 import { $, Events, GLYPH_SETTINGS, call, element, errorText, glyph, hint } from "./common.js";
 import * as settings from "./settings.js";
 
+const SETTINGS = "settings";
+
 const hideWindow = () => call("Hide").catch((err) => console.error(err));
 
 const queryEl = $("query");
@@ -36,14 +38,14 @@ const previews = new Map();
 const keyOf = (item) => item && item.plugin + "\n" + item.id;
 
 function setMode(next) {
-  mode = viewOf(next) || next === "settings" ? next : views[0].id;
+  mode = viewOf(next) || next === SETTINGS ? next : views[0].id;
   const view = viewOf(mode);
   document.body.dataset.mode = mode;
   document.body.dataset.preview = String(Boolean(view?.preview));
   for (const button of modesEl.children) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
-  settingsButton.setAttribute("aria-pressed", String(mode === "settings"));
+  settingsButton.setAttribute("aria-pressed", String(mode === SETTINGS));
   glyphEl.replaceChildren(glyph(view ? view.glyph : GLYPH_SETTINGS, 22));
   clearTimeout(flashTimer);
   if (view) {
@@ -72,7 +74,7 @@ function showHints() {
   hintsEl.replaceChildren(...hints, close);
 }
 
-const focusTarget = () => (mode === "settings" ? settingsListEl : queryEl);
+const focusTarget = () => (mode === SETTINGS ? settingsListEl : queryEl);
 
 function refresh(options) {
   searched = search(options).catch((err) => console.error(err));
@@ -276,11 +278,11 @@ async function removeSelected() {
 }
 
 function showMode(next) {
-  if (mode !== "settings") returnMode = mode;
+  if (mode !== SETTINGS) returnMode = mode;
   settings.close();
   queryEl.value = "";
   setMode(next);
-  if (mode === "settings") {
+  if (mode === SETTINGS) {
     clearResults();
     settings.open(views);
   } else {
@@ -295,7 +297,7 @@ function switchMode(next) {
 }
 
 function toggleSettings() {
-  switchMode(mode === "settings" ? returnMode : "settings");
+  switchMode(mode === SETTINGS ? returnMode : SETTINGS);
 }
 
 function openPanel(next) {
@@ -320,7 +322,7 @@ function settingsKeydown(event) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (mode === "settings") {
+  if (mode === SETTINGS) {
     if (settingsKeydown(event)) event.preventDefault();
     return;
   }
@@ -375,7 +377,7 @@ document.addEventListener("mousedown", (event) => {
 });
 
 document.addEventListener("mouseup", () => {
-  if (mode !== "settings" && document.activeElement !== queryEl && nothingSelected()) queryEl.focus();
+  if (mode !== SETTINGS && document.activeElement !== queryEl && nothingSelected()) queryEl.focus();
 });
 window.addEventListener("focus", () => focusTarget().focus());
 
@@ -431,7 +433,7 @@ Events.On("show", async (ev) => {
 Events.On("hide", () => closePanel());
 
 Events.On("changed", (ev) => {
-  if (mode === "settings") {
+  if (mode === SETTINGS) {
     settings.refresh();
     return;
   }

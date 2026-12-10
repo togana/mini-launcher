@@ -12,8 +12,6 @@ import (
 	"minilauncher/plugins/clipboard"
 )
 
-const modeSettings = "settings"
-
 type Service struct {
 	*backend.Backend
 
