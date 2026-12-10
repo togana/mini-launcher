@@ -245,6 +245,10 @@ body[data-preview="true"] #preview {
   overflow-wrap: anywhere;
   font: 12px/1.6 ui-monospace, "SF Mono", Menlo, "Noto Sans Mono CJK JP", monospace;
   tab-size: 4;
+  /* 一部だけを選んで ⌘C でコピーできるように、プレビューの文字だけは選択できる */
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
 }
 
 #preview-body.image {

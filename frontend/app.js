@@ -374,6 +374,10 @@ document.addEventListener("keydown", (event) => {
   }
   if (!viewOf(mode)) return; // ビューの一覧を読み込む前
 
+  // プレビューの文字を選んだあとは、フォーカスが入力欄から外れている。
+  // ⌘C・⌘A などはその選択に効かせ、それ以外のキーは入力欄に戻してから受ける。
+  if (document.activeElement !== queryEl && !event.metaKey) queryEl.focus();
+
   // 日本語入力の変換中は、Enter・矢印・Esc を IME に任せる。
   // WebKit は確定の Enter で isComposing が false になるため keyCode 229 も見る。
   if (event.isComposing || event.keyCode === 229) return;
@@ -412,9 +416,24 @@ document.addEventListener("keyup", (event) => settings.keyup(event));
 
 queryEl.addEventListener("input", () => refresh());
 
+// プレビューの文字の上か（そこだけはドラッグで選択できるようにする）。
+const inPreviewText = (node) => node instanceof Node && Boolean(previewEl.querySelector("pre")?.contains(node));
+
+// 何も選択していないか。
+const nothingSelected = () => {
+  const selection = window.getSelection();
+  return !selection || selection.isCollapsed;
+};
+
 // 入力欄以外をクリックしてもフォーカスを移さない（常にそのまま打てるように）。
+// プレビューの文字だけは例外で、選択を始められるようにする。
 document.addEventListener("mousedown", (event) => {
-  if (event.target !== queryEl) event.preventDefault();
+  if (event.target !== queryEl && !inPreviewText(event.target)) event.preventDefault();
+});
+
+// プレビューをクリックしただけで何も選ばなかったときは、入力欄に戻す。
+document.addEventListener("mouseup", () => {
+  if (mode !== "settings" && document.activeElement !== queryEl && nothingSelected()) queryEl.focus();
 });
 window.addEventListener("focus", () => focusTarget().focus());
 
