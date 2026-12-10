@@ -54,6 +54,16 @@ record() {
 	} >"$OUT/$name.state.txt"
 }
 key() { $V ab press "$1" >/dev/null; $V ab wait 600 >/dev/null; }
+# 設定の行は機能が増えると並びが変わる。矢印の回数がずれたまま進むと別の行を書き換えてしまうので、
+# 値を変える前に、選んでいる行を確かめる。
+expect_row() {
+	local selected
+	selected=$($V ab get text '#settings-list [aria-selected="true"]' 2>/dev/null || true)
+	if [[ $selected != *"$1"* ]]; then
+		echo "設定画面で「$1」の行を選んでいるはずが、「$selected」でした。parity.sh の矢印の回数を、いまの行の並びに合わせてください。" >&2
+		exit 4
+	fi
+}
 
 SKIP_BUILD_SH=${SKIP_BUILD_SH:-} $V build
 $V seed-history 60
@@ -113,6 +123,8 @@ key Meta+Comma
 snap settings-open
 key ArrowDown
 key ArrowDown
+key ArrowDown
+expect_row '履歴に残す件数'
 key ArrowRight
 snap settings-count-500
 record settings-count-500
@@ -131,12 +143,15 @@ key Enter
 snap settings-applied-50
 record settings-applied-50
 key ArrowDown
+expect_row '履歴を残す期間'
 key ArrowLeft
 snap settings-days
 record settings-days
 key ArrowUp
 key ArrowUp
 key ArrowUp
+key ArrowUp
+expect_row 'ランチャーを開く'
 key Enter
 snap settings-shortcut-wait
 key F17
