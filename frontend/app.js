@@ -3,7 +3,9 @@ import * as settings from "./settings.js";
 
 const SETTINGS = "settings";
 
-const hideWindow = () => call("Hide").catch((err) => console.error(err));
+// Go が "show" のたびに渡す番号。閉じるときに添えて、そのあと開き直していたら Go が隠さないようにする。
+let openToken = 0;
+const hideWindow = (token) => call("Hide", token).catch((err) => console.error(err));
 
 const queryEl = $("query");
 const glyphEl = $("glyph");
@@ -52,7 +54,6 @@ function setMode(next) {
     queryEl.placeholder = view.placeholder;
     showHints();
   }
-  call("ModeChanged", mode).catch((err) => console.error(err));
 }
 
 function nextView(step = 1) {
@@ -239,13 +240,15 @@ function clearResults() {
 
 async function closePanel() {
   const seq = ++closeSeq;
+  const token = openToken;
   await blank();
-  if (seq === closeSeq) hideWindow();
+  if (seq === closeSeq) hideWindow(token);
 }
 
 async function activate(item) {
   if (!item) return;
   const seq = ++closeSeq;
+  const token = openToken;
   const typed = queryEl.value;
   const action = call("Run", item.plugin, item.id, item.data ?? "");
   action.catch(() => {});
@@ -261,7 +264,7 @@ async function activate(item) {
     flash(errorText(err));
     return;
   }
-  if (seq === closeSeq) hideWindow();
+  if (seq === closeSeq) hideWindow(token);
 }
 
 async function removeSelected() {
@@ -427,10 +430,16 @@ const ready = (async () => {
 
 Events.On("show", async (ev) => {
   await ready;
-  openPanel(ev.data);
+  openToken = ev.data.token;
+  openPanel(ev.data.view);
 });
 
-Events.On("hide", () => closePanel());
+// 開いているときにショートカットが押された。同じビューなら閉じ、ほかのビューなら Go に出し直してもらう。
+Events.On("toggle", async (ev) => {
+  await ready;
+  if (!blanked && mode === ev.data) closePanel();
+  else call("Show", ev.data).catch((err) => console.error(err));
+});
 
 Events.On("changed", (ev) => {
   if (mode === SETTINGS) {

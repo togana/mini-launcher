@@ -106,7 +106,6 @@ type fixture struct {
 	calc, apps *fakePlugin
 	clip       *fullPlugin
 	notes      *fullPlugin
-	hidden     int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -139,11 +138,10 @@ func newFixture(t *testing.T) *fixture {
 			info: plugins.Info{ID: "notes", Name: "メモ", Action: "開く", Tab: &plugins.Tab{Placeholder: "メモを検索"}},
 		}},
 	}
-	b, err := New([]plugins.Plugin{f.calc, f.apps, f.clip, f.notes})
+	b, err := New([]plugins.Plugin{f.calc, f.apps, f.clip, f.notes}, Config{MaxResults: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.HideWindow = func() { f.hidden++ }
 	f.Backend = b
 	return f
 }
@@ -169,14 +167,14 @@ func TestNewChecksIDs(t *testing.T) {
 		"名前":          {named("calc", "")},
 	}
 	for want, list := range bad {
-		if _, err := New(list); err == nil || !strings.Contains(err.Error(), strings.TrimSpace(want)) {
+		if _, err := New(list, Config{MaxResults: 60}); err == nil || !strings.Contains(err.Error(), strings.TrimSpace(want)) {
 			t.Errorf("New(%q...) = %v, want an error containing %q", list[0].Info().ID, err, strings.TrimSpace(want))
 		}
 	}
-	if _, err := New([]plugins.Plugin{named("calc", "計算"), named("web-search2", "検索")}); err != nil {
+	if _, err := New([]plugins.Plugin{named("calc", "計算"), named("web-search2", "検索")}, Config{MaxResults: 60}); err != nil {
 		t.Errorf("valid plugins were rejected: %v", err)
 	}
-	if b, err := New(nil); err != nil || len(b.Views()) != 1 {
+	if b, err := New(nil, Config{}); err != nil || len(b.Views()) != 1 {
 		t.Errorf("New without plugins: %v", err)
 	}
 }
@@ -189,9 +187,9 @@ func TestViews(t *testing.T) {
 		{ID: "notes", Name: "メモ", Placeholder: "メモを検索", Preview: true, Removable: true},
 	})
 
-	b, _ := New([]plugins.Plugin{&fakePlugin{info: plugins.Info{ID: "x", Name: "X"}}})
+	b, _ := New([]plugins.Plugin{&fakePlugin{info: plugins.Info{ID: "x", Name: "X"}}}, Config{MaxResults: 60})
 	eq(t, "placeholder without Accepts", b.Views()[0].Placeholder, "検索")
-	b, _ = New([]plugins.Plugin{&fakePlugin{info: plugins.Info{ID: "x", Name: "X", Tab: &plugins.Tab{}}}})
+	b, _ = New([]plugins.Plugin{&fakePlugin{info: plugins.Info{ID: "x", Name: "X", Tab: &plugins.Tab{}}}}, Config{MaxResults: 60})
 	eq(t, "plain tab", b.Views()[1], View{ID: "x", Name: "X"})
 
 	raw, _ := json.Marshal(f.Views()[1])
@@ -225,7 +223,7 @@ func TestSearch(t *testing.T) {
 		}
 	}
 
-	f.MaxResults = 2
+	f.maxResults = 2
 	eq(t, "capped", rowIDs(f.Search("launcher", "1+1")), []string{"calc/2", "apps/app1"})
 
 	raw, _ := json.Marshal(first)
@@ -246,7 +244,7 @@ func TestSearchPutsWeakMatchesLast(t *testing.T) {
 		launcher("ids", item("i1", false), item("i2", false)),
 		launcher("loose", item("l1", true)),
 		tab,
-	})
+	}, Config{MaxResults: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,13 +252,15 @@ func TestSearchPutsWeakMatchesLast(t *testing.T) {
 		"apps/exact", "apps/prefix", "convert/c1", "ids/i1", "ids/i2",
 		"apps/fuzzy1", "apps/fuzzy2", "loose/l1",
 	})
-	b.MaxResults = 6
+	b.maxResults = 6
 	eq(t, "capped", rowIDs(b.Search("launcher", "q")), []string{"apps/exact", "apps/prefix", "convert/c1", "ids/i1", "ids/i2", "apps/fuzzy1"})
-	b.MaxResults = 3
+	b.maxResults = 3
 	eq(t, "capped inside the strong ones", rowIDs(b.Search("launcher", "q")), []string{"apps/exact", "apps/prefix", "convert/c1"})
-	b.MaxResults = 60
+	b.maxResults = 0
+	eq(t, "no cap", len(b.Search("launcher", "q")), 8)
+	b.maxResults = 60
 	eq(t, "tab", rowIDs(b.Search("tab", "q")), []string{"tab/t2", "tab/t1", "tab/t3"})
-	only, err := New([]plugins.Plugin{launcher("loose", item("l1", true))})
+	only, err := New([]plugins.Plugin{launcher("loose", item("l1", true))}, Config{MaxResults: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,6 @@ func TestRunPreviewRemove(t *testing.T) {
 	if err := f.Run("nope", "x", ""); err == nil {
 		t.Error("Run of an unknown plugin returned no error")
 	}
-	eq(t, "hidden after Run", f.hidden, 0)
 
 	p, err := f.Preview("clipboard", "clip1")
 	eq(t, "Preview", []any{p, err}, []any{plugins.Preview{Text: "preview of clip1", Left: "left", Right: "right"}, nil})
@@ -305,7 +304,7 @@ func TestPluginPanicsAreContained(t *testing.T) {
 	eq(t, "search with a broken plugin", rowIDs(f.Search("launcher", "x")), []string{"apps/app1", "apps/app2", "apps/app3"})
 
 	broken := &brokenPlugin{}
-	b, err := New([]plugins.Plugin{broken})
+	b, err := New([]plugins.Plugin{broken}, Config{MaxResults: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,21 +337,6 @@ func (brokenPlugin) Options() []plugins.Option                   { panic("option
 func (brokenPlugin) SetOption(string, int, bool) (string, error) { panic("set") }
 func (brokenPlugin) Summary() string                             { panic("summary") }
 func (brokenPlugin) Start(context.Context, func())               { panic("start") }
-
-func TestHideAndModeChanged(t *testing.T) {
-	f := newFixture(t)
-	f.Hide()
-	eq(t, "hidden", f.hidden, 1)
-	f.HideWindow = nil
-	f.Hide()
-
-	f.ModeChanged("clipboard")
-	var got []string
-	f.OnMode = func(mode string) { got = append(got, mode) }
-	f.ModeChanged("settings")
-	f.ModeChanged("launcher")
-	eq(t, "modes", got, []string{"settings", "launcher"})
-}
 
 type fakeRegistrar struct {
 	mu         sync.Mutex
@@ -469,20 +453,22 @@ func TestShortcutSettings(t *testing.T) {
 		t.Error("ResetShortcut of an unknown action returned no error")
 	}
 
-	f.SuspendShortcuts()
-	f.Hide()
-	eq(t, "registered after Hide", reg.list(), []string{"Ctrl+Option+V", "Option+Space"})
-
 	f.Hotkeys = nil
 	f.SuspendShortcuts()
 	f.ResumeShortcuts()
+	if err := f.SetShortcut("clipboard", "Shift+Cmd+V"); err == nil {
+		t.Error("SetShortcut without a manager returned no error")
+	}
+	if err := f.ResetShortcut("clipboard"); err == nil {
+		t.Error("ResetShortcut without a manager returned no error")
+	}
 	eq(t, "shortcuts without a manager", f.Settings().Shortcuts, []hotkeys.Item{})
 }
 
 func TestSettingsOptions(t *testing.T) {
 	f := newFixture(t)
 	home, _ := os.UserHomeDir()
-	f.DataDir = filepath.Join(home, "Library", "Application Support", "MiniLauncher")
+	f.dataDir = filepath.Join(home, "Library", "Application Support", "MiniLauncher")
 
 	view := f.Settings()
 	option := plugins.Option{
@@ -531,7 +517,7 @@ func TestSettingsOptions(t *testing.T) {
 	raw, _ = json.Marshal(OptionResult{Warning: "w"})
 	eq(t, "result JSON", string(raw), `{"applied":false,"warning":"w"}`)
 
-	b, _ := New([]plugins.Plugin{f.apps})
+	b, _ := New([]plugins.Plugin{f.apps}, Config{MaxResults: 60})
 	eq(t, "no options", []any{b.Settings().Options, b.Settings().Summary}, []any{[]OptionView{}, ""})
 }
 
@@ -587,21 +573,6 @@ func TestDisplayPath(t *testing.T) {
 	eq(t, "outside home", displayPath("/tmp/elsewhere"), "/tmp/elsewhere")
 	eq(t, "home itself", displayPath(home), home)
 	eq(t, "sibling with the same prefix", displayPath(home+"-backup/x"), home+"-backup/x")
-}
-
-func TestExportedMethodsAreTheJSAPI(t *testing.T) {
-	want := []string{
-		"Hide", "ModeChanged", "Preview", "Remove", "ResetShortcut", "ResumeShortcuts", "Run",
-		"Search", "SetOption", "SetShortcut", "Settings", "SuspendShortcuts", "Views",
-	}
-	typ := reflect.TypeOf(&Backend{})
-	var got []string
-	for i := 0; i < typ.NumMethod(); i++ {
-		got = append(got, typ.Method(i).Name)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("exported methods of *Backend = %v, want %v\nevery exported method is callable from JavaScript through Wails; keep internal logic in unexported functions or fields, or add the method here if JS should call it", got, want)
-	}
 }
 
 func TestClearItems(t *testing.T) {

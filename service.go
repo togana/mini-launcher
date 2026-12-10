@@ -11,6 +11,11 @@ import (
 	"minilauncher/internal/native"
 )
 
+// Service は、ウィンドウを出す・隠すことを受け持つ。公開メソッドは JavaScript から呼べる。
+//
+// ウィンドウを開くたびに番号（shows）を1つ進めて、画面に "show" で渡す。
+// 画面が閉じるときは、その番号を添えて Hide を呼ぶ。閉じる準備の間に開き直していれば番号が合わないので、
+// 開いたばかりのウィンドウを隠さずに済む。どのビューを出しているかは画面だけが持つ。
 type Service struct {
 	*backend.Backend
 
@@ -18,14 +23,12 @@ type Service struct {
 	window *application.WebviewWindow
 
 	mu    sync.Mutex
-	mode  string
 	shows int
 }
 
-func (s *Service) setMode(mode string) {
-	s.mu.Lock()
-	s.mode = mode
-	s.mu.Unlock()
+type shown struct {
+	View  string `json:"view"`
+	Token int    `json:"token"`
 }
 
 // Wails がメインスレッドから呼んでくる場面でも使えるよう、別の goroutine で行う
@@ -34,38 +37,53 @@ func (s *Service) resumeHotkeys() {
 	go s.ResumeShortcuts()
 }
 
-func (s *Service) toggle(mode string) {
-	s.mu.Lock()
-	same := s.mode == mode
-	s.mu.Unlock()
-	if same && s.window.IsVisible() {
-		s.app.Event.Emit("hide")
-		s.hideSoon(true)
+// toggle はショートカットから呼ばれる。開いているときは、閉じるか別のビューに切り替えるかを画面に任せる。
+func (s *Service) toggle(view string) {
+	if s.window.IsVisible() {
+		s.app.Event.Emit("toggle", view)
 		return
 	}
-	s.show(mode)
+	s.show(view)
 }
 
-func (s *Service) hideSoon(evenIfFocused bool) {
+// Show は、開いている画面が別のビューを出し直してほしいときに呼ぶ。
+func (s *Service) Show(view string) {
+	s.show(view)
+}
+
+// Hide は、画面が閉じる準備（表示を空にする）を終えたあとに呼ぶ。token は "show" で受け取った番号。
+func (s *Service) Hide(token int) {
+	if !s.current(token) {
+		return
+	}
+	s.window.Hide()
+	s.ResumeShortcuts()
+}
+
+func (s *Service) current(token int) bool {
 	s.mu.Lock()
-	shows := s.shows
+	defer s.mu.Unlock()
+	return token == s.shows
+}
+
+// hideUnlessRefocused は、フォーカスが外れたときに、少し待ってからまだ外れたままなら隠す。
+// 画面が自分で閉じられなかったときの備え。
+func (s *Service) hideUnlessRefocused() {
+	s.mu.Lock()
+	token := s.shows
 	s.mu.Unlock()
 	time.AfterFunc(250*time.Millisecond, func() {
-		s.mu.Lock()
-		reopened := s.shows != shows
-		s.mu.Unlock()
-		if reopened || (!evenIfFocused && s.window.IsFocused()) {
+		if s.window.IsFocused() {
 			return
 		}
-		s.window.Hide()
-		s.ResumeShortcuts()
+		s.Hide(token)
 	})
 }
 
-func (s *Service) show(mode string) {
+func (s *Service) show(view string) {
 	s.mu.Lock()
-	s.mode = mode
 	s.shows++
+	token := s.shows
 	s.mu.Unlock()
 	s.resumeHotkeys()
 
@@ -78,7 +96,7 @@ func (s *Service) show(mode string) {
 		s.window.SetPosition(x, y)
 	}
 
-	s.app.Event.Emit("show", mode)
+	s.app.Event.Emit("show", shown{View: view, Token: token})
 	s.window.Show()
 	s.window.Focus()
 	application.InvokeSync(func() { native.FocusWebview(s.window.NativeWindow()) })

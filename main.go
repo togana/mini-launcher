@@ -71,16 +71,12 @@ func main() {
 		convert.New(history.ReadText, history.CopyText),
 		ids.New(history.CopyText),
 		history,
-	})
+	}, backend.Config{DataDir: dataDir, MaxResults: maxResults})
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	svc := &Service{Backend: host, mode: backend.LauncherID}
-	host.DataDir = dataDir
-	host.MaxResults = maxResults
-	host.HideWindow = func() { svc.window.Hide() }
-	host.OnMode = svc.setMode
+	svc := &Service{Backend: host}
 
 	app := application.New(application.Options{
 		Name:        appName,
@@ -133,7 +129,7 @@ func main() {
 
 	window.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) {
 		svc.resumeHotkeys()
-		svc.hideSoon(false)
+		svc.hideUnlessRefocused()
 	})
 
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

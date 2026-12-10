@@ -23,22 +23,26 @@ const (
 // Backend の公開メソッドは、すべて JavaScript から呼べるようになる
 // （main.go で Service に埋め込んで Wails に登録しているため）。
 type Backend struct {
+	// Hotkeys は、作るのに Actions(b) が要るので、New のあとで1回だけ入れる。
 	Hotkeys *hotkeys.Manager
 
-	DataDir    string
-	MaxResults int
-
-	HideWindow func()
-	OnMode     func(mode string)
+	dataDir    string
+	maxResults int
 
 	plugins []plugins.Plugin
 	infos   []plugins.Info
 }
 
+type Config struct {
+	DataDir string
+	// MaxResults は、1回の検索で返す行の上限。0 なら上限なし。
+	MaxResults int
+}
+
 var validID = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-func New(list []plugins.Plugin) (*Backend, error) {
-	b := &Backend{plugins: list, MaxResults: 60}
+func New(list []plugins.Plugin, cfg Config) (*Backend, error) {
+	b := &Backend{plugins: list, dataDir: cfg.DataDir, maxResults: cfg.MaxResults}
 	reserved := map[string]bool{LauncherID: true, SettingsID: true, hotkeys.Section: true}
 	seen := map[string]bool{}
 	for _, p := range list {
@@ -149,8 +153,8 @@ func (b *Backend) Search(view, query string) []Row {
 		}
 	}
 	rows := append(strong, weak...)
-	if len(rows) > b.MaxResults {
-		rows = rows[:b.MaxResults]
+	if b.maxResults > 0 && len(rows) > b.maxResults {
+		rows = rows[:b.maxResults]
 	}
 	return rows
 }
@@ -184,19 +188,6 @@ func (b *Backend) Remove(pluginID, itemID string) error {
 	return guard(pluginID, func() error { return remover.Remove(itemID) })
 }
 
-func (b *Backend) Hide() {
-	if b.HideWindow != nil {
-		b.HideWindow()
-	}
-	b.ResumeShortcuts()
-}
-
-func (b *Backend) ModeChanged(mode string) {
-	if b.OnMode != nil {
-		b.OnMode(mode)
-	}
-}
-
 type SettingsView struct {
 	Shortcuts []hotkeys.Item `json:"shortcuts"`
 	Options   []OptionView   `json:"options"`
@@ -215,7 +206,7 @@ type OptionResult struct {
 }
 
 func (b *Backend) Settings() SettingsView {
-	view := SettingsView{Shortcuts: []hotkeys.Item{}, Options: []OptionView{}, Dir: displayPath(b.DataDir)}
+	view := SettingsView{Shortcuts: []hotkeys.Item{}, Options: []OptionView{}, Dir: displayPath(b.dataDir)}
 	if b.Hotkeys != nil {
 		view.Shortcuts = b.Hotkeys.List()
 	}
@@ -256,11 +247,19 @@ func (b *Backend) SetOption(pluginID, optionID string, value int, confirmed bool
 	return OptionResult{Applied: warning == "", Warning: warning}, nil
 }
 
+var errNoHotkeys = errors.New("ショートカットは使えません。")
+
 func (b *Backend) SetShortcut(id, accelerator string) error {
+	if b.Hotkeys == nil {
+		return errNoHotkeys
+	}
 	return b.Hotkeys.Set(id, accelerator)
 }
 
 func (b *Backend) ResetShortcut(id string) error {
+	if b.Hotkeys == nil {
+		return errNoHotkeys
+	}
 	return b.Hotkeys.Reset(id)
 }
 
