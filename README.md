@@ -104,7 +104,10 @@
 
 - macOS 12 以降
 - Go 1.26 以降（1.21 以降が入っていれば、必要なバージョンは `go` コマンドが自動で取得します）
+- Node.js 22 以降（画面のビルドに使います）
 - Xcode Command Line Tools（未導入なら `xcode-select --install`）
+
+[mise](https://mise.jdx.dev/) を使っているなら、`mise install` で `mise.toml` に書いた Go と Node が入ります。
 
 ## ビルドと起動
 
@@ -113,7 +116,7 @@
 open build/MiniLauncher.app
 ```
 
-初回は依存モジュール（Wails）の取得が入るので少し時間がかかります。問題なく動いたら、`build/MiniLauncher.app` を「アプリケーション」フォルダに移して使ってください。
+初回は依存モジュール（Wails と、画面の npm パッケージ）の取得が入るので少し時間がかかります。問題なく動いたら、`build/MiniLauncher.app` を「アプリケーション」フォルダに移して使ってください。
 
 Raycast と同時に動かす場合、`⌥ Space` が重なると両方が開きます。Raycast を終了するか、どちらかのキーを変えてください（MiniLauncher 側は設定画面で変えられます）。
 
@@ -173,7 +176,7 @@ CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh
 }
 ```
 
-`shortcuts` 以外は、プラグインごとの設定です（名前はプラグインの ID）。既定値そのものや、クリップボードを確認する間隔（0.5 秒）は `config.go` にあります。色や余白は `frontend/style.css` の先頭にある変数で変えられます。
+`shortcuts` 以外は、プラグインごとの設定です（名前はプラグインの ID）。既定値そのものや、クリップボードを確認する間隔（0.5 秒）は `config.go` にあります。色や余白は `frontend/panda.config.ts` のトークンで変えられます。
 
 ## データの保存
 
@@ -361,10 +364,12 @@ internal/backend/    プラグインを束ねて、画面から呼ばれる処�
 internal/hotkeys/    グローバルショートカットの検証と登録し直し
 internal/settings/   設定ファイルの読み書き
 internal/native/     macOS の API 呼び出し（Objective-C。ここだけ cgo）
-frontend/            画面（HTML / CSS / JavaScript。ビルドツール不要）
-  app.js             一覧を出すビュー（ランチャーと、専用のタブ）
-  settings.js        設定画面
-  common.js          両方で使う小さな道具
+frontend/            画面（Solid 2 + Panda CSS v2 + Vite。npm run build で dist/ を作り、go:embed で埋め込む）
+  src/App.tsx        一覧を出すビュー（ランチャーと、専用のタブ）とキー操作
+  src/Preview.tsx    履歴のプレビュー
+  src/Settings.tsx   設定画面
+  src/wails.ts       Go 側の呼び出し
+  panda.config.ts    色・寸法などのトークン
 build.sh             .app を作るスクリプト
 build/Info.plist     .app の情報
 ```
@@ -374,8 +379,10 @@ build/Info.plist     .app の情報
 ## 開発
 
 ```sh
-go run .                               # ログを見ながら動かす（デバッグ用ビルド）
-go test ./internal/... ./plugins/...   # ロジック部分のテスト
+(cd frontend && npm ci && npm run build)   # 画面をビルドする（go run の前に一度。画面を変えたらもう一度）
+go run .                                   # ログを見ながら動かす（デバッグ用ビルド）
+go test ./internal/... ./plugins/...       # ロジック部分のテスト
+(cd frontend && npm run typecheck)         # 画面の型チェック
 ```
 
 `go run .` で動かしている間は、クリップボードの許可がターミナル側のアプリに対して求められることがあります。「ログイン時に起動」は `.app` として起動しているときに使ってください。

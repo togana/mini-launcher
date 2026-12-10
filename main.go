@@ -1,7 +1,7 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"log"
 	"os"
 	"path/filepath"
@@ -21,6 +21,11 @@ import (
 	"minilauncher/plugins/convert"
 	"minilauncher/plugins/ids"
 )
+
+// 画面は frontend/（Solid + Panda CSS）を npm run build したもの。./build.sh が先に作る。
+//
+//go:embed all:frontend/dist
+var frontend embed.FS
 
 //go:embed assets/tray.png
 var trayIcon []byte

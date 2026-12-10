@@ -93,6 +93,8 @@ cmd_build() {
 	if [[ "${SKIP_BUILD_SH:-}" == 1 ]]; then
 		echo "== ./build.sh は飛ばしました（SKIP_BUILD_SH=1）。出荷用のビルドは確かめていません。"
 		echo skipped >"$RUN/build-sh"
+		echo "== 画面（frontend/）のビルド"
+		(cd "$REPO/frontend" && { [[ -d node_modules ]] || npm ci --no-audit --no-fund; } && npm run build) >/dev/null
 	else
 		echo "== ./build.sh（出荷用のビルドが通ることの確認。build/MiniLauncher.app ができる）"
 		(cd "$REPO" && ./build.sh)
@@ -104,7 +106,7 @@ cmd_build() {
 		cd "$REPO"
 		export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0
 		export CGO_CFLAGS="-mmacosx-version-min=12.0" CGO_LDFLAGS="-mmacosx-version-min=12.0"
-		go build -tags "production,server${FRONTEND:+,$FRONTEND}" -trimpath -buildvcs=false -o "$(BIN)" . 2>&1 | grep -v '^ld: warning' || true
+		go build -tags production,server -trimpath -buildvcs=false -o "$(BIN)" . 2>&1 | grep -v '^ld: warning' || true
 	)
 	[[ -x "$(BIN)" ]] || { echo "検証用ビルドに失敗しました。" >&2; exit 1; }
 

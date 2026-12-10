@@ -5,7 +5,7 @@ description: MiniLauncher（Go + Wails v3 の macOS 用ランチャー）を実�
 
 # MiniLauncher を動かして確かめる
 
-MiniLauncher の画面は `frontend/`（HTML/JS）で、Go 側（`internal/backend` とプラグイン）を Wails の呼び出しで使う。
+MiniLauncher の画面は `frontend/`（Solid 2 + Panda CSS v2。`npm run build` した `frontend/dist` を埋め込む）で、Go 側（`internal/backend` とプラグイン）を Wails の呼び出しで使う。
 このスキルでは、同じコードを Wails の **サーバー版**（`-tags production,server`）でビルドする。そうすると画面が `http://127.0.0.1:<port>/` で配られるので、それを `agent-browser`（ヘッドレスの Chromium）で操作する。
 Go 側の処理（計算、アプリ一覧、クリップボードの読み書き、`history.json` や `settings.json` への保存）は本物のまま動く。
 
@@ -56,8 +56,7 @@ eval "$($V env)"   # RUN / RUN_ID / VERIFY_URL / VERIFY_SESSION をシェルに�
 - **ほかのデータを使う必要はない。** 空の HOME から起動して、データ置き場（`$RUN/home/Library/Application Support/MiniLauncher/`）はアプリが自分で作る。
 - **`build/MiniLauncher.app` が起動中のとき**（メインのチェックアウトで、ユーザーがそれを常駐させている場合）:
   - `build` は `./build.sh` で上書きしないよう止まる。上書きすると、署名が変わって「ほかのアプリからペースト」の許可が外れることがある。
-  - `SKIP_BUILD_SH=1 $V build` で、検証用ビルドだけを作れる。その場合は、出荷用ビルドは確かめていないと報告する。
-- **試作版の画面（`frontend-solid/`）を確かめるとき:** `FRONTEND=solid $V build`。`./build.sh` と検証用ビルドの両方に `solid` タグが付く。id・role・ラベルは `frontend/` とそろえてあるので、この文書の手順と `parity.sh` がそのまま使える。
+  - `SKIP_BUILD_SH=1 $V build` で、検証用ビルドだけを作れる（画面の `npm run build` はこちらでも行う）。その場合は、出荷用ビルドは確かめていないと報告する。
 - **ポート `47821` がふさがっているとき:** `VERIFY_PORT=<別の番号> $V launch` で起動する。
 - **実行ディレクトリ:** `${VERIFY_ROOT:-$TMPDIR/minilauncher-verify}/<RUN_ID>/`。`$TMPDIR/minilauncher-verify/current` が最新の実行を指す。前の実行を使うときは `RUN_ID=<id> $V …` で指定する。
 - **止めるとき:** Cleanup の手順で止める。
@@ -73,7 +72,7 @@ $V doctor
 - 実行ディレクトリがある。
 - ビルドしたあとに、コードが変わっていない。
   - HEAD・未コミットの差分・追跡していないファイルの指紋を比べる。`.claude/` は除く。
-  - `frontend/` は `go:embed` でバイナリに入るので、HTML や JS を直したら NG になる。cleanup して build し直す。
+  - `frontend/dist` は `go:embed` でバイナリに入るので、`frontend/src` などを直したら NG になる。cleanup して build し直す。
 - 記録した PID が、この実行のバイナリで動いている。
 - その PID の `HOME` が `$RUN/home` になっている。
 - `127.0.0.1:<port>` を、その PID が LISTEN している（外部のインターフェースには開いていない）。
@@ -87,7 +86,7 @@ $V doctor
 
 `$V ab <agent-browser のコマンド>` は、この実行専用のセッション（`mlverify-<RUN_ID>`）で `agent-browser` を呼ぶ。ほかの実行やユーザーのブラウザとは混ざらない。
 
-画面のつかみどころは、`frontend/index.html` と `frontend/app.js` にある次の要素。
+画面のつかみどころは、`frontend/src/App.tsx`・`Settings.tsx`・`Preview.tsx` にある次の要素。
 
 | 対象 | セレクタ / 名前 |
 | --- | --- |
@@ -208,7 +207,7 @@ $P compare "$TMPDIR/parity/before" "$TMPDIR/parity/after"   # 一致すれば 0�
 - 終わったときは `cleanup` が `clip restore` と同じ決まりでクリップボードを戻す。記録の間にユーザーがコピーしたものは上書きしない。
 - ↵ で `1320` と `mlverify-seed-5` をコピーするので、ユーザーの MiniLauncher の履歴にもこの2件が入る。
 
-必要なもの: macOS、Go、Xcode Command Line Tools（`./build.sh` と同じ）、`agent-browser`（`/opt/homebrew/bin/agent-browser`）、`python3`（`history` で使う）。
+必要なもの: macOS、Go、Node.js 22 以降、Xcode Command Line Tools（`./build.sh` と同じ。Go と Node は `mise install` で入る）、`agent-browser`（`/opt/homebrew/bin/agent-browser`）、`python3`（`history` で使う）。
 
 ## 全体で気をつけること
 

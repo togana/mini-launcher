@@ -1,0 +1,5 @@
+node_modules/
+styled-system/
+# dist は npm run build で作る。go:embed が空のチェックアウトでも通るよう、.gitkeep だけは残す
+dist/*
+!dist/.gitkeep
