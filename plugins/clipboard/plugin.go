@@ -276,7 +276,7 @@ func choices(presets []int, label func(int) string, extra ...int) []plugins.Choi
 	return out
 }
 
-func (p *Plugin) SetOption(optionID string, value int, confirmed bool) (warning string, err error) {
+func (p *Plugin) SetOption(optionID string, value int, confirmed bool) (confirmPrompt string, err error) {
 	next := p.retention()
 	switch optionID {
 	case optionMaxEntries:

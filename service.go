@@ -47,7 +47,7 @@ func (s *Service) toggle(mode string) {
 	s.show(mode)
 }
 
-func (s *Service) hideSoon(force bool) {
+func (s *Service) hideSoon(evenIfFocused bool) {
 	s.mu.Lock()
 	shows := s.shows
 	s.mu.Unlock()
@@ -55,7 +55,7 @@ func (s *Service) hideSoon(force bool) {
 		s.mu.Lock()
 		reopened := s.shows != shows
 		s.mu.Unlock()
-		if reopened || (!force && s.window.IsFocused()) {
+		if reopened || (!evenIfFocused && s.window.IsFocused()) {
 			return
 		}
 		s.window.Hide()

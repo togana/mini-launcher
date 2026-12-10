@@ -76,7 +76,7 @@ type Starter interface {
 type Configurable interface {
 	Options() []Option
 
-	SetOption(id string, value int, confirmed bool) (warning string, err error)
+	SetOption(id string, value int, confirmed bool) (confirmPrompt string, err error)
 }
 
 type Option struct {
