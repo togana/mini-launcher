@@ -39,6 +39,8 @@ export function App() {
   const settings = createSettings(views);
 
   let returnMode = "launcher";
+  // Go が "show" のたびに渡す番号。閉じるときに添えて、そのあと開き直していたら Go が隠さないようにする。
+  let openToken = 0;
   let searchSeq = 0;
   let previewSeq = 0;
   let closeSeq = 0;
@@ -75,7 +77,6 @@ export function App() {
     clearTimeout(flashTimer);
     setFlashText("");
     flush();
-    api.modeChanged(target).catch(console.error);
   }
 
   function select(index: number, scroll = true) {
@@ -160,8 +161,9 @@ export function App() {
 
   async function closePanel() {
     const seq = ++closeSeq;
+    const token = openToken;
     await blank();
-    if (seq === closeSeq) api.hide().catch(console.error);
+    if (seq === closeSeq) api.hide(token).catch(console.error);
   }
 
   function flash(message: string) {
@@ -173,8 +175,9 @@ export function App() {
   async function activate(item?: Item) {
     if (!item) return;
     const seq = ++closeSeq;
+    const token = openToken;
     const typed = input.value;
-    const action = api.run(item.plugin, item.id);
+    const action = api.run(item.plugin, item.id, item.data ?? "");
     action.catch(() => {});
     await blank();
     try {
@@ -188,7 +191,7 @@ export function App() {
       flash(errorText(err));
       return;
     }
-    if (seq === closeSeq) api.hide().catch(console.error);
+    if (seq === closeSeq) api.hide(token).catch(console.error);
   }
 
   async function removeSelected() {
@@ -293,18 +296,26 @@ export function App() {
     })().catch(console.error);
 
     const offs = [
-      on("show", async (next: string) => {
+      on("show", async (data: { view: string; token: number }) => {
         await ready;
-        openPanel(next);
+        openToken = data.token;
+        openPanel(data.view);
       }),
-      on("hide", () => closePanel()),
-      on("changed", (pluginID: string) => {
+      // 開いているときにショートカットが押された。同じビューなら閉じ、ほかのビューなら Go に出し直してもらう。
+      on("toggle", async (view: string) => {
+        await ready;
+        if (!blanked && mode() === view) closePanel();
+        else api.show(view).catch(console.error);
+      }),
+      on("changed", (view: string) => {
         if (inSettings()) {
           settings.refresh();
           return;
         }
-        const affected = views().some((v) => v.id === pluginID) ? pluginID : views()[0]?.id;
-        if (mode() === affected) refresh(keyOf(items()[selected()]));
+        if (mode() !== view) return;
+        // 同じ行でも中身（コピー元のアプリなど）が変わっていることがあるので、プレビューは取り直す。
+        previews.clear();
+        refresh(keyOf(items()[selected()]));
       }),
     ];
 

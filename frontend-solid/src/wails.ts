@@ -20,6 +20,7 @@ export type Item = {
   glyph?: string;
   time?: string;
   action?: string;
+  data?: string;
 };
 
 export type PreviewContent = { text?: string; image?: string; left?: string; right?: string };
@@ -46,10 +47,10 @@ export const api = {
   views: () => call<View[]>("Views"),
   search: (view: string, query: string) => call<Item[] | null>("Search", view, query),
   preview: (plugin: string, id: string) => call<PreviewContent>("Preview", plugin, id),
-  run: (plugin: string, id: string) => call<void>("Run", plugin, id),
+  run: (plugin: string, id: string, data: string) => call<void>("Run", plugin, id, data),
   remove: (plugin: string, id: string) => call<void>("Remove", plugin, id),
-  hide: () => call<void>("Hide"),
-  modeChanged: (mode: string) => call<void>("ModeChanged", mode),
+  show: (view: string) => call<void>("Show", view),
+  hide: (token: number) => call<void>("Hide", token),
   settings: () => call<SettingsView>("Settings"),
   setOption: (plugin: string, option: string, value: number, confirmed: boolean) =>
     call<OptionResult>("SetOption", plugin, option, value, confirmed),
