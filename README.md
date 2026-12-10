@@ -365,9 +365,9 @@ internal/hotkeys/    グローバルショートカットの検証と登録し�
 internal/settings/   設定ファイルの読み書き
 internal/native/     macOS の API 呼び出し（Objective-C。ここだけ cgo）
 frontend/            画面（Solid 2 + Panda CSS v2 + Vite。npm run build で dist/ を作り、go:embed で埋め込む）
-  src/App.tsx        一覧を出すビュー（ランチャーと、専用のタブ）とキー操作
-  src/Preview.tsx    履歴のプレビュー
-  src/Settings.tsx   設定画面
+  src/app.tsx        一覧を出すビュー（ランチャーと、専用のタブ）とキー操作
+  src/preview.tsx    履歴のプレビュー
+  src/settings.tsx   設定画面
   src/wails.ts       Go 側の呼び出し
   panda.config.ts    色・寸法などのトークン
 build.sh             .app を作るスクリプト

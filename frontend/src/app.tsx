@@ -1,7 +1,7 @@
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { css, cva } from "../styled-system/css";
-import { Preview, type Shown } from "./Preview";
-import { createSettings, SettingsPanel } from "./Settings";
+import { Preview, type Shown } from "./preview";
+import { createSettings, SettingsPanel } from "./settings";
 import * as row from "./styles";
 import { ago, Glyph, GLYPH_SETTINGS, Hints, type HintSpec } from "./ui";
 import { api, errorText, on, type Item, type PreviewContent, type View } from "./wails";
