@@ -155,12 +155,12 @@ func (b *Backend) Search(view, query string) []Row {
 	return rows
 }
 
-func (b *Backend) Run(pluginID, itemID string) error {
+func (b *Backend) Run(pluginID, itemID, data string) error {
 	p := b.find(pluginID)
 	if p == nil {
 		return errNoPlugin
 	}
-	return guard(pluginID, func() error { return p.Run(itemID) })
+	return guard(pluginID, func() error { return p.Run(itemID, data) })
 }
 
 func (b *Backend) Preview(pluginID, itemID string) (plugins.Preview, error) {

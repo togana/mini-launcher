@@ -361,14 +361,14 @@ func TestPlugin(t *testing.T) {
 		}
 	}
 
-	if err := p.Run(items[0].ID); err != nil {
+	if err := p.Run(items[0].ID, items[0].Data); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(copied, []string{"1320"}) {
 		t.Errorf("copied = %q", copied)
 	}
 	failNext = errors.New("クリップボードに書き込めませんでした")
-	if err := p.Run("1"); err != failNext {
+	if err := p.Run("1", ""); err != failNext {
 		t.Errorf("Run error = %v", err)
 	}
 }

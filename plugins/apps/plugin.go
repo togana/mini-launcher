@@ -83,7 +83,7 @@ func (p *Plugin) Search(query string) []plugins.Item {
 	return items
 }
 
-func (p *Plugin) Run(appPath string) error {
+func (p *Plugin) Run(appPath, _ string) error {
 	if !p.Index.Contains(appPath) {
 		return errors.New("一覧にないアプリです")
 	}

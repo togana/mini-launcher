@@ -128,11 +128,11 @@ func TestPluginRun(t *testing.T) {
 	f := newPluginFixture(t)
 	safari := filepath.Join(f.root, "Safari.app")
 
-	if err := f.Run("/Applications/Evil.app"); err == nil || len(f.opened) != 0 {
+	if err := f.Run("/Applications/Evil.app", ""); err == nil || len(f.opened) != 0 {
 		t.Fatalf("Run of an unlisted path: err=%v opened=%v", err, f.opened)
 	}
 
-	if err := f.Run(safari); err != nil {
+	if err := f.Run(safari, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.opened) != 1 || f.opened[0] != safari {
@@ -143,7 +143,7 @@ func TestPluginRun(t *testing.T) {
 	}
 
 	f.openErr = errors.New("起動できませんでした")
-	if err := f.Run(filepath.Join(f.root, "Notes.app")); err == nil {
+	if err := f.Run(filepath.Join(f.root, "Notes.app"), ""); err == nil {
 		t.Error("failed Run returned no error")
 	}
 	if first := f.Search("")[0]; first.ID != safari {

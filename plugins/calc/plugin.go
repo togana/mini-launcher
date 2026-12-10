@@ -36,6 +36,6 @@ func (p *Plugin) Search(query string) []plugins.Item {
 	}}
 }
 
-func (p *Plugin) Run(id string) error {
+func (p *Plugin) Run(id, _ string) error {
 	return p.copy(id)
 }

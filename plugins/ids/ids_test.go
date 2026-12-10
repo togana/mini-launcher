@@ -290,10 +290,10 @@ func TestChosenKinds(t *testing.T) {
 			t.Errorf("Search(%q) = %v, want nothing (not chosen)", q, titles(got))
 		}
 	}
-	if err := p.Run("ksuid"); err == nil || err.Error() != "その種類の ID はありません。" || len(copied) != 0 {
+	if err := p.Run("ksuid", ""); err == nil || err.Error() != "その種類の ID はありません。" || len(copied) != 0 {
 		t.Errorf("Run(ksuid) = %v, copied %q", err, copied)
 	}
-	if err := p.Run("hex4:2"); err != nil || len(copied) != 1 || !regexp.MustCompile(`^[0-9a-f]{4}\n[0-9a-f]{4}$`).MatchString(copied[0]) {
+	if err := p.Run("hex4:2", ""); err != nil || len(copied) != 1 || !regexp.MustCompile(`^[0-9a-f]{4}\n[0-9a-f]{4}$`).MatchString(copied[0]) {
 		t.Errorf("Run(hex4:2) = %v, copied %q", err, copied)
 	}
 }
@@ -406,7 +406,7 @@ func TestSearchByName(t *testing.T) {
 	if len(items) != 1 || items[0].ID != "test-pin:3" || !regexp.MustCompile(`^\d{4}　ほか 2 個$`).MatchString(items[0].Subtitle) {
 		t.Fatalf("with an added generator: %+v", items)
 	}
-	if err := extended.Run("test-pin:3"); err != nil || len(extended.copied) != 1 || !regexp.MustCompile(`^\d{4}\n\d{4}\n\d{4}$`).MatchString(extended.copied[0]) {
+	if err := extended.Run("test-pin:3", ""); err != nil || len(extended.copied) != 1 || !regexp.MustCompile(`^\d{4}\n\d{4}\n\d{4}$`).MatchString(extended.copied[0]) {
 		t.Errorf("Run(added generator): err=%v copied=%q", err, extended.copied)
 	}
 }
@@ -449,7 +449,7 @@ func TestSearchAndRun(t *testing.T) {
 	}
 
 	for i := len(items) - 1; i >= 0; i-- {
-		if err := f.Run(items[i].ID); err != nil {
+		if err := f.Run(items[i].ID, items[i].Data); err != nil {
 			t.Fatalf("Run(%q): %v", items[i].ID, err)
 		}
 		if got := f.copied[len(f.copied)-1]; got != items[i].Subtitle {
@@ -464,21 +464,21 @@ func TestSearchAndRun(t *testing.T) {
 	if !reflect.DeepEqual(itemIDs(again), itemIDs(items)) {
 		t.Errorf("item IDs changed between searches: %v → %v", itemIDs(items), itemIDs(again))
 	}
-	newer := ""
 	for i := range items {
 		if again[i].Subtitle == items[i].Subtitle {
 			t.Errorf("%s: the same ID %q was issued twice", items[i].ID, items[i].Subtitle)
 		}
-		if again[i].ID == "ulid" {
-			newer = again[i].Subtitle
-		}
 	}
-	if err := f.Run("ulid"); err != nil || f.copied[len(f.copied)-1] != newer {
-		t.Errorf("Run(ulid) after a second search copied %q, want the newer %q (err=%v)", f.copied[len(f.copied)-1], newer, err)
+	// 後から別の検索が走っても、↵ を押した行に出ていた ID をコピーする。
+	if err := f.Run(items[0].ID, items[0].Data); err != nil || f.copied[len(f.copied)-1] != items[0].Subtitle {
+		t.Errorf("Run(%s) after a second search copied %q, want the row's %q (err=%v)", items[0].ID, f.copied[len(f.copied)-1], items[0].Subtitle, err)
+	}
+	if err := f.Run(again[0].ID, again[0].Data); err != nil || f.copied[len(f.copied)-1] != again[0].Subtitle {
+		t.Errorf("Run(%s) for the second search copied %q, want %q (err=%v)", again[0].ID, f.copied[len(f.copied)-1], again[0].Subtitle, err)
 	}
 
 	f.copyErr = errors.New("コピーできませんでした。")
-	if err := f.Run("ulid"); !errors.Is(err, f.copyErr) {
+	if err := f.Run("ulid", ""); !errors.Is(err, f.copyErr) {
 		t.Errorf("Run with a failing copy: %v", err)
 	}
 }
@@ -496,7 +496,7 @@ func TestCount(t *testing.T) {
 		t.Errorf("random bytes requested: %v, want %v", f.asked, want)
 	}
 	for i, kind := range []string{"uuid-v4", "uuid-v7"} {
-		if err := f.Run(items[i].ID); err != nil {
+		if err := f.Run(items[i].ID, items[i].Data); err != nil {
 			t.Fatal(err)
 		}
 		lines := strings.Split(f.copied[i], "\n")
@@ -541,7 +541,7 @@ func TestCount(t *testing.T) {
 			t.Errorf("Search(%q) = %+v, want id %q, title %q", c.query, items, c.id, c.title)
 			continue
 		}
-		err := f.Run(items[0].ID)
+		err := f.Run(items[0].ID, items[0].Data)
 		if c.lines == 0 {
 			if items[0].Subtitle != "一度に作れるのは 1〜1,000 個です" || err == nil || err.Error() != "一度に作れるのは 1〜1,000 個です。" || len(f.copied) != 0 || len(f.asked) != 0 {
 				t.Errorf("Search(%q): subtitle %q, Run error %v, copied %d, random requests %v", c.query, items[0].Subtitle, err, len(f.copied), f.asked)
@@ -582,7 +582,7 @@ func TestBatchOrder(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("%s: no row for %q", g.ID, word+" 1000")
 		}
-		if err := p.Run(items[i].ID); err != nil {
+		if err := p.Run(items[i].ID, items[i].Data); err != nil {
 			t.Fatal(err)
 		}
 		lines := strings.Split(copied, "\n")
@@ -615,7 +615,7 @@ func TestBatchUsesSeparateRandomBytes(t *testing.T) {
 			}
 			given = slices.Clone(b)
 		}
-		if err := f.Run(g.ID + ":4"); err != nil {
+		if err := f.Run(g.ID+":4", ""); err != nil {
 			t.Fatal(err)
 		}
 		if len(given) != g.Random*4 {
@@ -636,19 +636,19 @@ func TestBatchUsesSeparateRandomBytes(t *testing.T) {
 
 func TestRunWithoutSearch(t *testing.T) {
 	f := newFixture()
-	if err := f.Run("ulid"); err != nil || len(f.copied) != 1 || !formats["ulid"].MatchString(f.copied[0]) {
+	if err := f.Run("ulid", ""); err != nil || len(f.copied) != 1 || !formats["ulid"].MatchString(f.copied[0]) {
 		t.Fatalf("Run(ulid) without a search: err=%v copied=%q", err, f.copied)
 	}
-	if err := f.Run("uuid-v7:3"); err != nil || len(strings.Split(f.copied[1], "\n")) != 3 {
+	if err := f.Run("uuid-v7:3", ""); err != nil || len(strings.Split(f.copied[1], "\n")) != 3 {
 		t.Fatalf("Run(uuid-v7:3) without a search: err=%v copied=%q", err, f.copied)
 	}
 
 	f.Search("uuid")
-	if err := f.Run("ksuid"); err != nil || !formats["ksuid"].MatchString(f.copied[2]) {
+	if err := f.Run("ksuid", ""); err != nil || !formats["ksuid"].MatchString(f.copied[2]) {
 		t.Errorf("Run(ksuid) after searching for uuid: err=%v copied=%q", err, f.copied)
 	}
 	f.Search("uuid 2")
-	if err := f.Run("uuid-v4"); err != nil || !formats["uuid-v4"].MatchString(f.copied[3]) {
+	if err := f.Run("uuid-v4", ""); err != nil || !formats["uuid-v4"].MatchString(f.copied[3]) {
 		t.Errorf("Run(uuid-v4) after searching for uuid 2: err=%v copied=%q", err, f.copied)
 	}
 
@@ -666,7 +666,7 @@ func TestRunWithoutSearch(t *testing.T) {
 		"ulid:3:4":                    "一度に作れるのは 1〜1,000 個です。",
 		"ulid:9999999999999999999999": "一度に作れるのは 1〜1,000 個です。",
 	} {
-		if err := f.Run(id); err == nil || err.Error() != want {
+		if err := f.Run(id, ""); err == nil || err.Error() != want {
 			t.Errorf("Run(%q) = %v, want %q", id, err, want)
 		}
 	}
@@ -696,7 +696,7 @@ func TestConcurrentUse(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
 				for _, item := range p.Search(queries[(worker+i)%4]) {
-					if err := p.Run(item.ID); err != nil {
+					if err := p.Run(item.ID, item.Data); err != nil {
 						t.Error(err)
 					}
 				}

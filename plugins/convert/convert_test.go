@@ -277,7 +277,7 @@ func TestSearchByName(t *testing.T) {
 	if items := extended.Search("reverse"); len(items) != 1 || items[0].Subtitle != "クリップボード → cba" {
 		t.Errorf("with an added converter: %+v", items)
 	}
-	if err := extended.Run("test-reverse"); err != nil || extended.clipboard != "cba" {
+	if err := extended.Run("test-reverse", ""); err != nil || extended.clipboard != "cba" {
 		t.Errorf("Run(added converter): err=%v clipboard=%q", err, extended.clipboard)
 	}
 
@@ -340,8 +340,8 @@ func TestSearchWithTypedText(t *testing.T) {
 
 	items := f.Search("b64 Hello  World")
 	want := []plugins.Item{
-		{ID: "base64-encode\nHello  World", Title: "Base64 エンコード", Subtitle: "→ SGVsbG8gIFdvcmxk", Glyph: glyph},
-		{ID: "base64-decode\nHello  World", Title: "Base64 デコード", Subtitle: "Base64 として読めません", Glyph: glyph},
+		{ID: "base64-encode", Title: "Base64 エンコード", Subtitle: "→ SGVsbG8gIFdvcmxk", Glyph: glyph, Data: "Hello  World"},
+		{ID: "base64-decode", Title: "Base64 デコード", Subtitle: "Base64 として読めません", Glyph: glyph, Data: "Hello  World"},
 	}
 	if !reflect.DeepEqual(items, want) {
 		t.Errorf("Search = %+v, want %+v", items, want)
@@ -350,17 +350,17 @@ func TestSearchWithTypedText(t *testing.T) {
 		t.Error("the clipboard was read although the text was typed")
 	}
 
-	cases := []struct{ query, id, subtitle string }{
-		{"url https://example.com/a b?q=日本", "url-encode\nhttps://example.com/a b?q=日本", "→ https%3A%2F%2Fexample.com%2Fa%20b%3Fq%3D%E6%97%A5%E6%9C%AC"},
-		{"  base64   aGVsbG8=  ", "base64-encode\naGVsbG8=", "→ YUdWc2JHOD0="},
-		{"ｂ６４　ＡＢＣ", "base64-encode\nＡＢＣ", "→ 77yh77yi77yj"},
-		{"unicode あ", "unicode-escape\nあ", `→ \u3042`},
-		{"b64 url", "base64-encode\nurl", "→ dXJs"},
+	cases := []struct{ query, id, typed, subtitle string }{
+		{"url https://example.com/a b?q=日本", "url-encode", "https://example.com/a b?q=日本", "→ https%3A%2F%2Fexample.com%2Fa%20b%3Fq%3D%E6%97%A5%E6%9C%AC"},
+		{"  base64   aGVsbG8=  ", "base64-encode", "aGVsbG8=", "→ YUdWc2JHOD0="},
+		{"ｂ６４　ＡＢＣ", "base64-encode", "ＡＢＣ", "→ 77yh77yi77yj"},
+		{"unicode あ", "unicode-escape", "あ", `→ \u3042`},
+		{"b64 url", "base64-encode", "url", "→ dXJs"},
 	}
 	for _, c := range cases {
 		items := f.Search(c.query)
-		if len(items) == 0 || items[0].ID != c.id || items[0].Subtitle != c.subtitle {
-			t.Errorf("Search(%q)[0] = %+v, want id %q subtitle %q", c.query, items, c.id, c.subtitle)
+		if len(items) == 0 || items[0].ID != c.id || items[0].Data != c.typed || items[0].Subtitle != c.subtitle {
+			t.Errorf("Search(%q)[0] = %+v, want id %q data %q subtitle %q", c.query, items, c.id, c.typed, c.subtitle)
 		}
 	}
 	for _, q := range []string{"visual studio", "hello base64x", "ba hello"} {
@@ -374,51 +374,51 @@ func TestRun(t *testing.T) {
 	f := newFixture()
 
 	f.clipboard = "name,age\n太郎,20"
-	if err := f.Run("csv-tsv"); err != nil {
+	if err := f.Run("csv-tsv", ""); err != nil {
 		t.Fatal(err)
 	}
 	if f.clipboard != "name\tage\n太郎\t20" {
 		t.Errorf("clipboard = %q", f.clipboard)
 	}
-	if err := f.Run("base64-encode"); err != nil {
+	if err := f.Run("base64-encode", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Run("base64-decode"); err != nil || f.clipboard != "name\tage\n太郎\t20" {
+	if err := f.Run("base64-decode", ""); err != nil || f.clipboard != "name\tage\n太郎\t20" {
 		t.Errorf("after encode and decode: %q, %v", f.clipboard, err)
 	}
 
-	id := f.Search("b64 Hello  World")[0].ID
-	if err := f.Run(id); err != nil || f.clipboard != "SGVsbG8gIFdvcmxk" {
+	row := f.Search("b64 Hello  World")[0]
+	if err := f.Run(row.ID, row.Data); err != nil || f.clipboard != "SGVsbG8gIFdvcmxk" {
 		t.Errorf("typed text: %q, %v", f.clipboard, err)
 	}
 
 	f.clipboard = "not base64!"
-	failures := []struct{ id, want string }{
-		{"base64-decode", "Base64 として読めません。"},
-		{"no-such-converter", "その変換はありません。"},
-		{"", "その変換はありません。"},
-		{"url-decode\n100%", "URL エンコードとして読めません"},
+	failures := []struct{ id, typed, want string }{
+		{"base64-decode", "", "Base64 として読めません。"},
+		{"no-such-converter", "", "その変換はありません。"},
+		{"", "", "その変換はありません。"},
+		{"url-decode", "100%", "URL エンコードとして読めません"},
 	}
 	for _, c := range failures {
-		err := f.Run(c.id)
+		err := f.Run(c.id, c.typed)
 		if err == nil || !strings.Contains(err.Error(), c.want) || f.clipboard != "not base64!" {
 			t.Errorf("Run(%q) = %v (clipboard %q), want an error containing %q", c.id, err, f.clipboard, c.want)
 		}
 	}
 	f.clipboard = ""
-	if err := f.Run("base64-encode"); err == nil || !strings.Contains(err.Error(), "クリップボードに変換できる文字がありません") {
+	if err := f.Run("base64-encode", ""); err == nil || !strings.Contains(err.Error(), "クリップボードに変換できる文字がありません") {
 		t.Errorf("Run with an empty clipboard = %v", err)
 	}
 	f.clipboard = strings.Repeat("x", maxInput+1)
-	if err := f.Run("base64-encode"); err == nil || !strings.Contains(err.Error(), "大きすぎて") || len(f.clipboard) != maxInput+1 {
+	if err := f.Run("base64-encode", ""); err == nil || !strings.Contains(err.Error(), "大きすぎて") || len(f.clipboard) != maxInput+1 {
 		t.Errorf("Run with a huge clipboard = %v", err)
 	}
 	f.clipboard = strings.Repeat("a,b\n", maxPreview/4+1)
-	if err := f.Run("csv-tsv"); err != nil || !strings.HasPrefix(f.clipboard, "a\tb\na\tb\n") {
+	if err := f.Run("csv-tsv", ""); err != nil || !strings.HasPrefix(f.clipboard, "a\tb\na\tb\n") {
 		t.Errorf("Run with a large clipboard: %v", err)
 	}
 	f.clipboard, f.writeErr = "x", errors.New("クリップボードに書き込めませんでした。")
-	if err := f.Run("base64-encode"); err != f.writeErr {
+	if err := f.Run("base64-encode", ""); err != f.writeErr {
 		t.Errorf("Run = %v, want the write error", err)
 	}
 }

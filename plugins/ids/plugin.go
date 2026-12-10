@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"minilauncher/plugins"
@@ -21,9 +20,6 @@ type Plugin struct {
 	generators []Generator
 	now        func() time.Time
 	random     func(b []byte)
-
-	mu   sync.Mutex
-	made map[string]string
 }
 
 func New(copy func(text string) error, kinds ...Generator) *Plugin {
@@ -56,7 +52,6 @@ func (p *Plugin) Search(query string) []plugins.Item {
 		return nil
 	}
 	items := make([]plugins.Item, len(found))
-	made := make(map[string]string, len(found))
 	for i, g := range found {
 		items[i] = plugins.Item{ID: g.ID, Title: g.Name, Glyph: glyph}
 		if count != 1 {
@@ -70,23 +65,20 @@ func (p *Plugin) Search(query string) []plugins.Item {
 			items[i].Title += " × " + plugins.Thousands(count)
 		}
 		list := p.generate(g, count)
-		made[items[i].ID] = strings.Join(list, "\n")
+		items[i].Data = strings.Join(list, "\n")
 		items[i].Subtitle = list[0]
 		if count > 1 {
 			items[i].Subtitle += "　ほか " + plugins.Thousands(count-1) + " 個"
 		}
 	}
-	p.mu.Lock()
-	p.made = made
-	p.mu.Unlock()
 	return items
 }
 
-func (p *Plugin) Run(id string) error {
-	p.mu.Lock()
-	text, ok := p.made[id]
-	p.mu.Unlock()
-	if !ok {
+// made は、行に出したものと同じ ID をコピーするための、検索時に作った ID の一覧。
+// 空のときは、その場で作り直す。
+func (p *Plugin) Run(id, made string) error {
+	text := made
+	if text == "" {
 		name, number, counted := strings.Cut(id, ":")
 		count := 1
 		if counted {

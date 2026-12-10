@@ -247,7 +247,7 @@ async function activate(item) {
   if (!item) return;
   const seq = ++closeSeq;
   const typed = queryEl.value;
-  const action = call("Run", item.plugin, item.id);
+  const action = call("Run", item.plugin, item.id, item.data ?? "");
   action.catch(() => {});
   await blank();
   try {

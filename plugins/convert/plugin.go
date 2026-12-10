@@ -49,10 +49,7 @@ func (p *Plugin) Search(query string) []plugins.Item {
 
 	items := make([]plugins.Item, len(found))
 	for i, c := range found {
-		items[i] = plugins.Item{ID: c.ID, Title: c.Name, Glyph: glyph}
-		if typed != "" {
-			items[i].ID += "\n" + typed
-		}
+		items[i] = plugins.Item{ID: c.ID, Title: c.Name, Glyph: glyph, Data: typed}
 		switch {
 		case !hasInput:
 			items[i].Subtitle = "クリップボードに文字がありません"
@@ -75,8 +72,8 @@ func (p *Plugin) Search(query string) []plugins.Item {
 	return items
 }
 
-func (p *Plugin) Run(id string) error {
-	id, input, typed := strings.Cut(id, "\n")
+func (p *Plugin) Run(id, typed string) error {
+	input := typed
 	var c *Converter
 	for i := range p.converters {
 		if p.converters[i].ID == id {
@@ -86,7 +83,7 @@ func (p *Plugin) Run(id string) error {
 	if c == nil {
 		return errors.New("その変換はありません。")
 	}
-	if !typed {
+	if typed == "" {
 		var ok bool
 		if input, ok = p.read(); !ok {
 			return errors.New("クリップボードに変換できる文字がありません。")

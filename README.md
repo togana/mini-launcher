@@ -234,7 +234,7 @@ Raycast の拡張機能のように実行中に追加する仕組みではなく
 | --- | --- |
 | `Info() plugins.Info` | ID、名前、`↵` を押したときにすること（キー案内に出る） |
 | `Search(query string) []plugins.Item` | 検索欄の入力を受けて、候補を返す。合わなければ `nil` |
-| `Run(id string) error` | 候補が選ばれたときに実行する。`id` は `Search` が返した `Item.ID` |
+| `Run(id, data string) error` | 候補が選ばれたときに実行する。`id` と `data` は、`Search` が返した `Item.ID` と `Item.Data` |
 
 例として、`now` と打つと現在の日時を出し、`↵` でコピーするプラグインです。`plugins/now/now.go` に置きます。
 
@@ -266,19 +266,16 @@ func (p *Plugin) Search(query string) []plugins.Item {
 		return nil
 	}
 	t := time.Now()
+	rfc3339, unix := t.Format(time.RFC3339), strconv.FormatInt(t.Unix(), 10)
 	return []plugins.Item{
-		{ID: "rfc3339", Title: t.Format(time.RFC3339), Subtitle: "日時（RFC 3339）"},
-		{ID: "unix", Title: strconv.FormatInt(t.Unix(), 10), Subtitle: "UNIX 時間（秒）"},
+		{ID: "rfc3339", Title: rfc3339, Subtitle: "日時（RFC 3339）", Data: rfc3339},
+		{ID: "unix", Title: unix, Subtitle: "UNIX 時間（秒）", Data: unix},
 	}
 }
 
-// Run は、選ばれた候補（Search が返した Item.ID）の書き方で、いまの日時をコピーする。
-func (p *Plugin) Run(id string) error {
-	t := time.Now()
-	if id == "unix" {
-		return p.copy(strconv.FormatInt(t.Unix(), 10))
-	}
-	return p.copy(t.Format(time.RFC3339))
+// Run は、選ばれた候補に出ていた日時（Search が Item.Data に入れたもの）をコピーする。
+func (p *Plugin) Run(id, data string) error {
+	return p.copy(data)
 }
 ```
 
@@ -288,6 +285,7 @@ func (p *Plugin) Run(id string) error {
 
 - `Search` は1文字打つたびに呼ばれます。すぐに返してください（時間のかかる準備は、下の `Starter` で裏に回します）。
 - `Item.ID` は、同じ候補なら検索し直しても同じ値にしてください。画面が一覧を読み込み直したときに、選択中の行を見失わないために使います（上の例で、ID を日時そのものにせず `rfc3339` `unix` にしているのはそのためです）。
+- `Run` に検索したときの値が要るなら、`Item.Data` に入れておきます。`↵` を押した行の `Data` が、そのまま `Run` に渡ります。`Search` は文字を打つたびに並んで呼ばれることがあるので、「最後に検索した結果」をプラグインの中に覚えておいて `Run` で使う作りにはしないでください。
 - `Run` がエラーを返すと、ウィンドウは閉じずに、その文面が下端に出ます。利用者に読ませる文として書いてください。
 - 結果をコピーするプラグインには `history.CopyText` を、クリップボードの中身を使うプラグインには `history.ReadText` を渡します（どちらもクリップボード履歴のプラグインが持っている関数です）。
 - ID は英小文字で始め、英小文字・数字・`-` だけを使います。`launcher` `settings` `shortcuts` は本体が使っています。

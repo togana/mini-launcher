@@ -137,7 +137,7 @@ func (p *Plugin) Search(query string) []plugins.Item {
 	return items
 }
 
-func (p *Plugin) Run(entryID string) error {
+func (p *Plugin) Run(entryID, _ string) error {
 	return p.Watcher.CopyToPasteboard(entryID)
 }
 

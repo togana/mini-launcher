@@ -11,7 +11,8 @@ type Plugin interface {
 
 	Search(query string) []Item
 
-	Run(id string) error
+	// Run は ↵ で呼ばれる。data は、その行を返したときの Item.Data がそのまま戻ってくる。
+	Run(id, data string) error
 }
 
 type Info struct {
@@ -46,6 +47,10 @@ type Item struct {
 	Glyph string `json:"glyph,omitempty"`
 
 	Time time.Time `json:"time,omitzero"`
+
+	// Data は画面には出さず、↵ のときに Run へそのまま返す。
+	// 行に出した値をコピーするなど、実行に検索時の結果が要るときに使う。ID は行を見分けるためだけに使う。
+	Data string `json:"data,omitempty"`
 
 	Weak bool `json:"-"`
 }

@@ -35,9 +35,12 @@ func (f *fakePlugin) Search(query string) []plugins.Item {
 	}
 	return f.search(query)
 }
-func (f *fakePlugin) Run(id string) error {
+func (f *fakePlugin) Run(id, data string) error {
 	if f.runErr != nil {
 		return f.runErr
+	}
+	if data != "" {
+		id += "+" + data
 	}
 	f.ran = append(f.ran, id)
 	return nil
@@ -268,11 +271,12 @@ func TestSearchPutsWeakMatchesLast(t *testing.T) {
 func TestRunPreviewRemove(t *testing.T) {
 	f := newFixture(t)
 
-	eq(t, "Run", f.Run("apps", "app2"), error(nil))
-	eq(t, "ran", f.apps.ran, []string{"app2"})
+	eq(t, "Run", f.Run("apps", "app2", ""), error(nil))
+	eq(t, "Run with data", f.Run("apps", "app3", "shown"), error(nil))
+	eq(t, "ran", f.apps.ran, []string{"app2", "app3+shown"})
 	f.apps.runErr = errors.New("起動できませんでした")
-	eq(t, "Run error", f.Run("apps", "app1"), f.apps.runErr)
-	if err := f.Run("nope", "x"); err == nil {
+	eq(t, "Run error", f.Run("apps", "app1", ""), f.apps.runErr)
+	if err := f.Run("nope", "x", ""); err == nil {
 		t.Error("Run of an unknown plugin returned no error")
 	}
 	eq(t, "hidden after Run", f.hidden, 0)
@@ -305,7 +309,7 @@ func TestPluginPanicsAreContained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Run("broken", "x"); err == nil || !strings.Contains(err.Error(), "broken") {
+	if err := b.Run("broken", "x", ""); err == nil || !strings.Contains(err.Error(), "broken") {
 		t.Errorf("Run = %v", err)
 	}
 	if _, err := b.Preview("broken", "x"); err == nil {
@@ -327,7 +331,7 @@ func (brokenPlugin) Info() plugins.Info {
 	return plugins.Info{ID: "broken", Name: "壊れている", Tab: &plugins.Tab{}}
 }
 func (brokenPlugin) Search(string) []plugins.Item                { panic("search") }
-func (brokenPlugin) Run(string) error                            { panic("run") }
+func (brokenPlugin) Run(string, string) error                    { panic("run") }
 func (brokenPlugin) Preview(string) (plugins.Preview, error)     { panic("preview") }
 func (brokenPlugin) Remove(string) error                         { panic("remove") }
 func (brokenPlugin) Options() []plugins.Option                   { panic("options") }

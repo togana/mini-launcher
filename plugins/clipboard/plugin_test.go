@@ -145,7 +145,7 @@ func TestPluginRunAndRemove(t *testing.T) {
 	items := f.Search("")
 	img, older := items[0], items[1]
 
-	if err := f.Run(older.ID); err != nil {
+	if err := f.Run(older.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if f.pb.text != "older" {
@@ -154,13 +154,13 @@ func TestPluginRunAndRemove(t *testing.T) {
 	if first := f.Search("")[0]; first.ID != older.ID {
 		t.Errorf("copied entry was not moved to the top: %+v", first)
 	}
-	if err := f.Run(img.ID); err != nil {
+	if err := f.Run(img.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(f.pb.png, shot) {
 		t.Errorf("after Run(image): %d bytes on pasteboard", len(f.pb.png))
 	}
-	if err := f.Run("missing"); err == nil {
+	if err := f.Run("missing", ""); err == nil {
 		t.Error("Run(missing) returned no error")
 	}
 
@@ -598,7 +598,7 @@ func TestPluginReportsRefusedWrites(t *testing.T) {
 	if err := f.CopyText("1320"); err == nil {
 		t.Error("CopyText reported success although the pasteboard refused the write")
 	}
-	if err := f.Run(id); err == nil {
+	if err := f.Run(id, ""); err == nil {
 		t.Error("Run reported success although the pasteboard refused the write")
 	}
 	eq(t, "history", len(f.Search("")), 1)
