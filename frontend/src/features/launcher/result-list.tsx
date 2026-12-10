@@ -9,6 +9,7 @@ import * as row from "../../ui/styles";
 export function ResultList(props: {
   items: Item[];
   selected: number;
+  now: number;
   compact: boolean;
   hidden: boolean;
   ref: (el: HTMLUListElement) => void;
@@ -40,7 +41,7 @@ export function ResultList(props: {
             <Show when={item().subtitle}>
               <span class={row.sub}>{item().subtitle}</span>
             </Show>
-            <Show when={item().time}>{(time) => <time class={row.when}>{ago(time())}</time>}</Show>
+            <Show when={item().time}>{(time) => <time class={row.when}>{ago(time(), props.now)}</time>}</Show>
           </li>
         )}
       </For>

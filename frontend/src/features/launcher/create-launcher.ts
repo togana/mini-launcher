@@ -16,6 +16,8 @@ export function createLauncher(options: { view: () => View | undefined; query: (
   const [empty, setEmpty] = createSignal("");
   const [flashText, setFlashText] = createSignal("");
   const [shown, setShown] = createSignal<Shown | null>(null);
+  // 行は使い回すので、「3分前」などは検索し直した時刻で書き直す。
+  const [searchedAt, setSearchedAt] = createSignal(Date.now());
 
   let searchSeq = 0;
   let previewSeq = 0;
@@ -89,6 +91,7 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     if (seq !== searchSeq) return;
     const query = options.query().trim();
     setItems(result);
+    setSearchedAt(Date.now());
     setEmpty(result.length > 0 ? "" : query ? `「${query}」に一致するものはありません` : view.empty);
     flush();
     const kept = keep ? result.findIndex((item) => keyOf(item) === keep) : -1;
@@ -137,6 +140,7 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     empty,
     flashText,
     shown,
+    searchedAt,
     current,
     select,
     refresh,

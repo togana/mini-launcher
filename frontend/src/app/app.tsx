@@ -32,6 +32,7 @@ export function App() {
         <ResultList
           items={launcher.items()}
           selected={launcher.selected()}
+          now={launcher.searchedAt()}
           compact={preview()}
           hidden={panel.inSettings()}
           ref={panel.bindList}
