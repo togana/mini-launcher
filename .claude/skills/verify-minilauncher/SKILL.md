@@ -57,6 +57,7 @@ eval "$($V env)"   # RUN / RUN_ID / VERIFY_URL / VERIFY_SESSION をシェルに�
 - **`build/MiniLauncher.app` が起動中のとき**（メインのチェックアウトで、ユーザーがそれを常駐させている場合）:
   - `build` は `./build.sh` で上書きしないよう止まる。上書きすると、署名が変わって「ほかのアプリからペースト」の許可が外れることがある。
   - `SKIP_BUILD_SH=1 $V build` で、検証用ビルドだけを作れる。その場合は、出荷用ビルドは確かめていないと報告する。
+- **試作版の画面（`frontend-solid/`）を確かめるとき:** `FRONTEND=solid $V build`。`./build.sh` と検証用ビルドの両方に `solid` タグが付く。設定画面とプレビューはまだないので、`#settings-button` や `#preview` を使う手順は通らない。
 - **ポート `47821` がふさがっているとき:** `VERIFY_PORT=<別の番号> $V launch` で起動する。
 - **実行ディレクトリ:** `${VERIFY_ROOT:-$TMPDIR/minilauncher-verify}/<RUN_ID>/`。`$TMPDIR/minilauncher-verify/current` が最新の実行を指す。前の実行を使うときは `RUN_ID=<id> $V …` で指定する。
 - **止めるとき:** Cleanup の手順で止める。

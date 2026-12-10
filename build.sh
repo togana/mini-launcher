@@ -3,6 +3,7 @@
 #
 #   ./build.sh                                      アドホック署名でビルド
 #   CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh   指定した証明書で署名（README 参照）
+#   FRONTEND=solid ./build.sh                       画面を試作版（frontend-solid/、Solid 2 + Panda CSS v2）にする
 #
 # できあがり: build/MiniLauncher.app
 set -euo pipefail
@@ -37,9 +38,16 @@ export MACOSX_DEPLOYMENT_TARGET=12.0
 export CGO_CFLAGS="-mmacosx-version-min=12.0"
 export CGO_LDFLAGS="-mmacosx-version-min=12.0"
 
+TAGS="production"
+if [[ "${FRONTEND:-}" == solid ]]; then
+	echo "試作版の画面（frontend-solid/）をビルドしています…"
+	(cd frontend-solid && npm ci && npm run build)
+	TAGS="production,solid"
+fi
+
 echo "ビルドしています…"
 mkdir -p "$APP/Contents/MacOS"
-go build -tags production -trimpath -buildvcs=false -ldflags="-s -w" -o "$APP/Contents/MacOS/$BIN" .
+go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags="-s -w" -o "$APP/Contents/MacOS/$BIN" .
 cp build/Info.plist "$APP/Contents/Info.plist"
 
 codesign --force --deep --sign "$IDENTITY" "$APP"

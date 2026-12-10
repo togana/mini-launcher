@@ -104,7 +104,7 @@ cmd_build() {
 		cd "$REPO"
 		export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0
 		export CGO_CFLAGS="-mmacosx-version-min=12.0" CGO_LDFLAGS="-mmacosx-version-min=12.0"
-		go build -tags production,server -trimpath -buildvcs=false -o "$(BIN)" . 2>&1 | grep -v '^ld: warning' || true
+		go build -tags "production,server${FRONTEND:+,$FRONTEND}" -trimpath -buildvcs=false -o "$(BIN)" . 2>&1 | grep -v '^ld: warning' || true
 	)
 	[[ -x "$(BIN)" ]] || { echo "検証用ビルドに失敗しました。" >&2; exit 1; }
 

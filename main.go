@@ -1,7 +1,7 @@
 package main
 
 import (
-	"embed"
+	_ "embed"
 	"log"
 	"os"
 	"path/filepath"
@@ -21,9 +21,6 @@ import (
 	"minilauncher/plugins/convert"
 	"minilauncher/plugins/ids"
 )
-
-//go:embed all:frontend
-var frontend embed.FS
 
 //go:embed assets/tray.png
 var trayIcon []byte
