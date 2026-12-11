@@ -25,18 +25,23 @@ function shadow(ctx: CanvasRenderingContext2D, width: number) {
   ctx.shadowOffsetY = width * 0.25;
 }
 
-function drawArrow(ctx: CanvasRenderingContext2D, a: Arrow) {
+// 矢印の形。head は矢じりの長さ、wing は矢じりの幅の半分、shaft は軸の（矢じり側の）太さの半分。
+function arrowGeometry(a: Arrow) {
   const length = Math.hypot(a.x2 - a.x1, a.y2 - a.y1);
-  if (length < 1) return;
-  const ux = (a.x2 - a.x1) / length;
-  const uy = (a.y2 - a.y1) / length;
+  if (length < 1) return null;
+  const head = Math.min(length * 0.6, a.width * 4.5);
+  const wing = head * 0.5;
+  return { length, ux: (a.x2 - a.x1) / length, uy: (a.y2 - a.y1) / length, head, wing, shaft: Math.min(a.width / 2, wing * 0.45) };
+}
+
+function drawArrow(ctx: CanvasRenderingContext2D, a: Arrow) {
+  const geometry = arrowGeometry(a);
+  if (!geometry) return;
+  const { length, ux, uy, head, wing, shaft } = geometry;
   // 根元から先へ d 進み、左へ o ずれた点。
   const at = (d: number, o: number) => [a.x1 + ux * d - uy * o, a.y1 + uy * d + ux * o] as const;
 
-  const head = Math.min(length * 0.6, a.width * 4.5);
-  const wing = head * 0.5;
   const neck = length - head * 0.82;
-  const shaft = Math.min(a.width / 2, wing * 0.45);
   const tail = shaft * 0.3;
   const outline = [at(0, tail), at(neck, shaft), at(length - head, wing), at(length, 0), at(length - head, -wing), at(neck, -shaft), at(0, -tail)];
 
@@ -84,6 +89,40 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: Shape) {
   else if (shape.kind === "rect") drawBox(ctx, shape);
   else drawLabel(ctx, shape);
   ctx.restore();
+}
+
+// 図形を dx・dy だけ動かしたもの。
+export function moved(shape: Shape, dx: number, dy: number): Shape {
+  if (shape.kind === "arrow") return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy };
+  return { ...shape, x: shape.x + dx, y: shape.y + dy };
+}
+
+// (x, y) が図形の上にあるか。slack は、線のまわりに足すつかみしろ。
+// 囲いは枠の線だけをつかめる（中は、囲んだ先にある図形や、新しく描きはじめる場所として空けておく）。
+export function hits(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y: number, slack: number) {
+  if (shape.kind === "arrow") {
+    const geometry = arrowGeometry(shape);
+    if (!geometry) return false;
+    const { length, ux, uy, head, wing, shaft } = geometry;
+    // 根元から先へ進んだ距離と、軸からの離れ。
+    const along = (x - shape.x1) * ux + (y - shape.y1) * uy;
+    const off = Math.abs((y - shape.y1) * ux - (x - shape.x1) * uy);
+    if (along < -slack || along > length + slack) return false;
+    const half = along > length - head ? (wing * Math.max(length - along, 0)) / head : shaft;
+    return off <= half + slack;
+  }
+  if (shape.kind === "rect") {
+    const left = Math.min(shape.x, shape.x + shape.w);
+    const top = Math.min(shape.y, shape.y + shape.h);
+    const right = left + Math.abs(shape.w);
+    const bottom = top + Math.abs(shape.h);
+    const reach = shape.width / 2 + slack;
+    if (x < left - reach || x > right + reach || y < top - reach || y > bottom + reach) return false;
+    return !(x > left + reach && x < right - reach && y > top + reach && y < bottom - reach);
+  }
+  const width = textWidth(ctx, shape.text, shape.size);
+  const height = shape.text.split("\n").length * shape.size * LINE_HEIGHT;
+  return x >= shape.x - slack && x <= shape.x + width + slack && y >= shape.y - slack && y <= shape.y + height + slack;
 }
 
 // 入力欄の大きさを決めるための、文字の幅（いちばん長い行）。

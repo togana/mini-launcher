@@ -1,7 +1,7 @@
 import { createMemo, createSignal, flush, onSettled } from "solid-js";
 import { api, errorText, on, type EditorShot } from "../../api/wails";
 import type { HintSpec } from "../../ui/hints";
-import { drawShape, LINE_HEIGHT, textWidth, type Shape } from "./shapes";
+import { drawShape, hits, LINE_HEIGHT, moved, textWidth, type Shape } from "./shapes";
 
 export type Tool = "arrow" | "rect" | "text";
 
@@ -31,6 +31,17 @@ export const SIZES = [
 // 入力中のテキスト。x・y は画像のピクセルでの左上、zoom は表示の倍率（画面の px ÷ 画像のピクセル）。
 type Editing = { x: number; y: number; zoom: number };
 
+// つかんで動かしている図形。x・y はつかんだ場所、to は動かした先（まだ動かしていなければ null）。
+type Drag = { index: number; from: Shape; x: number; y: number; to: Shape | null };
+
+// 図形をつかめる、線からの距離（画面の px）。
+const GRAB = 6;
+// これより動かすまでは、押しただけとみなす（画面の px）。
+const NUDGE = 3;
+// 動かしている間、つかんだ場所を画像の端からこれだけ内側にとどめる（画面の px）。
+// つかんだ場所の近くは必ず見えているので、外に出しきって見失うことがない。
+const EDGE = 16;
+
 // ウィンドウが隠れていると描画が止まるので、待ち時間には上限をつける。
 const painted = () =>
   Promise.race([
@@ -53,7 +64,11 @@ export function createEditor() {
   const [color, setColor] = createSignal(COLORS[0].value);
   const [size, setSize] = createSignal(1);
   const [shapes, setShapes] = createSignal<Shape[]>([]);
-  const [undone, setUndone] = createSignal<Shape[]>([]);
+  // 取り消しで戻る先と、やり直しで進む先。図形の一覧を、変えるたびに丸ごと残す。
+  const [past, setPast] = createSignal<Shape[][]>([]);
+  const [future, setFuture] = createSignal<Shape[][]>([]);
+  // マウスが、つかめる図形の上にある。
+  const [over, setOver] = createSignal(false);
   const [editing, setEditing] = createSignal<Editing | null>(null);
   const [typed, setTyped] = createSignal("");
   const [flashText, setFlashText] = createSignal("");
@@ -61,6 +76,7 @@ export function createEditor() {
   // ドラッグ中の、まだ確定していない図形。
   let draft: Shape | null = null;
   let draftZoom = 1;
+  let drag: Drag | null = null;
   let frame = 0;
   let openSeq = 0;
   let busy = false;
@@ -79,7 +95,8 @@ export function createEditor() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const shape of shapes()) drawShape(ctx, shape);
+    const held = drag;
+    shapes().forEach((shape, i) => drawShape(ctx, held?.to && i === held.index ? held.to : shape));
     if (draft) drawShape(ctx, draft);
   }
 
@@ -88,29 +105,45 @@ export function createEditor() {
     frame = requestAnimationFrame(redraw);
   }
 
-  function setAll(next: Shape[], redo: Shape[]) {
+  function setAll(next: Shape[], before: Shape[][], after: Shape[][]) {
+    draft = null;
+    drag = null;
     setShapes(next);
-    setUndone(redo);
+    setPast(before);
+    setFuture(after);
     flush();
     redraw();
   }
 
-  const add = (shape: Shape) => setAll([...shapes(), shape], []);
+  const reset = () => setAll([], [], []);
+  const change = (next: Shape[]) => setAll(next, [...past(), shapes()], []);
+  const add = (shape: Shape) => change([...shapes(), shape]);
 
   function undo() {
-    const list = shapes();
-    if (list.length) setAll(list.slice(0, -1), [...undone(), list[list.length - 1]]);
+    const list = past();
+    if (list.length) setAll(list[list.length - 1], list.slice(0, -1), [...future(), shapes()]);
   }
 
   function redo() {
-    const list = undone();
-    if (list.length) setAll([...shapes(), list[list.length - 1]], list.slice(0, -1));
+    const list = future();
+    if (list.length) setAll(list[list.length - 1], [...past(), shapes()], list.slice(0, -1));
   }
 
   function toImage(event: PointerEvent) {
     const rect = canvas.getBoundingClientRect();
     const zoom = rect.width / canvas.width;
     return { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom, zoom };
+  }
+
+  // その場所にある図形（重なっていれば、手前のもの）。なければ -1。
+  function shapeAt(point: { x: number; y: number; zoom: number }) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return -1;
+    const list = shapes();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (hits(ctx, list[i], point.x, point.y, GRAB / point.zoom)) return i;
+    }
+    return -1;
   }
 
   function startText(point: { x: number; y: number; zoom: number }) {
@@ -151,6 +184,14 @@ export function createEditor() {
     if (event.button !== 0 || !shot() || busy) return;
     commitText();
     const point = toImage(event);
+    // 図形の上で押したら、新しく描かずに、その図形を動かす。
+    const index = shapeAt(point);
+    if (index >= 0) {
+      drag = { index, from: shapes()[index], x: point.x, y: point.y, to: null };
+      setOver(true);
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     if (tool() === "text") {
       startText(point);
       return;
@@ -165,14 +206,36 @@ export function createEditor() {
   }
 
   function pointermove(event: PointerEvent) {
-    if (!draft) return;
     const point = toImage(event);
+    if (drag) {
+      // はじめから端にある図形は、つかんだ場所より外へ行かないようにするだけで、内側へは飛ばさない。
+      const inset = EDGE / point.zoom;
+      const keep = (value: number, start: number, size: number) =>
+        Math.min(Math.max(value, Math.min(inset, start)), Math.max(size - inset, start));
+      const dx = keep(point.x, drag.x, canvas.width) - drag.x;
+      const dy = keep(point.y, drag.y, canvas.height) - drag.y;
+      if (!drag.to && Math.hypot(dx, dy) * point.zoom < NUDGE) return;
+      drag.to = moved(drag.from, dx, dy);
+      redrawSoon();
+      return;
+    }
+    if (!draft) {
+      setOver(event.buttons === 0 && !busy && shapeAt(point) >= 0);
+      return;
+    }
     if (draft.kind === "arrow") draft = { ...draft, x2: point.x, y2: point.y };
     else if (draft.kind === "rect") draft = { ...draft, w: point.x - draft.x, h: point.y - draft.y };
     redrawSoon();
   }
 
   function pointerup() {
+    if (drag) {
+      const { index, to } = drag;
+      drag = null;
+      cancelAnimationFrame(frame);
+      if (to) change(shapes().map((shape, i) => (i === index ? to : shape)));
+      return;
+    }
     const shape = draft;
     if (!shape) return;
     draft = null;
@@ -188,8 +251,11 @@ export function createEditor() {
     else redraw();
   }
 
+  // 描いている途中・動かしている途中のものをやめて、元に戻す。
   function cancelDraft() {
     draft = null;
+    drag = null;
+    cancelAnimationFrame(frame);
     redraw();
   }
 
@@ -199,10 +265,10 @@ export function createEditor() {
     const current = shot();
     if (!current) return;
     openSeq++;
-    draft = null;
     setEditing(null);
     setShot(null);
-    setAll([], []);
+    setOver(false);
+    reset();
     image.removeAttribute("src");
     clearTimeout(flashTimer);
     setFlashText("");
@@ -214,10 +280,10 @@ export function createEditor() {
   async function open(next: EditorShot) {
     const seq = ++openSeq;
     busy = false;
-    draft = null;
     setEditing(null);
     setShot(next);
-    setAll([], []);
+    setOver(false);
+    reset();
     image.src = next.url;
     await within(image.decode(), 1500);
     if (seq !== openSeq) return;
@@ -273,7 +339,7 @@ export function createEditor() {
     else if (command && event.code === "KeyZ") event.shiftKey ? redo() : undo();
     else if (plain && event.key === "Enter") {
       if (!event.repeat) copy();
-    } else if (plain && event.key === "Escape") draft ? cancelDraft() : close();
+    } else if (plain && event.key === "Escape") draft || drag ? cancelDraft() : close();
     else if (plain && (event.key === "Backspace" || event.key === "Delete")) undo();
     else if (plain && !event.shiftKey && picked) setTool(picked.id);
     else if (plain && !event.shiftKey && COLORS[digit]) setColor(COLORS[digit].value);
@@ -286,7 +352,8 @@ export function createEditor() {
       return { list: [{ kbd: "↵", label: "確定" }, { kbd: "⇧↵", label: "改行" }], escape: "入力をやめる" };
     }
     const list: HintSpec[] = [{ kbd: "↵", label: "コピーして閉じる" }];
-    if (shapes().length) list.push({ kbd: "⌘Z", label: "取り消す" });
+    if (past().length) list.push({ kbd: "⌘Z", label: "取り消す" });
+    if (over()) list.push({ kbd: "ドラッグ", label: "動かす" });
     return { list, escape: "閉じる" };
   });
 
@@ -327,7 +394,10 @@ export function createEditor() {
     color,
     size,
     shapes,
-    undone,
+    canUndo: () => past().length > 0,
+    canRedo: () => future().length > 0,
+    over,
+    leave: () => setOver(false),
     editing,
     typed,
     flashText,

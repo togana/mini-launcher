@@ -116,7 +116,7 @@ export function Editor() {
             tabindex="-1"
             aria-label="取り消す"
             title="取り消す（⌘Z）"
-            disabled={!editor.shapes().length}
+            disabled={!editor.canUndo()}
             onClick={() => editor.undo()}
           >
             <Glyph path={GLYPH_UNDO} />
@@ -128,7 +128,7 @@ export function Editor() {
             tabindex="-1"
             aria-label="やり直す"
             title="やり直す（⇧⌘Z）"
-            disabled={!editor.undone().length}
+            disabled={!editor.canRedo()}
             onClick={() => editor.redo()}
           >
             <Glyph path={GLYPH_REDO} />
@@ -145,13 +145,14 @@ export function Editor() {
           <canvas
             ref={editor.bindCanvas}
             id="canvas"
-            class={[styles.layer, styles.canvas({ text: editor.tool() === "text" })]}
+            class={[styles.layer, styles.canvas({ pointer: editor.over() ? "move" : editor.tool() === "text" ? "text" : "draw" })]}
             width={editor.shot()?.width ?? 1}
             height={editor.shot()?.height ?? 1}
             onPointerDown={editor.pointerdown}
             onPointerMove={editor.pointermove}
             onPointerUp={editor.pointerup}
             onPointerCancel={editor.cancelDraft}
+            onPointerLeave={editor.leave}
           />
           <textarea
             ref={editor.bindInput}
@@ -241,8 +242,9 @@ const styles = {
   frame: css({ position: "relative", boxShadow: "0 0 0 0.5px {colors.hairline}, 0 2px 12px rgba(0, 0, 0, 0.2)" }),
   layer: css({ position: "absolute", inset: 0, display: "block", w: "100%", h: "100%" }),
   canvas: cva({
-    base: { cursor: "crosshair", touchAction: "none" },
-    variants: { text: { true: { cursor: "text" } } },
+    base: { touchAction: "none" },
+    // 図形の上では、つかんで動かせることをカーソルで示す。
+    variants: { pointer: { draw: { cursor: "crosshair" }, text: { cursor: "text" }, move: { cursor: "move" } } },
   }),
   input: css({
     position: "absolute",
