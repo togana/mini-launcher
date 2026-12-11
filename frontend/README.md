@@ -54,5 +54,6 @@ api/wails.ts         Go の呼び出しとイベント。いちばん下
 
 - `src/test/backend.ts`: Go の代わり。返事の差し替え（`handlers`）、頼まれたことの記録（`argsOf`）、Go からのイベント（`emit`）。
 - `src/test/screen.tsx`: 画面を開いて動かす道具（`key` `type` `click` `show`）と、読む道具（`rows` `hints` `note`）。
+- 注釈の画面（`<Editor />`）は `src/features/editor/editor.test.tsx` が同じやり方で確かめる。`openEditor` で開き、canvas の上の画面の px で押す・引く（`press` `drag`）。happy-dom の canvas は描けないので、描く命令を覚えるだけの代わり（`src/test/canvas.ts`）に差し替えて、画面に見えているはずの注釈（`drawn`）と、コピーで送る画像（`output`）を読む。送った先は `backend.posts` に残る。隠しているか（画像がないときの枠、打っていないときの入力欄）は、Panda が `display: none` に付けるクラスの有無で見る。
 - 計算だけの関数（`rows.ts` `keys.ts` `ui/format.ts`）は、隣の `*.test.ts` で直接確かめる。
-- happy-dom は CSS を当てないので、見た目（色、表示・非表示、並び）は確かめていない。そこは検証スキルの `parity.sh` がスクリーンショットで比べる。
+- happy-dom は CSS を当てないので、見た目（色、表示・非表示、並び）は確かめていない。そこは検証スキルの `parity.sh` がスクリーンショットで比べる。canvas に実際に出る絵（矢印の形、影、文字の縁）と、コピーされる PNG の中身も、ここでは確かめていない。

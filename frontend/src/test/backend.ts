@@ -1,8 +1,9 @@
 import { vi } from "vitest";
-import type { Item, OptionResult, PreviewContent, SettingsView, View } from "../api/wails";
+import type { EditorShot, Item, OptionResult, PreviewContent, SettingsView, View } from "../api/wails";
 
 // Go 側の代わり。@wailsio/runtime の Call.ByName と Events.On が、これを呼ぶ。
 // 画面が Go に何を頼んだか（calls）を残し、返事（handlers）と Go からのイベント（emit）を差し替えられる。
+// 画面が fetch で送るもの（注釈を入れた画像）は、posts に残り、返事は respond で差し替えられる。
 type Handlers = {
   Views: () => View[] | Promise<View[]>;
   Search: (view: string, query: string) => Item[] | null | Promise<Item[] | null>;
@@ -17,7 +18,12 @@ type Handlers = {
   ResetShortcut: (id: string) => void | Promise<void>;
   SuspendShortcuts: () => void | Promise<void>;
   ResumeShortcuts: () => void | Promise<void>;
+  EditorShot: () => EditorShot | null | Promise<EditorShot | null>;
+  EditorReady: (token: number) => void | Promise<void>;
+  EditorClose: (token: number) => void | Promise<void>;
 };
+
+type Post = { url: string; method: string; body: unknown };
 
 export const LAUNCHER: View = {
   id: "launcher",
@@ -63,6 +69,9 @@ export const SETTINGS: SettingsView = {
   dir: "~/Library/Application Support/MiniLauncher",
 };
 
+// 注釈の画面に出す1枚。Retina の画面で 400×300 ポイントを撮ったもの。
+export const SHOT: EditorShot = { id: "shot-1", url: "/plugin/screenshot/image/shot-1", width: 800, height: 600, scale: 2, token: 1 };
+
 export const item = (id: string, extra: Partial<Item> = {}): Item => ({ plugin: "calc", id, title: id, ...extra });
 
 export function createBackend() {
@@ -82,11 +91,27 @@ export function createBackend() {
     ResetShortcut: () => {},
     SuspendShortcuts: () => {},
     ResumeShortcuts: () => {},
+    EditorShot: () => null,
+    EditorReady: () => {},
+    EditorClose: () => {},
   };
+  const posts: Post[] = [];
 
-  return {
+  const backend = {
     calls,
     handlers,
+    posts,
+    // fetch への返事。Go は、画像をクリップボードに入れられたら 204 を、だめなら理由の文を返す。
+    respond: (post: Post): Response | Promise<Response> =>
+      post.method === "POST" && post.url === "/plugin/screenshot/copy"
+        ? new Response(null, { status: 204 })
+        : new Response("not found\n", { status: 404 }),
+    // fetch の代わり。
+    fetch(url: unknown, init: { method?: string; body?: unknown } = {}) {
+      const post = { url: String(url), method: init.method ?? "GET", body: init.body };
+      posts.push(post);
+      return new Promise<Response>((resolve) => resolve(backend.respond(post)));
+    },
     // Call.ByName の代わり。"main.Service.Search" のような名前で呼ばれる。
     call(name: string, ...args: unknown[]) {
       const method = name.replace(/^main\.Service\./, "");
@@ -107,6 +132,7 @@ export function createBackend() {
     argsOf: (method: string) => calls.filter((c) => c.method === method).map((c) => c.args),
     forget: () => calls.splice(0),
   };
+  return backend;
 }
 
 export type Backend = ReturnType<typeof createBackend>;

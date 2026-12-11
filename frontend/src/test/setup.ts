@@ -9,6 +9,8 @@ vi.mock("@wailsio/runtime", () => ({
   Events: { On: (name: string, handler: (event: { data: unknown }) => void) => backend.on(name, handler) },
 }));
 
+vi.stubGlobal("fetch", (url: unknown, init?: { method?: string; body?: unknown }) => backend.fetch(url, init));
+
 beforeEach(() => {
   backend = createBackend();
 });
