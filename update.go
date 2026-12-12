@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"log"
 	"time"
 
@@ -9,6 +10,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
+
+// 更新の窓。Wails の標準の窓を写して、文言を日本語にしたもの。
+//
+//go:embed assets/update-window.html
+var updateWindowHTML string
 
 // startUpdater は、リリースのビルドで自動アップデートを始め、メニューに「アップデートを確認…」を足す。
 // 新しい版は GitHub Releases の zip（RELEASE=1 ./build.sh が作るもの）から取り、checksums.txt で確かめる。
@@ -28,6 +34,10 @@ func startUpdater(app *application.App, menu *application.Menu) {
 	if err := app.Updater.Init(updater.Config{
 		CurrentVersion: version,
 		Providers:      []updater.Provider{source},
+		Window: &updater.BuiltinWindow{
+			HTML:    updateWindowHTML,
+			Options: updater.WindowOptions{Title: appName + " のアップデート"},
+		},
 	}); err != nil {
 		log.Printf("自動アップデートを始められませんでした: %v", err)
 		return
