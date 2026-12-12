@@ -158,6 +158,9 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
       down = false;
       return pointer("pointercancel", 0, 0);
     },
+    // ダブルクリック（2回目の pointerup のあとに届く）。
+    dblclick: (x: number, y: number) =>
+      canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: display.left + x, clientY: display.top + y })),
     // マウスが canvas の外へ出る。
     leave: () => canvas.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 7 })),
     drag(from: [number, number], to: [number, number]) {

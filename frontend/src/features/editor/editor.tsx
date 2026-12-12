@@ -39,15 +39,15 @@ export function Editor() {
     const at = editor.editing();
     const shot = editor.shot();
     if (!at || !shot) return {};
-    const px = editor.fontPx();
+    const px = at.size * at.zoom;
     return {
       left: `${(at.x / shot.width) * 100}%`,
       top: `${(at.y / shot.height) * 100}%`,
       width: `${editor.inputBox().width}px`,
       height: `${editor.inputBox().height}px`,
-      color: editor.color(),
+      color: at.color,
       font: `${FONT_WEIGHT} ${px}px/${LINE_HEIGHT} ${FONT_FAMILY}`,
-      "text-shadow": outline(px * OUTLINE, outlineOf(editor.color())),
+      "text-shadow": outline(px * OUTLINE, outlineOf(at.color)),
     };
   };
 
@@ -145,13 +145,14 @@ export function Editor() {
           <canvas
             ref={editor.bindCanvas}
             id="canvas"
-            class={[styles.layer, styles.canvas({ pointer: editor.over() ? "move" : editor.tool() === "text" ? "text" : "draw" })]}
+            class={[styles.layer, styles.canvas({ pointer: editor.pointer() })]}
             width={editor.shot()?.width ?? 1}
             height={editor.shot()?.height ?? 1}
             onPointerDown={editor.pointerdown}
             onPointerMove={editor.pointermove}
             onPointerUp={editor.pointerup}
             onPointerCancel={editor.cancelDraft}
+            onDblClick={editor.dblclick}
             onPointerLeave={editor.leave}
           />
           <textarea
@@ -243,8 +244,17 @@ const styles = {
   layer: css({ position: "absolute", inset: 0, display: "block", w: "100%", h: "100%" }),
   canvas: cva({
     base: { touchAction: "none" },
-    // 図形の上では、つかんで動かせることをカーソルで示す。
-    variants: { pointer: { draw: { cursor: "crosshair" }, text: { cursor: "text" }, move: { cursor: "move" } } },
+    // 図形の上では動かせることを、つまみの上では形を変えられることをカーソルで示す。
+    variants: {
+      pointer: {
+        draw: { cursor: "crosshair" },
+        text: { cursor: "text" },
+        move: { cursor: "move" },
+        grab: { cursor: "grab" },
+        nwse: { cursor: "nwse-resize" },
+        nesw: { cursor: "nesw-resize" },
+      },
+    },
   }),
   input: css({
     position: "absolute",

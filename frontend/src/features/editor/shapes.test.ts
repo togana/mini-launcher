@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { hits, LINE_HEIGHT, moved, type Arrow, type Box, type Label } from "./shapes";
+import { backslash, handleAt, hits, LINE_HEIGHT, moved, reshaped, type Arrow, type Box, type Label } from "./shapes";
 
 // 文字の幅だけを答える canvas（1文字を、文字の大きさの半分の幅とする）。
 const fake = {
@@ -76,5 +76,43 @@ describe("動かす", () => {
     expect(moved(box, 10, -20)).toEqual({ ...box, x: 11, y: -18 });
     expect(moved(label, 10, -20)).toEqual({ ...label, x: 11, y: -18 });
     expect(arrow.x1).toBe(1);
+  });
+});
+
+describe("つまみ", () => {
+  const arrow: Arrow = { kind: "arrow", x1: 100, y1: 100, x2: 300, y2: 100, color: "#ff3b30", width: 10 };
+  const box: Box = { kind: "rect", x: 100, y: 100, w: 200, h: 100, color: "#0a84ff", width: 10 };
+  const label: Label = { kind: "text", x: 100, y: 100, text: "a", color: "#34c759", size: 20 };
+
+  test("矢印は両端、囲いは四隅でつかめる。テキストにはない", () => {
+    expect(handleAt(arrow, 97, 104, 8)).toEqual({ kind: "end", end: 1 });
+    expect(handleAt(arrow, 305, 100, 8)).toEqual({ kind: "end", end: 2 });
+    expect(handleAt(arrow, 200, 100, 8)).toBe(null);
+    expect(handleAt(box, 300, 200, 8)).toEqual({ kind: "corner", cx: 1, cy: 1 });
+    expect(handleAt(box, 102, 198, 8)).toEqual({ kind: "corner", cx: 0, cy: 1 });
+    expect(handleAt(box, 200, 100, 8)).toBe(null);
+    expect(handleAt(label, 100, 100, 8)).toBe(null);
+  });
+
+  test("小さな図形では、つかめる距離を図形の大きさの 3 分の 1 までに狭める", () => {
+    const short: Arrow = { ...arrow, x2: 112 };
+    expect(handleAt(short, 104, 100, 8)).toEqual({ kind: "end", end: 1 });
+    expect(handleAt(short, 106, 100, 8)).toBe(null);
+  });
+
+  test("つまみを動かすと、その端や角だけが動き、向かいはそのまま。元の図形は変えない", () => {
+    expect(reshaped(arrow, { kind: "end", end: 1 }, 10, -20)).toEqual({ ...arrow, x1: 110, y1: 80 });
+    expect(reshaped(arrow, { kind: "end", end: 2 }, 10, -20)).toEqual({ ...arrow, x2: 310, y2: 80 });
+    expect(reshaped(box, { kind: "corner", cx: 0, cy: 0 }, 10, -20)).toEqual({ ...box, x: 110, y: 80, w: 190, h: 120 });
+    expect(reshaped(box, { kind: "corner", cx: 1, cy: 0 }, 10, -20)).toEqual({ ...box, y: 80, w: 210, h: 120 });
+    expect(reshaped(box, { kind: "corner", cx: 1, cy: 1 }, 10, -20)).toEqual({ ...box, w: 210, h: 80 });
+    expect(arrow.x1).toBe(100);
+  });
+
+  test("角の見た目の向き。裏返った囲いでも、見た目の左上と右下を \\ の向きにする", () => {
+    expect(backslash(box, { kind: "corner", cx: 0, cy: 0 })).toBe(true);
+    expect(backslash(box, { kind: "corner", cx: 1, cy: 0 })).toBe(false);
+    expect(backslash({ ...box, w: -200 }, { kind: "corner", cx: 1, cy: 0 })).toBe(true);
+    expect(backslash({ ...box, w: -200, h: -100 }, { kind: "corner", cx: 1, cy: 1 })).toBe(true);
   });
 });

@@ -54,7 +54,8 @@ const ok = () => new Response(null, { status: 204 });
 // happy-dom は CSS を当てないので、隠れているかは、Panda が display: none に付けるクラスで見る。
 const hidden = (selector: string) => document.querySelector(selector)!.classList.contains(css({ display: "none" }));
 // 画像の上のカーソル。これも、Panda が付けるクラスで見る。
-const cursor = () => ["crosshair", "text", "move"].filter((name) => screen.canvas.classList.contains(css({ cursor: name })));
+const cursor = () =>
+  ["crosshair", "text", "move", "grab", "nwse-resize", "nesw-resize"].filter((name) => screen.canvas.classList.contains(css({ cursor: name })));
 
 describe("開く", () => {
   test("開くと Go に出すべき画像を聞き、画像を出してから、その番号で EditorReady を呼ぶ", async () => {
@@ -868,7 +869,8 @@ describe("動かす", () => {
     const second = { ...RECT, x: 100, y: 150, w: 150, h: 150 };
     expect(drawn()).toEqual([RECT, second]);
 
-    screen.drag([100, 150], [130, 190]);
+    // 2つの左の辺が重なる所（どちらの角からも離れた所）をつかむ。
+    screen.drag([100, 175], [130, 215]);
     expect(drawn()).toEqual([RECT, { ...second, x: 130, y: 190 }]);
 
     // 1つ目だけの所をつかめば、1つ目が動く。
@@ -1097,6 +1099,306 @@ describe("動かす", () => {
     screen.drag([100, 150], [200, 250]);
     await screen.idle();
     expect(drawn()).toEqual([RECT]);
+  });
+});
+
+describe("形を変える", () => {
+  const ARROW = { kind: "path", tail: [100, 300], tip: [300, 300] };
+  const RECT = { kind: "rect", x: 100, y: 100, w: 200, h: 100, color: RED, width: 5 };
+  const arrowed = async () => {
+    screen = await openEditor(backend);
+    screen.drag([100, 300], [300, 300]);
+    expect(drawn()).toEqual([expect.objectContaining(ARROW)]);
+  };
+  const boxed = async () => {
+    screen = await openEditor(backend);
+    await tool("R");
+    screen.drag([100, 100], [300, 200]);
+    expect(drawn()).toEqual([RECT]);
+  };
+
+  test("矢印の先をつかむと、先だけが動く。根元はそのまま。変えたことも取り消せる", async () => {
+    await arrowed();
+
+    screen.moveTo(300, 300);
+    await screen.settle(() => expect(screen.hints()).toBe("↵コピーして閉じる⌘Z取り消すドラッグ端を動かすesc閉じる"));
+    expect(cursor()).toEqual(["grab"]);
+
+    // つまみの中心から少し離れた所をつかんでも、先は飛ばずに、引いたぶんだけ動く。
+    screen.press(296, 302);
+    screen.moveTo(320, 280);
+    await screen.settle(() => expect(drawn()).toEqual([expect.objectContaining({ tail: [100, 300], tip: [324, 278] })]));
+    screen.moveTo(346, 252);
+    screen.release(346, 252);
+
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "path", tail: [100, 300], tip: [350, 250] })]);
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([expect.objectContaining(ARROW)]);
+  });
+
+  test("矢印の根元をつかむと、根元だけが動く", async () => {
+    await arrowed();
+
+    screen.drag([102, 300], [152, 350]);
+
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "path", tail: [150, 350], tip: [300, 300] })]);
+  });
+
+  test("つまみから画面の 8px を超えた所は、図形ごと動かす", async () => {
+    await arrowed();
+
+    screen.moveTo(290, 300);
+    await screen.settle(() => expect(screen.hints()).toContain("ドラッグ動かす"));
+    expect(cursor()).toEqual(["move"]);
+    screen.drag([290, 300], [290, 320]);
+
+    expect(drawn()).toEqual([expect.objectContaining({ tail: [100, 320], tip: [300, 320] })]);
+  });
+
+  test("囲いの角をつかむと、向かいの角を残して大きさが変わる。カーソルは角の向きに合わせる", async () => {
+    await boxed();
+
+    screen.moveTo(300, 200);
+    await screen.settle(() => expect(screen.hints()).toBe("↵コピーして閉じる⌘Z取り消すドラッグ大きさを変えるesc閉じる"));
+    expect(cursor()).toEqual(["nwse-resize"]);
+    screen.moveTo(300, 100);
+    await screen.settle(() => expect(cursor()).toEqual(["nesw-resize"]));
+
+    screen.drag([300, 200], [350, 260]);
+    expect(drawn()).toEqual([{ ...RECT, w: 250, h: 160 }]);
+
+    screen.drag([350, 100], [370, 80]);
+    expect(drawn()).toEqual([{ ...RECT, y: 80, w: 270, h: 180 }]);
+
+    screen.drag([100, 80], [60, 40]);
+    expect(drawn()).toEqual([{ ...RECT, x: 60, y: 40, w: 310, h: 220 }]);
+  });
+
+  test("角を向かいの角の先まで引くと、裏返った囲いになる。カーソルも見た目の向きに合わせる", async () => {
+    await boxed();
+
+    screen.drag([300, 200], [50, 50]);
+
+    // 右下の角だった所が、見た目では左上になる。
+    expect(drawn()).toEqual([{ ...RECT, x: 50, y: 50, w: 50, h: 50 }]);
+    screen.moveTo(50, 50);
+    await screen.settle(() => expect(cursor()).toEqual(["nwse-resize"]));
+    screen.moveTo(100, 50);
+    await screen.settle(() => expect(cursor()).toEqual(["nesw-resize"]));
+  });
+
+  test("つまみは画像の外へは出ない", async () => {
+    await arrowed();
+
+    screen.drag([300, 300], [1200, -100]);
+
+    expect(drawn()).toEqual([expect.objectContaining({ tail: [100, 300], tip: [800, 0] })]);
+  });
+
+  test("押しただけ・3px に満たない動き・押してすぐ離したほどの大きさになる変え方では、形を変えず、取り消しの履歴も変えない", async () => {
+    await arrowed();
+    screen.drag([400, 400], [500, 500]);
+    letter("Z", { metaKey: true });
+    expect([screen.canUndo(), screen.canRedo()]).toEqual([true, true]);
+
+    screen.press(300, 300);
+    screen.release(300, 300);
+    screen.drag([300, 300], [302, 301]);
+    // 先を根元に重ねる。
+    screen.drag([300, 300], [101, 301]);
+    await screen.idle();
+
+    expect(drawn()).toEqual([expect.objectContaining(ARROW)]);
+    expect([screen.canUndo(), screen.canRedo()]).toEqual([true, true]);
+  });
+
+  test("変えている途中の esc は、元の形に戻すだけで、閉じない", async () => {
+    await boxed();
+    screen.press(300, 200);
+    screen.moveTo(400, 300);
+    await screen.settle(() => expect(drawn()).toEqual([{ ...RECT, w: 300, h: 200 }]));
+
+    screen.key("Escape");
+    screen.release(400, 300);
+    await screen.idle();
+
+    expect(drawn()).toEqual([RECT]);
+    expect(calls("EditorClose")).toEqual([]);
+  });
+
+  test("小さな囲いでは、つまみを狭めて、図形ごとつかめる所を残す", async () => {
+    screen = await openEditor(backend);
+    await tool("R");
+    screen.drag([100, 100], [112, 112]);
+    const small = { ...RECT, w: 12, h: 12 };
+    expect(drawn()).toEqual([small]);
+
+    // 角から 4px（大きさの 3 分の 1）までが角。その先は図形ごと動かす。
+    screen.drag([106, 100], [126, 100]);
+    expect(drawn()).toEqual([{ ...small, x: 120 }]);
+    screen.drag([131, 111], [141, 121]);
+    expect(drawn()).toEqual([{ ...small, x: 120, w: 22, h: 22 }]);
+  });
+
+  test("形を変えた図形は、変えた形でコピーされる", async () => {
+    await boxed();
+    screen.drag([300, 200], [400, 300]);
+
+    screen.key("Enter");
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+
+    expect(round(screen.output()!.drawn.slice(1))).toEqual([{ ...RECT, w: 300, h: 200 }]);
+  });
+});
+
+describe("テキストを打ち直す", () => {
+  const box = () => {
+    const style = screen.input().style;
+    const n = (name: string) => Math.round(parseFloat(style.getPropertyValue(name)) * 1000) / 1000;
+    return { left: n("left"), top: n("top"), font: n("font-size") };
+  };
+  const LABEL = { kind: "text", text: "メモ", x: 200, y: 159.6, color: RED, outline: WHITE, size: 24 };
+  // テキストを1つ置いて、道具を矢印に戻す。
+  const labeled = async () => {
+    screen = await openEditor(backend);
+    await tool("T");
+    screen.press(200, 150);
+    screen.release(200, 150);
+    screen.write("メモ");
+    screen.key("Enter");
+    await tool("A");
+    expect(drawn()).toEqual([LABEL]);
+  };
+
+  test("置いたテキストをダブルクリックすると、入力欄に戻って打ち直せる。打ち直したことも取り消せる", async () => {
+    await labeled();
+
+    screen.moveTo(210, 150);
+    await screen.settle(() => expect(screen.hints()).toBe("↵コピーして閉じる⌘Z取り消すドラッグ動かすダブルクリック打ち直すesc閉じる"));
+
+    screen.dblclick(210, 150);
+
+    await screen.settle(() => expect(screen.hints()).toBe(TYPING));
+    expect(document.activeElement).toBe(screen.input());
+    expect(screen.input().value).toBe("メモ");
+    // 打ち直しやすいよう、全部を選んでおく。
+    expect([screen.input().selectionStart, screen.input().selectionEnd]).toEqual([0, 2]);
+    // 入力欄は、置いてあった所に、置いてあった色と大きさで出る。置いてあった文字は描かない。
+    expect(box()).toEqual({ left: 25, top: round(((150 - 15.6) / 600) * 100), font: 24 });
+    expect(screen.input().style.color).toBe(RED);
+    expect(drawn()).toEqual([]);
+
+    screen.write("ここを直す");
+    screen.key("Enter");
+
+    expect(drawn()).toEqual([{ ...LABEL, text: "ここを直す" }]);
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([LABEL]);
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([]);
+  });
+
+  test("テキストの道具のときは、置いたテキストを押すだけで打ち直せる。引けば動かす", async () => {
+    await labeled();
+    await tool("T");
+
+    screen.press(210, 150);
+    screen.release(210, 150);
+
+    await screen.settle(() => expect(screen.hints()).toBe(TYPING));
+    expect(screen.input().value).toBe("メモ");
+    screen.key("Escape");
+
+    screen.drag([210, 150], [310, 250]);
+    await screen.idle();
+    expect(screen.hints()).not.toBe(TYPING);
+    expect(drawn()).toEqual([{ ...LABEL, x: 300, y: 259.6 }]);
+  });
+
+  test("esc は打ち直すのをやめて、元の文字に戻す", async () => {
+    await labeled();
+    screen.dblclick(210, 150);
+    screen.write("消えるはず");
+
+    screen.key("Escape");
+
+    expect(drawn()).toEqual([LABEL]);
+    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+    expect(calls("EditorClose")).toEqual([]);
+  });
+
+  test("文字を全部消して確定すると、そのテキストを消す。取り消せば戻る", async () => {
+    await labeled();
+    screen.drag([100, 400], [300, 400]);
+    screen.dblclick(210, 150);
+    screen.write("");
+
+    screen.key("Enter");
+
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "path" })]);
+    letter("Z", { metaKey: true });
+    // 描いた順（重なりの上下）も戻る。
+    expect(drawn()).toEqual([LABEL, expect.objectContaining({ kind: "path" })]);
+  });
+
+  test("変えずに確定したら、取り消しの履歴を増やさない", async () => {
+    await labeled();
+    screen.dblclick(210, 150);
+
+    screen.key("Enter");
+    expect(drawn()).toEqual([LABEL]);
+
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([]);
+    expect(screen.canUndo()).toBe(false);
+  });
+
+  test("打ち直している途中で色や大きさを替えると、そのテキストの色と大きさが変わる", async () => {
+    await labeled();
+    screen.dblclick(210, 150);
+
+    screen.click(screen.$("#color-4")!);
+    screen.click(screen.$("#size-3")!);
+    await screen.settle(() => expect(screen.input().style.color).toBe(BLUE));
+    expect(box().font).toBe(36);
+    screen.key("Enter");
+
+    // 1行目の上端（134.4）はそのままで、文字が大きくなる。
+    expect(drawn()).toEqual([{ ...LABEL, color: BLUE, size: 36, y: 172.2 }]);
+  });
+
+  test("縮めて出している画像でも、置いたときの大きさのまま打ち直せる", async () => {
+    screen = await openEditor(backend);
+    screen.display.zoom = 0.5;
+    await tool("T");
+    screen.press(100, 100);
+    screen.write("メモ");
+    screen.key("Enter");
+    expect(drawn()).toEqual([expect.objectContaining({ text: "メモ", x: 200, size: 48 })]);
+
+    screen.dblclick(105, 100);
+    // 画面では 24px に見える。
+    await screen.settle(() => expect(box().font).toBe(24));
+    screen.write("メモ2");
+    screen.key("Enter");
+
+    expect(drawn()).toEqual([expect.objectContaining({ text: "メモ2", x: 200, size: 48 })]);
+  });
+
+  test("ほかの図形の上のダブルクリックや、送っている最中のダブルクリックでは、打ち直さない", async () => {
+    await labeled();
+    screen.drag([100, 400], [300, 400]);
+    screen.dblclick(200, 400);
+    await screen.idle();
+    expect(screen.hints()).not.toBe(TYPING);
+
+    const sending = deferred<Response>();
+    backend.respond = () => sending.promise;
+    screen.key("Enter");
+    await screen.settle(() => expect(backend.posts).toHaveLength(1));
+    screen.dblclick(210, 150);
+    await screen.idle();
+    expect(screen.hints()).not.toBe(TYPING);
   });
 });
 

@@ -97,6 +97,83 @@ export function moved(shape: Shape, dx: number, dy: number): Shape {
   return { ...shape, x: shape.x + dx, y: shape.y + dy };
 }
 
+// 形を変えるためのつまみ。矢印は根元（end 1）と先（end 2）、囲いは四隅（cx・cy が 0 なら x・y の側、1 なら x + w・y + h の側）。
+// テキストには無い（大きさは、打ち直すときに替える）。
+export type Handle = { kind: "end"; end: 1 | 2 } | { kind: "corner"; cx: 0 | 1; cy: 0 | 1 };
+
+export function handlesOf(shape: Shape): { x: number; y: number; handle: Handle }[] {
+  if (shape.kind === "arrow") {
+    return [
+      { x: shape.x1, y: shape.y1, handle: { kind: "end", end: 1 } },
+      { x: shape.x2, y: shape.y2, handle: { kind: "end", end: 2 } },
+    ];
+  }
+  if (shape.kind === "rect") {
+    return ([0, 1] as const).flatMap((cy) =>
+      ([0, 1] as const).map((cx) => ({ x: shape.x + cx * shape.w, y: shape.y + cy * shape.h, handle: { kind: "corner", cx, cy } as Handle })),
+    );
+  }
+  return [];
+}
+
+// (x, y) にあるつまみ。reach は、つまみの中心からつかめる距離。
+// 小さな図形では、つまみが図形を覆って動かせなくならないよう、図形の大きさの 3 分の 1 までに狭める。
+export function handleAt(shape: Shape, x: number, y: number, reach: number): Handle | null {
+  const extent =
+    shape.kind === "arrow"
+      ? Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1)
+      : shape.kind === "rect"
+        ? Math.min(Math.abs(shape.w), Math.abs(shape.h))
+        : 0;
+  const radius = Math.min(reach, extent / 3);
+  let best: Handle | null = null;
+  let nearest = radius;
+  for (const point of handlesOf(shape)) {
+    const distance = Math.hypot(x - point.x, y - point.y);
+    if (distance <= nearest) {
+      best = point.handle;
+      nearest = distance;
+    }
+  }
+  return best;
+}
+
+// つまみを dx・dy だけ動かしたもの。矢印はその端だけが、囲いはその角だけが動き、向かいの端や角はそのまま。
+export function reshaped(shape: Shape, handle: Handle, dx: number, dy: number): Shape {
+  if (shape.kind === "arrow" && handle.kind === "end") {
+    return handle.end === 1 ? { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy } : { ...shape, x2: shape.x2 + dx, y2: shape.y2 + dy };
+  }
+  if (shape.kind === "rect" && handle.kind === "corner") {
+    const x = handle.cx ? shape.x : shape.x + dx;
+    const y = handle.cy ? shape.y : shape.y + dy;
+    return { ...shape, x, y, w: handle.cx ? shape.w + dx : shape.w - dx, h: handle.cy ? shape.h + dy : shape.h - dy };
+  }
+  return shape;
+}
+
+// 囲いの角が、見た目で左上か右下（\ の向き）にあるか。カーソルの向きを決める。
+export function backslash(shape: Shape, handle: Handle) {
+  if (shape.kind !== "rect" || handle.kind !== "corner") return false;
+  const left = (handle.cx === 0) === shape.w >= 0;
+  const top = (handle.cy === 0) === shape.h >= 0;
+  return left === top;
+}
+
+// つまみを描く。r は画像のピクセルでの半径。
+export function drawHandles(ctx: CanvasRenderingContext2D, shape: Shape, r: number) {
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.6)";
+  ctx.lineWidth = r * 0.35;
+  for (const { x, y } of handlesOf(shape)) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // (x, y) が図形の上にあるか。slack は、線のまわりに足すつかみしろ。
 // 囲いは枠の線だけをつかめる（中は、囲んだ先にある図形や、新しく描きはじめる場所として空けておく）。
 export function hits(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y: number, slack: number) {
