@@ -6,9 +6,9 @@ const (
 	appName = "MiniLauncher"
 	appID   = "local.minilauncher"
 
-	defaultHotkeyLauncher  = "Option+Space"
-	defaultHotkeyClipboard = "Ctrl+Option+V"
-	defaultHotkeyShot      = "Ctrl+Option+S"
+	defaultHotkeyLauncher  = "Ctrl+Space"
+	defaultHotkeyClipboard = "Shift+Cmd+V"
+	defaultHotkeyShot      = "Shift+Cmd+S"
 
 	defaultHistoryMax  = 200
 	defaultHistoryDays = 0

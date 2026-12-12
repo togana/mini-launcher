@@ -8,7 +8,7 @@
 - `settings-count`: 「履歴に残す件数」を ←→ で変える（50 / 100 / 200 / 500 / 1,000）。`settings.json` の `clipboard.maxEntries` に入る。
 - `settings-days`: 「履歴を残す期間」を ←→ で変える（1〜180 日、1 年、無期限）。`clipboard.keepDays` に入る（0 が無期限）。
 - `settings-confirm`: 件数を減らす・期間を短くすることで消える履歴があると、消える件数を出して確認を待つ。↵（または「消して変更」）で確定し、esc で取り消す。
-- `settings-reset`: ⌫ で、その項目を既定値（200 件・無期限・⌥Space・⌃⌥V）に戻す。
+- `settings-reset`: ⌫ で、その項目を既定値（200 件・無期限・⌃Space・⇧⌘V）に戻す。
 - `settings-shortcut`: ↵ のあとに押したキーを、グローバルショートカットとして記録する（サーバー版では登録できない）。
 - `settings-usage`: 下の端に、履歴の件数・大きさと、保存先が出る。
 
@@ -27,8 +27,8 @@ Preconditions:
 - 検証用の `settings.json` が、まだない（既定値）か、自分で変えた値だけになっている。
 
 - **⌘, で開く。** `$V ab press Meta+Comma` と `$V ab wait 600` を実行する。`$V ab snapshot` に `listbox "設定項目"` があり、次の4行が並んでいる。
-  - `option "ランチャーを開く ⌥ Space" [selected]`
-  - 「クリップボード履歴を開く ⌃ ⌥ V」
+  - `option "ランチャーを開く ⌃ Space" [selected]`
+  - 「クリップボード履歴を開く ⇧ ⌘ V」
   - 「履歴に残す件数 減らす 200 件 増やす」
   - 「履歴を残す期間 減らす 無期限 増やす」
 
