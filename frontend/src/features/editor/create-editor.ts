@@ -79,6 +79,8 @@ export function createEditor() {
   let drag: Drag | null = null;
   let frame = 0;
   let openSeq = 0;
+  // Go に閉じてもらった（閉じてもらう途中の）画像の番号。
+  let closedToken = -1;
   let busy = false;
   // 送っている最中のコピー。閉じるか次の画像が来るかして手放したら null に戻す。
   let sending: AbortController | null = null;
@@ -276,8 +278,9 @@ export function createEditor() {
   // （そうしないと、次に開いた瞬間に前の画像が一瞬見える）。
   async function close() {
     const current = shot();
-    if (!current) return;
+    if (!current) return closeUnseen();
     openSeq++;
+    closedToken = current.token;
     // 閉じたあとでクリップボードが変わらないように、送っている最中のコピーはやめる。
     sending?.abort();
     release();
@@ -289,6 +292,17 @@ export function createEditor() {
     clearFlash();
     flush();
     await painted();
+    api.editorClose(current.token).catch(console.error);
+  }
+
+  // 画像を受け取れていないのに、ウィンドウが出ているとき（Go は、画面の知らせがなくても少し待つと出す）。
+  // Go がいま出している画像を聞いて、それを閉じてもらう。
+  async function closeUnseen() {
+    const seq = openSeq;
+    const current = await api.editorShot().catch(console.error);
+    // 聞いている間に画像が届いていたら、それは閉じない。
+    if (!current || seq !== openSeq || current.token === closedToken) return;
+    closedToken = current.token;
     api.editorClose(current.token).catch(console.error);
   }
 
@@ -346,18 +360,25 @@ export function createEditor() {
   }
 
   function keydown(event: KeyboardEvent) {
-    if (!shot()) return;
+    const command = event.metaKey && !event.ctrlKey && !event.altKey;
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+    if (!shot()) {
+      // 画像を受け取れていなくても、esc では閉じられるようにする。
+      if (plain && event.key === "Escape") {
+        event.preventDefault();
+        close();
+      }
+      return;
+    }
     if (editing()) {
       textKeydown(event);
       return;
     }
-    const command = event.metaKey && !event.ctrlKey && !event.altKey;
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
     const picked = TOOLS.find((t) => "Key" + t.key === event.code);
     const digit = /^Digit[1-9]$/.test(event.code) ? Number(event.code.slice(5)) - 1 : -1;
     if (command && event.code === "KeyC") copy();
     else if (command && event.code === "KeyZ") event.shiftKey ? redo() : undo();
-    else if (plain && event.key === "Enter") {
+    else if (plain && !event.shiftKey && event.key === "Enter") {
       if (!event.repeat) copy();
     } else if (plain && event.key === "Escape") draft || drag ? cancelDraft() : close();
     else if (plain && (event.key === "Backspace" || event.key === "Delete")) undo();

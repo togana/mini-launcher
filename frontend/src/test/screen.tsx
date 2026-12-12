@@ -88,11 +88,14 @@ export type Screen = Awaited<ReturnType<typeof openScreen>>;
 
 // 注釈の画面（?window=editor のウィンドウ）を開く。shot を渡すと、Go が「いま出すべき画像」としてそれを返し、
 // 画面が描き終えたと知らせてくるまで待つ。null なら、Go の返事には触れず、画面がイベントを待ち始めるまで待つ。
+// Go と同じく、「いま出すべき画像」は、その番号で EditorClose が呼ばれたらなくなり、screen.shot で替わる。
 //
 // happy-dom は canvas に描けず、要素の大きさも持たないので、canvas は描く命令を覚える代わり（canvas.ts）にして、
 // 画面上の位置と倍率（display）はここで決める。press などの座標は、画面に出ている canvas の左上からの px。
 export async function openEditor(backend: Backend, shot: EditorShot | null = SHOT) {
-  if (shot) backend.handlers.EditorShot = () => shot;
+  let showing = shot;
+  const closed = (token: number) => backend.argsOf("EditorClose").some(([t]) => t === token);
+  if (shot) backend.handlers.EditorShot = () => (showing && !closed(showing.token) ? showing : null);
   const papers = fakeCanvas();
   document.body.innerHTML = '<div id="root"></div>';
   const dispose = render(() => <Editor />, document.getElementById("root")!);
@@ -169,7 +172,10 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
       input.dispatchEvent(new Event("input", { bubbles: true }));
     },
     // Go が次の画像を出すときと同じ。
-    shot: (next: EditorShot) => backend.emit("shot", next),
+    shot(next: EditorShot) {
+      showing = next;
+      backend.emit("shot", next);
+    },
   };
 
   await vi.waitFor(() => {

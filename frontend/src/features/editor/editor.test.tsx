@@ -71,11 +71,11 @@ describe("開く", () => {
     expect(calls("EditorClose")).toEqual([]);
   });
 
-  test("出すべき画像がないあいだは、キーもマウスも効かない", async () => {
+  test("出すべき画像がないあいだは、esc のほかのキーもマウスも効かない", async () => {
     screen = await openEditor(backend, null);
     expect(calls("EditorShot")).toEqual([[]]);
 
-    const events = [screen.key("Enter"), screen.key("Escape"), letter("C", { metaKey: true }), letter("R"), digit(2), menuCopy()];
+    const events = [screen.key("Enter"), screen.key("Backspace"), letter("C", { metaKey: true }), letter("R"), digit(2), menuCopy()];
     letter("T");
     await screen.idle();
     screen.press(100, 100);
@@ -546,6 +546,23 @@ describe("テキスト", () => {
       ["  1行目", 200, 159.6],
       ["2 行目", 200, 190.8],
     ]);
+  });
+
+  test("確定した直後に ⇧↵ を押しても、コピーして閉じたりしない", async () => {
+    screen = await openEditor(backend);
+    await tool("T");
+    screen.press(200, 150);
+    screen.write("メモ");
+    screen.key("Enter");
+    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+
+    const event = screen.key("Enter", { shiftKey: true });
+    await screen.idle();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(backend.posts).toEqual([]);
+    expect(calls("EditorClose")).toEqual([]);
+    expect(drawn()).toHaveLength(1);
   });
 
   test("⇧↵ は改行のために残し、確定しない", async () => {
@@ -1245,11 +1262,12 @@ describe("コピー", () => {
     expect(screen.output()!.drawn).toHaveLength(1);
   });
 
-  test("押しっぱなしの ↵ と、修飾キーつきの ↵・C ではコピーしない", async () => {
+  test("押しっぱなしの ↵ と、⇧ などの修飾キーつきの ↵・C ではコピーしない", async () => {
     await annotate();
 
     const repeated = screen.key("Enter", { repeat: true });
     const events = [
+      screen.key("Enter", { shiftKey: true }),
       screen.key("Enter", { metaKey: true }),
       screen.key("Enter", { shiftKey: false, ctrlKey: true }),
       screen.key("Enter", { altKey: true }),
@@ -1541,6 +1559,87 @@ describe("閉じる", () => {
     expect(backend.posts).toEqual([]);
   });
 
+  // Go は、画面から描き終えたという知らせがなくても、少し待つとウィンドウを出す。
+  // 画面が画像を受け取りそこねていても、そのウィンドウを閉じられるようにする。
+  test.each(Object.keys(closers))("画像を受け取れていない画面でも、%s で、Go がいま出している画像を閉じてもらう", async (name) => {
+    screen = await openEditor(backend, null);
+    backend.forget();
+    backend.handlers.EditorShot = () => ({ ...SHOT, token: 5 });
+
+    closers[name]();
+
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[5]]));
+    expect(calls("EditorShot")).toEqual([[]]);
+    expect(calls("EditorReady")).toEqual([]);
+    expect(src()).toBeNull();
+  });
+
+  test("画像を受け取れていない画面で esc を続けて押しても、EditorClose は 1 回だけ", async () => {
+    screen = await openEditor(backend, null);
+    backend.handlers.EditorShot = () => ({ ...SHOT, token: 5 });
+
+    screen.key("Escape");
+    screen.key("Escape");
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[5]]));
+    screen.key("Escape");
+    await screen.idle();
+
+    expect(calls("EditorClose")).toEqual([[5]]);
+  });
+
+  test("画像を受け取れていなくて、Go も何も出していなければ、esc では何もしない", async () => {
+    screen = await openEditor(backend, null);
+
+    expect(screen.key("Escape").defaultPrevented).toBe(true);
+    const others = [screen.key("Escape", { metaKey: true }), screen.key("Escape", { ctrlKey: true }), screen.key("Escape", { altKey: true })];
+    await screen.idle();
+
+    expect(others.map((e) => e.defaultPrevented)).toEqual([false, false, false]);
+    expect(calls("EditorShot")).toEqual([[], []]);
+    expect(calls("EditorClose")).toEqual([]);
+  });
+
+  test("Go にいま出している画像を聞いているあいだに画像が届いたら、その画像は閉じない", async () => {
+    screen = await openEditor(backend, null);
+    const asking = deferred<EditorShot | null>();
+    backend.handlers.EditorShot = () => asking.promise;
+
+    screen.key("Escape");
+    screen.shot(NEXT);
+    await screen.settle(() => expect(calls("EditorReady")).toEqual([[2]]));
+    asking.resolve(NEXT);
+    await screen.idle();
+
+    expect(calls("EditorClose")).toEqual([]);
+    expect(src()).toBe(NEXT.url);
+  });
+
+  test("Go にいま出している画像を聞けなかったら、何もしない", async () => {
+    const errors = quiet();
+    screen = await openEditor(backend, null);
+    backend.handlers.EditorShot = () => {
+      throw new Error("壊れた");
+    };
+
+    screen.key("Escape");
+    await screen.idle();
+
+    expect(calls("EditorClose")).toEqual([]);
+    expect(errors).toHaveBeenCalled();
+  });
+
+  test("閉じている途中にもう一度 esc を押しても、EditorClose は 1 回だけ", async () => {
+    screen = await openEditor(backend);
+
+    screen.key("Escape");
+    screen.key("Escape");
+    backend.emit("editor-close", undefined);
+
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+    await screen.idle();
+    expect(calls("EditorClose")).toEqual([[1]]);
+  });
+
   test("文字を打っている途中に Go から「閉じる」が届いたら、打ちかけを捨てて閉じる", async () => {
     screen = await openEditor(backend);
     await tool("T");
@@ -1556,16 +1655,18 @@ describe("閉じる", () => {
   });
 
   test("閉じたあとは、キーも Go からの「閉じる」も効かない。EditorClose は 1 回だけ", async () => {
+    // 閉じたあとの esc と「閉じる」は Go にいま出している画像を聞くが、Go はもう何も出していない。
     screen = await openEditor(backend);
     screen.key("Escape");
     await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
 
-    const events = [screen.key("Escape"), screen.key("Enter"), letter("C", { metaKey: true }), menuCopy()];
+    const events = [screen.key("Enter"), letter("C", { metaKey: true }), menuCopy()];
+    screen.key("Escape");
     backend.emit("editor-close", undefined);
     screen.drag([10, 10], [200, 200]);
     await screen.idle();
 
-    expect(events.map((e) => e.defaultPrevented)).toEqual([false, false, false, false]);
+    expect(events.map((e) => e.defaultPrevented)).toEqual([false, false, false]);
     expect(calls("EditorClose")).toEqual([[1]]);
     expect(backend.posts).toEqual([]);
     expect(screen.canUndo()).toBe(false);
