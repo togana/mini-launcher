@@ -21,6 +21,9 @@ const DRAWN = "↵コピーして閉じる⌘Z取り消すesc閉じる";
 const TYPING = "↵確定⇧↵改行esc入力をやめる";
 // つかめる図形の上にマウスがあるとき。
 const OVER = "↵コピーして閉じる⌘Z取り消すドラッグ動かすesc閉じる";
+// 図形を選んでいるとき（マウスは図形の外）と、選んだ図形の上にマウスがあるとき。
+const SELECTED = "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる";
+const SELECTED_OVER = "↵コピーして閉じる1〜6色を変える⌫消すドラッグ動かすesc選ぶのをやめる";
 
 const letter = (name: string, init: KeyboardEventInit = {}) => screen.key(name.toLowerCase(), { code: "Key" + name, ...init });
 const digit = (n: number, init: KeyboardEventInit = {}) => screen.key(String(n), { code: "Digit" + n, ...init });
@@ -1070,7 +1073,8 @@ describe("動かす", () => {
     screen.drag([100, 150], [120, 150]);
 
     expect(drawn()).toEqual([{ ...RECT, x: 120 }, expect.objectContaining({ kind: "text", text: "メモ", x: 400 })]);
-    await screen.settle(() => expect(screen.hints()).toBe(OVER));
+    // 動かした図形は、選んだままになる。
+    await screen.settle(() => expect(screen.hints()).toBe(SELECTED_OVER));
     expect(hidden("#text-input")).toBe(true);
   });
 
@@ -1399,6 +1403,188 @@ describe("テキストを打ち直す", () => {
     screen.dblclick(210, 150);
     await screen.idle();
     expect(screen.hints()).not.toBe(TYPING);
+  });
+});
+
+describe("選んで色や太さを替える", () => {
+  const RECT = { kind: "rect", x: 100, y: 100, w: 200, h: 100, color: RED, width: 5 };
+  const boxed = async () => {
+    screen = await openEditor(backend);
+    await tool("R");
+    screen.drag([100, 100], [300, 200]);
+    expect(drawn()).toEqual([RECT]);
+  };
+  const click = (x: number, y: number) => {
+    screen.press(x, y);
+    screen.release(x, y);
+  };
+
+  test("置いた図形をクリックすると選ばれ、色のボタンでその図形の色が替わる。替えたことも取り消せる", async () => {
+    await boxed();
+
+    click(100, 150);
+    screen.moveTo(500, 500);
+    await screen.settle(() => expect(screen.hints()).toBe(SELECTED));
+
+    await pick("#color-4");
+    expect(drawn()).toEqual([{ ...RECT, color: BLUE }]);
+    // 次に描くものの色も替わる。
+    expect(screen.picked().color).toBe("青");
+    // 選んだままなので、続けて替えられる。
+    await pick("#color-2");
+    expect(drawn()).toEqual([{ ...RECT, color: YELLOW }]);
+
+    screen.key("Escape");
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([{ ...RECT, color: BLUE }]);
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([RECT]);
+  });
+
+  test("1〜6 のキーでも、選んだ図形の色が替わる。矢印も同じ", async () => {
+    screen = await openEditor(backend);
+    screen.drag([100, 300], [300, 300]);
+
+    click(200, 300);
+    digit(4);
+
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "path", color: BLUE })]);
+  });
+
+  test("太さのボタンで、選んだ矢印や囲いの太さ、テキストの大きさが替わる。画面で見える太さで決まる", async () => {
+    screen = await openEditor(backend);
+    screen.display.zoom = 0.5;
+    await tool("R");
+    screen.drag([100, 100], [200, 150]);
+    const box = { kind: "rect", x: 200, y: 200, w: 200, h: 100, color: RED, width: 10 };
+    expect(drawn()).toEqual([box]);
+
+    click(100, 125);
+    await pick("#size-3");
+    expect(drawn()).toEqual([{ ...box, width: 16 }]);
+
+    await tool("T");
+    screen.press(300, 50);
+    screen.release(300, 50);
+    screen.write("メモ");
+    screen.key("Enter");
+    await tool("A");
+    click(305, 50);
+    await pick("#size-1");
+    expect(drawn()[1]).toMatchObject({ kind: "text", text: "メモ", size: 32 });
+  });
+
+  test("同じ色を選び直しただけなら、取り消しの履歴を増やさない", async () => {
+    await boxed();
+    click(100, 150);
+
+    digit(1);
+    screen.key("Escape");
+    letter("Z", { metaKey: true });
+
+    expect(drawn()).toEqual([]);
+  });
+
+  test("⌫ と Delete で、選んだ図形を消す。取り消せば、元の重なりの順で戻る", async () => {
+    await boxed();
+    screen.drag([400, 400], [500, 500]);
+    const second = { ...RECT, x: 400, y: 400, w: 100, h: 100 };
+
+    click(100, 150);
+    expect(screen.key("Backspace").defaultPrevented).toBe(true);
+    expect(drawn()).toEqual([second]);
+    // 消したら、選んでいるものはなくなる。⌫ はふたたび取り消しになる。
+    await screen.settle(() => expect(screen.hints()).toBe(OVER));
+    screen.key("Backspace");
+    expect(drawn()).toEqual([RECT, second]);
+
+    click(400, 450);
+    screen.key("Delete");
+    expect(drawn()).toEqual([RECT]);
+  });
+
+  test("esc は選ぶのをやめるだけで、閉じない。もう一度押すと閉じる", async () => {
+    await boxed();
+    click(100, 150);
+
+    expect(screen.key("Escape").defaultPrevented).toBe(true);
+    // マウスは図形の上に残っているので、動かせる案内は出たまま。
+    await screen.settle(() => expect(screen.hints()).toBe(OVER));
+    expect(calls("EditorClose")).toEqual([]);
+    digit(4);
+    expect(drawn()).toEqual([RECT]);
+
+    screen.key("Escape");
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+  });
+
+  test("図形のない所を押すと、選ぶのをやめて、そこから新しく描く", async () => {
+    await boxed();
+    click(100, 150);
+
+    screen.drag([400, 400], [500, 450]);
+    digit(4);
+
+    expect(drawn()).toEqual([RECT, { ...RECT, x: 400, y: 400, w: 100, h: 50 }]);
+    await screen.settle(() => expect(screen.picked().color).toBe("青"));
+  });
+
+  test("動かしたり形を変えたりした図形は、そのまま選ばれる", async () => {
+    await boxed();
+
+    screen.drag([300, 200], [350, 250]);
+    digit(4);
+
+    expect(drawn()).toEqual([{ ...RECT, w: 250, h: 150, color: BLUE }]);
+  });
+
+  test("描いたばかりの図形は選ばない。色を替えても、描いたものは変わらない", async () => {
+    await boxed();
+
+    digit(4);
+
+    expect(drawn()).toEqual([RECT]);
+    expect(screen.hints()).toBe(DRAWN);
+  });
+
+  test("取り消すと、選ぶのをやめる", async () => {
+    await boxed();
+    screen.drag([400, 400], [500, 500]);
+    click(100, 150);
+
+    letter("Z", { metaKey: true });
+    digit(4);
+
+    expect(drawn()).toEqual([RECT]);
+  });
+
+  test("テキストも選んで色を替えられる。テキストの道具でのクリックは、選ばずに打ち直す", async () => {
+    screen = await openEditor(backend);
+    await tool("T");
+    screen.press(200, 150);
+    screen.release(200, 150);
+    screen.write("メモ");
+    screen.key("Enter");
+    await tool("A");
+
+    click(210, 150);
+    digit(4);
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "text", text: "メモ", color: BLUE })]);
+
+    await tool("T");
+    click(210, 150);
+    await screen.settle(() => expect(screen.hints()).toBe(TYPING));
+  });
+
+  test("選んだ図形は、選んだ印なしでコピーされる", async () => {
+    await boxed();
+    click(100, 150);
+    digit(4);
+
+    screen.key("Enter");
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+
+    expect(round(screen.output()!.drawn.slice(1))).toEqual([{ ...RECT, color: BLUE }]);
   });
 });
 

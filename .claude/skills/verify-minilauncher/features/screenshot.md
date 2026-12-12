@@ -10,7 +10,8 @@
 - `shot-move`: 置いた図形の上でドラッグすると、その図形が動く（どの道具でも。囲いは枠の線だけをつかめる）。途中の esc で元に戻る。
 - `shot-reshape`: 図形の上にマウスを置くと、矢印の両端と囲いの四隅に白い丸（つまみ）が出る。つまみのドラッグで、矢印はその端だけ、囲いはその角だけが動く。
 - `shot-retype`: 置いたテキストをダブルクリック（テキストの道具ならクリック）すると、入力欄に戻って全文が選ばれた状態になる。打ち直している間の色・大きさのボタンは、そのテキストに効く。esc で元の文字に戻り、全部消して確定するとテキストが消える。
-- `shot-undo`: ⌘Z・⌫ で取り消し、⇧⌘Z でやり直し。テキストの入力中の esc は、その入力だけをやめる。
+- `shot-select`: 置いた図形をクリックすると選ばれる（矢印・囲いはつまみが出たまま、テキストは点線で囲む）。色・太さのボタンと 1〜6 が、その図形にも効く。⌫・Delete で消す。esc か図形のない所を押すと選ぶのをやめる。
+- `shot-undo`: ⌘Z・⌫ で取り消し（図形を選んでいないとき）、⇧⌘Z でやり直し。テキストの入力中の esc は、その入力だけをやめる。
 - `shot-copy`: ↵（または ⌘C、「コピー」ボタン）で、元の解像度の画像に注釈を焼き込んでクリップボードに入れ、画面を空にして閉じる。
 - `shot-capture`: 範囲を選んで撮る（未確認。サーバー版では動かせない）。
 
@@ -40,6 +41,7 @@ Preconditions:
 - **図形を動かす。** `$V ab mouse move 442 272`（矢印の上）で `#canvas` の `cursor` が `move`、`#hints` に「ドラッグ 動かす」が出る。そのまま `mouse down`、`mouse move 472 252`、`mouse move 502 232`、`mouse up` で矢印が画像の 120,-80 ピクセル（画面の 60,-40）動く。囲いは枠の線（104,180）をつかむ。囲いの中（240,180）では `cursor` が `crosshair` のままで、押すと新しく描きはじめる。押しただけ（動かさない）では取り消しの履歴は増えない。動かしている途中で `$V ab press Escape` を押すと元の場所に戻り、画面は閉じない。画像の外まで引っぱっても、図形は端に残る。
 - **つまみで形を変える。** 矢印の先（385,215）に `mouse move` すると、`#canvas` の `cursor` が `grab`、`#hints` に「ドラッグ 端を動かす」。`mouse down`、`mouse move 340 230`、`mouse move 300 250`、`mouse up` で先だけが動く（赤の範囲が左下へ広がり、根元の 969,533 付近は変わらない）。囲いの右下（380,206）では `nwse-resize` と「ドラッグ 大きさを変える」、右上では `nesw-resize`。右下を 420,250 へ引くと、青の範囲の右下が 812,376 になる。つまみの白い丸は画面の canvas にだけ描かれ、コピーした画像には入らない。
 - **テキストを打ち直す。** `agent-browser` の `mouse` ではダブルクリックにならないので、テキストを `#canvas` の真ん中（336,264）までドラッグしてから `$V ab dblclick '#canvas'` を使う。`#text-input` の `value` が置いた文字、`selectionStart/End` が全体、色と `font-size` が置いたときのもの。置いてあった文字は canvas から消える（入力欄に出ている）。`keyboard type` で打ち替え、`$V ab click '#color-4'`、`$V ab click '#size-3'` のあと ↵ で、青・36px で入る。⌘Z で元の文字に戻る。
+- **選んで色を替える。** 矢印の軸を `mouse down`・`mouse up` でクリックすると、`#hints` が「↵ コピーして閉じる 1〜6 色を変える ⌫ 消す … esc 選ぶのをやめる」になる。`$V ab press 4` で矢印が青になる（`getImageData` で赤が消え、青が増える）。`$V ab click '#size-3'` で太くなる。`$V ab press Escape` で選ぶのをやめ、画面は閉じない。⌫ で選んだ図形だけが消え、⌘Z で戻る。
 - **取り消しとやり直し。** `$V ab press Meta+z` で `#redo` が押せるようになる（`disabled` が外れる）。`$V ab press Meta+Shift+z` で戻る。
 - **↵ でコピーする。** `$V shot shot-copy-before`、`$V ab press Enter`、`$V ab wait 800`。
 - **画面の外を確かめる。** `osascript -e 'clipboard info'` の先頭が `«class PNGf»` で、大きさが入れたときと変わっている。クリップボードの PNG をファイルに書き出して（`osascript` の `write (the clipboard as «class PNGf»)`）、1280×800 で注釈が入っていることを目で見る。`$V history` の先頭が `{"kind": "image", "app": "MiniLauncher", …}`。`#frame` が `display: none`、`/plugin/screenshot/image/1` が `404` になっている。`$V shot shot-copy-after` と `$V evidence shot-copy`。

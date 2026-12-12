@@ -174,6 +174,26 @@ export function drawHandles(ctx: CanvasRenderingContext2D, shape: Shape, r: numb
   ctx.restore();
 }
 
+// 選んでいる図形の印。矢印と囲いはつまみ、テキストは文字のまわりの点線。r は画像のピクセルでのつまみの半径。
+export function drawSelection(ctx: CanvasRenderingContext2D, shape: Shape, r: number) {
+  if (shape.kind !== "text") return drawHandles(ctx, shape, r);
+  const pad = r;
+  const width = textWidth(ctx, shape.text, shape.size) + pad * 2;
+  const height = shape.text.split("\n").length * shape.size * LINE_HEIGHT + pad * 2;
+  ctx.save();
+  ctx.lineWidth = r * 0.35;
+  // 白と黒の点線を重ねて、どんな背景でも見えるようにする。
+  ctx.setLineDash([r, r]);
+  for (const [color, offset] of [["#ffffff", 0], ["rgba(0, 0, 0, 0.6)", r]] as const) {
+    ctx.strokeStyle = color;
+    ctx.lineDashOffset = offset;
+    ctx.beginPath();
+    ctx.rect(shape.x - pad, shape.y - pad, width, height);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // (x, y) が図形の上にあるか。slack は、線のまわりに足すつかみしろ。
 // 囲いは枠の線だけをつかめる（中は、囲んだ先にある図形や、新しく描きはじめる場所として空けておく）。
 export function hits(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y: number, slack: number) {
