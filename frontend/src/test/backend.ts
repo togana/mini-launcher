@@ -4,6 +4,7 @@ import type { EditorShot, Item, OptionResult, PreviewContent, SettingsView, View
 // Go 側の代わり。@wailsio/runtime の Call.ByName と Events.On が、これを呼ぶ。
 // 画面が Go に何を頼んだか（calls）を残し、返事（handlers）と Go からのイベント（emit）を差し替えられる。
 // 画面が fetch で送るもの（注釈を入れた画像）は、posts に残り、返事は respond で差し替えられる。
+// 送っている途中で画面がやめたものは、aborted にも残る。
 type Handlers = {
   Views: () => View[] | Promise<View[]>;
   Search: (view: string, query: string) => Item[] | null | Promise<Item[] | null>;
@@ -96,21 +97,33 @@ export function createBackend() {
     EditorClose: () => {},
   };
   const posts: Post[] = [];
+  const aborted: Post[] = [];
 
   const backend = {
     calls,
     handlers,
     posts,
+    aborted,
     // fetch への返事。Go は、画像をクリップボードに入れられたら 204 を、だめなら理由の文を返す。
     respond: (post: Post): Response | Promise<Response> =>
       post.method === "POST" && post.url === "/plugin/screenshot/copy"
         ? new Response(null, { status: 204 })
         : new Response("not found\n", { status: 404 }),
     // fetch の代わり。
-    fetch(url: unknown, init: { method?: string; body?: unknown } = {}) {
+    // 本物と同じく、やめる合図（signal）がもう出ていれば送らず、送っている途中で出たらそこで失敗にする。
+    fetch(url: unknown, init: { method?: string; body?: unknown; signal?: AbortSignal | null } = {}) {
+      const stopped = () => new DOMException("The operation was aborted.", "AbortError");
+      const { signal } = init;
+      if (signal?.aborted) return Promise.reject(stopped());
       const post = { url: String(url), method: init.method ?? "GET", body: init.body };
       posts.push(post);
-      return new Promise<Response>((resolve) => resolve(backend.respond(post)));
+      return new Promise<Response>((resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          aborted.push(post);
+          reject(stopped());
+        });
+        resolve(backend.respond(post));
+      });
     },
     // Call.ByName の代わり。"main.Service.Search" のような名前で呼ばれる。
     call(name: string, ...args: unknown[]) {

@@ -1374,6 +1374,119 @@ describe("コピー", () => {
     expect(calls("EditorClose")).toEqual([]);
   });
 
+  test("コピーの失敗の理由が出ていても、次の画像が届いたら消す", async () => {
+    screen = await openEditor(backend);
+    backend.respond = () => new Response("だめ", { status: 500 });
+    screen.key("Enter");
+    await screen.settle(() => expect(screen.hints()).toBe("だめ"));
+
+    screen.shot(NEXT);
+
+    await screen.settle(() => expect(calls("EditorReady")).toEqual([[1], [2]]));
+    expect(screen.hints()).toBe(PLAIN);
+  });
+
+  test("送っている最中に閉じたら、送るのをやめる。そのあとの画像は、ふつうにコピーできる", async () => {
+    const sending = deferred<Response>();
+    backend.respond = () => sending.promise;
+    await annotate();
+    screen.key("Enter");
+    await screen.settle(() => expect(backend.posts).toHaveLength(1));
+
+    screen.key("Escape");
+
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+    expect(backend.aborted).toEqual([backend.posts[0]]);
+
+    backend.respond = ok;
+    screen.shot(NEXT);
+    await screen.settle(() => expect(calls("EditorReady")).toEqual([[1], [2]]));
+    screen.key("Enter");
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1], [2]]));
+    expect(backend.posts).toHaveLength(2);
+    expect(backend.aborted).toHaveLength(1);
+  });
+
+  test("送る画像を作っている最中に閉じたら、送らない", async () => {
+    let finish = () => {};
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => {
+      finish = () => done(new Blob(["png"], { type: "image/png" }));
+    });
+    await annotate();
+    screen.key("Enter");
+
+    screen.key("Escape");
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+    finish();
+    await screen.idle();
+
+    expect(backend.posts).toEqual([]);
+    expect(screen.hints()).toBe(PLAIN);
+    expect(calls("EditorClose")).toEqual([[1]]);
+  });
+
+  test("閉じたあとに送信の失敗が返ってきても、理由を出さない。次の画像にも出ない", async () => {
+    const sending = deferred<Response>();
+    backend.respond = () => sending.promise;
+    await annotate();
+    screen.key("Enter");
+    await screen.settle(() => expect(backend.posts).toHaveLength(1));
+    backend.emit("editor-close", undefined);
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+
+    sending.resolve(new Response("だめ", { status: 500 }));
+    await screen.idle();
+    expect(screen.hints()).toBe(PLAIN);
+
+    backend.respond = ok;
+    screen.shot(NEXT);
+    await screen.settle(() => expect(calls("EditorReady")).toEqual([[1], [2]]));
+    expect(screen.hints()).toBe(PLAIN);
+    expect(calls("EditorClose")).toEqual([[1]]);
+  });
+
+  test("次の画像が届いても、前の画像の送信はやめない。その結果は、失敗でも、いまの画像には出さない", async () => {
+    const sending = deferred<Response>();
+    backend.respond = () => sending.promise;
+    await annotate();
+    screen.key("Enter");
+    await screen.settle(() => expect(backend.posts).toHaveLength(1));
+
+    screen.shot(NEXT);
+    await screen.settle(() => expect(calls("EditorReady")).toEqual([[1], [2]]));
+    expect(backend.aborted).toEqual([]);
+    sending.resolve(new Response("だめ", { status: 500 }));
+    await screen.idle();
+
+    expect(screen.hints()).toBe(PLAIN);
+    expect(src()).toBe(NEXT.url);
+    expect(calls("EditorClose")).toEqual([]);
+  });
+
+  test("前の画像の送信が終わっても、いまの画像を送っている最中は、重ねて送らない", async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    backend.respond = () => (backend.posts.length === 1 ? first.promise : second.promise);
+    await annotate();
+    screen.key("Enter");
+    await screen.settle(() => expect(backend.posts).toHaveLength(1));
+    screen.shot(NEXT);
+    await screen.settle(() => expect(calls("EditorReady")).toEqual([[1], [2]]));
+    screen.key("Enter");
+    await screen.settle(() => expect(backend.posts).toHaveLength(2));
+
+    first.resolve(ok());
+    await screen.idle();
+    screen.key("Enter");
+    await screen.idle();
+
+    expect(backend.posts).toHaveLength(2);
+    expect(calls("EditorClose")).toEqual([]);
+
+    second.resolve(ok());
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[2]]));
+  });
+
   test("送っている最中に次の画像が届いたら、送り終えても閉じない", async () => {
     const sending = deferred<Response>();
     backend.respond = () => sending.promise;

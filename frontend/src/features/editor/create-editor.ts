@@ -80,6 +80,8 @@ export function createEditor() {
   let frame = 0;
   let openSeq = 0;
   let busy = false;
+  // 送っている最中のコピー。閉じるか次の画像が来るかして手放したら null に戻す。
+  let sending: AbortController | null = null;
   let flashTimer = 0;
 
   // 入力中の文字の、画面上の大きさ（px）。
@@ -89,6 +91,17 @@ export function createEditor() {
     setFlashText(message);
     clearTimeout(flashTimer);
     flashTimer = window.setTimeout(() => setFlashText(""), 4000);
+  }
+
+  function clearFlash() {
+    clearTimeout(flashTimer);
+    setFlashText("");
+  }
+
+  // 送っている最中のコピーを手放す。あとで結果が返ってきても、もう何もしない。
+  function release() {
+    sending = null;
+    busy = false;
   }
 
   function redraw() {
@@ -265,13 +278,15 @@ export function createEditor() {
     const current = shot();
     if (!current) return;
     openSeq++;
+    // 閉じたあとでクリップボードが変わらないように、送っている最中のコピーはやめる。
+    sending?.abort();
+    release();
     setEditing(null);
     setShot(null);
     setOver(false);
     reset();
     image.removeAttribute("src");
-    clearTimeout(flashTimer);
-    setFlashText("");
+    clearFlash();
     flush();
     await painted();
     api.editorClose(current.token).catch(console.error);
@@ -279,7 +294,9 @@ export function createEditor() {
 
   async function open(next: EditorShot) {
     const seq = ++openSeq;
-    busy = false;
+    // 前の画像のコピーは、送り終えるまで続けさせる。その結果（失敗の理由も）は、この画像には出さない。
+    release();
+    clearFlash();
     setEditing(null);
     setShot(next);
     setOver(false);
@@ -297,6 +314,8 @@ export function createEditor() {
     if (!current || busy) return;
     commitText();
     busy = true;
+    const mine = (sending = new AbortController());
+    let failure: { reason: unknown } | null = null;
     try {
       const out = document.createElement("canvas");
       out.width = current.width;
@@ -306,14 +325,15 @@ export function createEditor() {
       for (const shape of shapes()) drawShape(ctx, shape);
       const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("画像を作れませんでした。");
-      await api.copyImage(blob);
+      await api.copyImage(blob, mine.signal);
     } catch (err) {
-      busy = false;
-      flash(errorText(err));
-      return;
+      failure = { reason: err };
     }
-    busy = false;
-    if (shot() === current) await close();
+    // 待っている間に閉じたか、次の画像に替わっていたら、ここで終わる。
+    if (sending !== mine) return;
+    release();
+    if (failure) flash(errorText(failure.reason));
+    else await close();
   }
 
   function textKeydown(event: KeyboardEvent) {

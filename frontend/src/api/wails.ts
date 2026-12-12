@@ -64,9 +64,9 @@ export const api = {
   editorShot: () => call<EditorShot | null>("EditorShot"),
   editorReady: (token: number) => call<void>("EditorReady", token),
   editorClose: (token: number) => call<void>("EditorClose", token),
-  // 注釈を入れた画像（PNG）をクリップボードに入れる。
-  async copyImage(png: Blob) {
-    const response = await fetch("/plugin/screenshot/copy", { method: "POST", body: png });
+  // 注釈を入れた画像（PNG）をクリップボードに入れる。signal で、送るのをやめられる。
+  async copyImage(png: Blob, signal?: AbortSignal) {
+    const response = await fetch("/plugin/screenshot/copy", { method: "POST", body: png, signal });
     if (!response.ok) throw new Error((await response.text()).trim() || "コピーできませんでした。");
   },
 };
