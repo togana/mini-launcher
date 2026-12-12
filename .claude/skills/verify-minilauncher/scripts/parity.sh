@@ -65,7 +65,12 @@ expect_row() {
 	fi
 }
 
-SKIP_BUILD_SH=${SKIP_BUILD_SH:-} $V build
+# $ROOT/current は全セッションで共有で、ほかのセッションの build で向き先が変わる。
+# そのままだと途中から相手の実行を操作してしまうので、build が出した RUN_ID をすぐ固定する。
+built=$(SKIP_BUILD_SH=${SKIP_BUILD_SH:-} $V build | tee /dev/stderr)
+RUN_ID=$(sed -n 's/^RUN_ID=//p' <<<"$built" | tail -1)
+[[ -n $RUN_ID ]] || { echo "build が RUN_ID を出しませんでした" >&2; exit 1; }
+export RUN_ID
 $V seed-history 60
 $V launch
 $V doctor | tail -1 | grep -q '操作してよい'

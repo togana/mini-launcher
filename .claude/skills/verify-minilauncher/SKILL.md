@@ -120,6 +120,12 @@ $V reset                             # ページを開き直す（↵ や esc �
 
 ↵ で何かをコピーしたり開いたりすると、画面は「閉じた」状態になって一覧が空になる。本物のアプリではここでウィンドウが隠れる。続けて操作するときは `$V reset` を挟む。
 
+**設定画面では、アプリが受けないキーを `press` しない。** 設定画面のフォーカスは入力欄ではなく一覧（`#settings-list`）にある。この状態でアプリが処理しないキーを押すと、ヘッドレスの Chromium が同じ `keydown` を毎秒数千回出し続け、`snapshot` や `wait` が時間切れになり、やがてブラウザが立ち上げ直されて `about:blank` になる。
+
+- 起きる例: `esc` で閉じたあとに `reset` を挟まず押したキー、行に効かないキー（設定の一覧で文字キーなど）。
+- アプリの不具合ではない。アプリを使わない素のページでも、`tabindex` つきの `<ul>` や `<div>` にフォーカスして `press a` すると同じことが起きる（agent-browser 0.38.1、Chrome for Testing 153 で 2026-12 に確認）。入力欄にフォーカスがあるときは起きない。
+- スナップショットが `(empty page)` になったり、`Resource temporarily unavailable` が出たりしたら、まずこれを疑う。手順のどこかで、狙っていない行や閉じた画面にキーを送っている。
+
 ## Evidence
 
 証拠は `$RUN/evidence/` に置く。Cleanup しても残る。
@@ -194,6 +200,7 @@ $P compare "$TMPDIR/parity/before" "$TMPDIR/parity/after"   # 一致すれば 0�
 ```
 
 - `record` は `build`（`./build.sh` を含む）から `cleanup` までを1回で行う。`seed-history 60` で履歴を用意する。
+- `record` は `build` が出した `RUN_ID` をすぐ固定するので、記録の途中でほかのセッションが `build` しても混ざらない。ポートは既定の `47821` を使う。ふさがっていたら `VERIFY_PORT=<別の番号> $P record …` で指定する。
 - 記録の中身は次のとおり。
   - 画面ごとのアクセシビリティツリー（`*.aria.txt`）、キー案内（`*.hints.txt`）、スクリーンショット（`*.png`）。
   - 操作のあとの状態（`*.state.txt`）。クリップボード、検証用の履歴の件数と先頭3件、`settings.json` の中身。
