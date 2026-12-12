@@ -181,7 +181,7 @@ CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh
 | ランチャーを開く | `⌃ Space` | 好きなキーの組み合わせ（下記） |
 | クリップボード履歴を開く | `⇧ ⌘ V` | 好きなキーの組み合わせ（下記） |
 | スクリーンショットを撮る | `⇧ ⌘ S` | 好きなキーの組み合わせ（下記） |
-| 履歴に残す件数 | 200 件 | 50 / 100 / 200 / 500 / 1,000 件 |
+| 履歴に残す件数 | 1,000 件 | 50 / 100 / 200 / 500 / 1,000 件 |
 | 履歴を残す期間 | 無期限 | 1 / 3 / 7 / 14 / 30 / 90 / 180 日、1 年、無期限 |
 
 ### ショートカットを変える
@@ -207,7 +207,7 @@ CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh
 ```json
 {
   "shortcuts": { "launcher": "Ctrl+Space", "clipboard": "Shift+Cmd+V", "screenshot": "Shift+Cmd+S" },
-  "clipboard": { "maxEntries": 200, "keepDays": 0 }
+  "clipboard": { "maxEntries": 1000, "keepDays": 0 }
 }
 ```
 
@@ -230,7 +230,7 @@ CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh
 
 ### 履歴がいつまで残るか
 
-- 設定した件数（既定 200 件）を超えると、古いものから消えます。
+- 設定した件数（既定 1,000 件）を超えると、古いものから消えます。
 - 設定した期間（既定は無期限）を過ぎたものは消えます。
 - 同じ内容をもう一度コピーしたときは、件数は増えず、その1件が先頭に移ります（期間も数え直します）。
 - MiniLauncher を終了しても、Mac を再起動しても残ります。

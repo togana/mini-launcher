@@ -10,7 +10,7 @@ const (
 	defaultHotkeyClipboard = "Shift+Cmd+V"
 	defaultHotkeyShot      = "Shift+Cmd+S"
 
-	defaultHistoryMax  = 200
+	defaultHistoryMax  = 1000
 	defaultHistoryDays = 0
 
 	windowWidth  = 720
