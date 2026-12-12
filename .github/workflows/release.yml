@@ -87,10 +87,20 @@ jobs:
           security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          # codesign が見つけられるよう、検索するキーチェーンの先頭に足す（ランナーは毎回使い捨て）。
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -p codesigning "$keychain"
+          # 自己署名の証明書は「信頼されていない」扱いなので、名前ではなく SHA-1 で指定する。
+          hash="$(security find-certificate -c "$SIGNING_IDENTITY" -Z "$keychain" | awk '/^SHA-1 hash:/ {print $3}')"
+          if [[ -z "$hash" ]]; then
+            echo "::error::キーチェーンに「$SIGNING_IDENTITY」の証明書がありません。"
+            exit 1
+          fi
           echo "CODESIGN_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+          echo "SIGNING_HASH=$hash" >>"$GITHUB_ENV"
 
       - name: ビルドして署名する
-        run: RELEASE=1 CODESIGN_IDENTITY="$SIGNING_IDENTITY" ./build.sh
+        run: RELEASE=1 CODESIGN_IDENTITY="$SIGNING_HASH" ./build.sh
 
       - name: 署名を確かめる
         run: |
