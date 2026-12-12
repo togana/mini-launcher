@@ -7,7 +7,8 @@ import { buildRows, neighbour, type ChoiceRow, type Row } from "./rows";
 
 const NOTE_SHORTCUT =
   "ほかのアプリや macOS が使っているキーと重なると、うまく動かないことがあります。\n" +
-  "Spotlight の ⌘Space を使うときは、先にシステム設定でそちらのショートカットをオフにしてください。";
+  "既定の ⌃Space は macOS の入力ソースの切り替えと、⌘Space は Spotlight と重なります。\n" +
+  "使うときは、先にシステム設定でそちらのショートカットをオフにしてください。";
 const NOTE_RECORDING = "割り当てたいキーを押してください。⌘ ⌃ ⌥ のいずれかと、英数字・Space・F1〜F20 を組み合わせます。";
 
 type Pending = { id: string; value: number; warning: string };
