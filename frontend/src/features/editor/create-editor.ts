@@ -28,6 +28,18 @@ export const SIZES = [
   { name: "大", stroke: 8, font: 36 },
 ];
 
+// ⌘+ / ⌘− で1段ずつ変える、文字の大きさ（画面の px）。帯の3つ（16・24・36）も、この中にある。
+export const FONT_STEPS = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 72, 96];
+
+const SIZE_HINT: HintSpec = { kbd: "⌘+ ⌘−", label: "大きさ" };
+
+// 画面の px で now の文字を、1段大きく（step が 1）・小さく（-1）した大きさ。端まで来たら、それ以上は変えない。
+// 段の間の大きさ（縮めて出している画像で置いたものなど）からは、すぐ隣の段へ移る。
+export function steppedFont(now: number, step: 1 | -1) {
+  if (step > 0) return FONT_STEPS.find((px) => px > now + 0.5) ?? Math.max(now, FONT_STEPS[FONT_STEPS.length - 1]);
+  return [...FONT_STEPS].reverse().find((px) => px < now - 0.5) ?? Math.min(now, FONT_STEPS[0]);
+}
+
 // 入力中のテキスト。x・y は画像のピクセルでの左上、zoom は表示の倍率（画面の px ÷ 画像のピクセル）。
 // size は画像のピクセルでの文字の大きさ。index は打ち直している置いたテキストの番号（新しく打っているなら null）。
 type Editing = { x: number; y: number; zoom: number; color: string; size: number; index: number | null };
@@ -280,18 +292,41 @@ export function createEditor() {
 
   function pickSize(index: number) {
     setSize(index);
+    resizeEditing(SIZES[index].font);
+    const zoom = zoomNow();
+    restyle((shape) =>
+      shape.kind === "text" ? { ...shape, size: SIZES[index].font / zoom } : { ...shape, width: SIZES[index].stroke / zoom },
+    );
+  }
+
+  // 打っている文字を、画面で px の大きさにする。
+  function resizeEditing(px: number) {
     setEditing((at) => {
       if (!at) return at;
-      const size = SIZES[index].font / at.zoom;
+      const size = px / at.zoom;
       // 新しく打っているときは、押した場所が1行目の縦の中央のままになるように、上端をずらす。
       // 置いたテキストを打ち直しているときは、上端を動かさない。
       const y = at.index === null ? at.y + ((at.size - size) * LINE_HEIGHT) / 2 : at.y;
       return { ...at, size, y };
     });
+  }
+
+  // 打っているテキストか、選んでいるテキストの文字を、1段大きく・小さくする。どちらもなければ何もしない。
+  function resizeText(step: 1 | -1) {
+    const at = editing();
+    if (at) {
+      resizeEditing(steppedFont(at.size * at.zoom, step));
+      // 続けて押したときに、変えたあとの大きさから数える。
+      flush();
+      return;
+    }
+    const index = selected();
+    const shape = index === null ? null : shapes()[index];
+    if (shape?.kind !== "text") return;
     const zoom = zoomNow();
-    restyle((shape) =>
-      shape.kind === "text" ? { ...shape, size: SIZES[index].font / zoom } : { ...shape, width: SIZES[index].stroke / zoom },
-    );
+    const next = { ...shape, size: steppedFont(shape.size * zoom, step) / zoom };
+    // 端まで来て変わらなければ、取り消しの履歴を増やさない。
+    if (Math.abs(next.size - shape.size) > 1e-6) replace(index!, next);
   }
 
   function restyle(apply: (shape: Shape) => Shape) {
@@ -384,11 +419,9 @@ export function createEditor() {
     // 離した場所は、最後に動いたと知らされた場所と違うことがある。離した場所までを図形にする。
     follow(toImage(event));
     if (drag) {
-      const { index, to, zoom, handle, from } = drag;
+      const { index, to, zoom, handle } = drag;
       drag = null;
       cancelAnimationFrame(frame);
-      // テキストの道具で、置いたテキストを押しただけなら、打ち直す。
-      if (!to && !handle && from.kind === "text" && tool() === "text") return editText(index, zoom);
       // 押した図形を選ぶ（動かしたり形を変えたりしたあとも、選んだままにする）。
       setSelected(index);
       // 形を変えて、押してすぐ離したほどの大きさになったものは、元のままにする。
@@ -520,6 +553,15 @@ export function createEditor() {
       }
       return;
     }
+    // ⌘+ / ⌘−（JIS の ⌘; も ⌘+ とみなす）で、文字を大きく・小さくする。
+    const grow = command && (["+", "=", ";"].includes(event.key) || event.code === "Equal");
+    const shrink = command && (event.key === "-" || event.code === "Minus");
+    if ((grow || shrink) && !event.isComposing) {
+      // ほかに効くものがなくても、WebView の拡大・縮小にはさせない。
+      resizeText(grow ? 1 : -1);
+      event.preventDefault();
+      return;
+    }
     if (editing()) {
       textKeydown(event);
       return;
@@ -540,17 +582,20 @@ export function createEditor() {
 
   const hints = createMemo((): { list: HintSpec[]; escape: string } => {
     if (editing()) {
-      return { list: [{ kbd: "↵", label: "確定" }, { kbd: "⇧↵", label: "改行" }], escape: "入力をやめる" };
+      return { list: [{ kbd: "↵", label: "確定" }, { kbd: "⇧↵", label: "改行" }, SIZE_HINT], escape: "入力をやめる" };
     }
     const list: HintSpec[] = [{ kbd: "↵", label: "コピーして閉じる" }];
-    const picked = selected() !== null;
-    // 選んでいるときは、取り消しの代わりに、選んだ図形にできることを出す（帯の幅に収めるため）。
-    if (picked) list.push({ kbd: "1〜6", label: "色を変える" }, { kbd: "⌫", label: "消す" });
+    const index = selected();
+    const picked = index !== null;
+    // 案内は、いちばん小さい注釈のウィンドウ（幅 672px）の1行に収める。
+    // 選んでいるときは、取り消しの代わりに、選んだ図形にできることを出す。テキストなら、色の代わりに大きさを出す。
+    if (picked) list.push(shapes()[index]?.kind === "text" ? SIZE_HINT : { kbd: "1〜6", label: "色を変える" }, { kbd: "⌫", label: "消す" });
     else if (past().length) list.push({ kbd: "⌘Z", label: "取り消す" });
     const grab = hover();
     const shape = grab && shapes()[grab.index];
     if (grab?.handle) list.push({ kbd: "ドラッグ", label: grab.handle.kind === "end" ? "端を動かす" : "大きさを変える" });
-    else if (shape) list.push({ kbd: "ドラッグ", label: "動かす" });
+    // 動かせることはカーソルでも分かるので、選んでいるときは出さない。
+    else if (shape && !picked) list.push({ kbd: "ドラッグ", label: "動かす" });
     if (shape?.kind === "text") list.push({ kbd: "ダブルクリック", label: "打ち直す" });
     return { list, escape: picked ? "選ぶのをやめる" : "閉じる" };
   });

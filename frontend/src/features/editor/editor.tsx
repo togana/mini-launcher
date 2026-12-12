@@ -180,7 +180,14 @@ export function Editor() {
 const pressed = { bg: "select", color: "ink" } as const;
 
 const styles = {
-  shell: css({ display: "grid", gridTemplateRows: `${TOOLBAR}px minmax(0, 1fr) ${FOOTER}px`, height: "100%" }),
+  // 下の案内が長くても、画像の位置が動かないよう、列の幅はウィンドウに合わせる（はみ出した案内は切る）。
+  shell: css({
+    display: "grid",
+    gridTemplateRows: `${TOOLBAR}px minmax(0, 1fr) ${FOOTER}px`,
+    gridTemplateColumns: "minmax(0, 1fr)",
+    height: "100%",
+    overflow: "hidden",
+  }),
   hidden: css({ display: "none" }),
   // 帯の空いているところをつかむと、ウィンドウを動かせる。
   toolbar: css({

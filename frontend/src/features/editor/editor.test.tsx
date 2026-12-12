@@ -18,12 +18,13 @@ const WHITE = "#ffffff";
 // 下のキー案内。何もないとき、注釈があるとき、文字を打っているとき。
 const PLAIN = "↵コピーして閉じるesc閉じる";
 const DRAWN = "↵コピーして閉じる⌘Z取り消すesc閉じる";
-const TYPING = "↵確定⇧↵改行esc入力をやめる";
+const TYPING = "↵確定⇧↵改行⌘+ ⌘−大きさesc入力をやめる";
 // つかめる図形の上にマウスがあるとき。
 const OVER = "↵コピーして閉じる⌘Z取り消すドラッグ動かすesc閉じる";
 // 図形を選んでいるとき（マウスは図形の外）と、選んだ図形の上にマウスがあるとき。
+// 幅に収めるため、選んでいるときは「ドラッグ 動かす」を出さない（カーソルで分かる）。
 const SELECTED = "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる";
-const SELECTED_OVER = "↵コピーして閉じる1〜6色を変える⌫消すドラッグ動かすesc選ぶのをやめる";
+const SELECTED_OVER = SELECTED;
 
 const letter = (name: string, init: KeyboardEventInit = {}) => screen.key(name.toLowerCase(), { code: "Key" + name, ...init });
 const digit = (n: number, init: KeyboardEventInit = {}) => screen.key(String(n), { code: "Digit" + n, ...init });
@@ -1366,21 +1367,31 @@ describe("テキストを打ち直す", () => {
     expect(drawn()).toEqual([]);
   });
 
-  test("テキストの道具のときは、置いたテキストを押すだけで打ち直せる。引けば動かす", async () => {
+  test("テキストの道具のときも、押すだけでは打ち直さずに選ぶ。少しずれて押しても、引けば動かせ、ダブルクリックで打ち直す", async () => {
     await labeled();
     await tool("T");
 
     screen.press(210, 150);
     screen.release(210, 150);
+    await screen.idle();
+    expect(screen.hints()).not.toBe(TYPING);
+    digit(4);
+    expect(drawn()).toEqual([{ ...LABEL, color: BLUE }]);
 
-    await screen.settle(() => expect(screen.hints()).toBe(TYPING));
-    expect(screen.input().value).toBe("メモ");
-    screen.key("Escape");
+    screen.press(210, 150);
+    screen.moveTo(212, 151);
+    screen.release(212, 151);
+    await screen.idle();
+    expect(screen.hints()).not.toBe(TYPING);
 
     screen.drag([210, 150], [310, 250]);
     await screen.idle();
     expect(screen.hints()).not.toBe(TYPING);
-    expect(drawn()).toEqual([{ ...LABEL, x: 300, y: 259.6 }]);
+    expect(drawn()).toEqual([{ ...LABEL, color: BLUE, x: 300, y: 259.6 }]);
+
+    screen.dblclick(310, 250);
+    await screen.settle(() => expect(screen.hints()).toBe(TYPING));
+    expect(screen.input().value).toBe("メモ");
   });
 
   test("esc は打ち直すのをやめて、元の文字に戻す", async () => {
@@ -1622,7 +1633,7 @@ describe("選んで色や太さを替える", () => {
     expect(drawn()).toEqual([RECT]);
   });
 
-  test("テキストも選んで色を替えられる。テキストの道具でのクリックは、選ばずに打ち直す", async () => {
+  test("テキストも選んで色を替えられる。テキストの道具でのクリックでも、打ち直さずに選ぶ", async () => {
     screen = await openEditor(backend);
     await tool("T");
     screen.press(200, 150);
@@ -1637,7 +1648,10 @@ describe("選んで色や太さを替える", () => {
 
     await tool("T");
     click(210, 150);
-    await screen.settle(() => expect(screen.hints()).toBe(TYPING));
+    await screen.idle();
+    expect(screen.hints()).not.toBe(TYPING);
+    digit(1);
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "text", text: "メモ", color: RED })]);
   });
 
   test("選んだ図形は、選んだ印なしでコピーされる", async () => {
@@ -1649,6 +1663,92 @@ describe("選んで色や太さを替える", () => {
     await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
 
     expect(round(screen.output()!.drawn.slice(1))).toEqual([{ ...RECT, color: BLUE }]);
+  });
+});
+
+describe("文字の大きさを ⌘+ / ⌘− で変える", () => {
+  const LABEL = { kind: "text", text: "メモ", x: 200, y: 159.6, color: RED, outline: WHITE, size: 24 };
+  const grow = (key = "=") => screen.key(key, { metaKey: true, code: key === ";" ? "Semicolon" : "Equal" });
+  const shrink = () => screen.key("-", { metaKey: true, code: "Minus" });
+  const sized = (size: number) => ({ ...LABEL, size, y: Math.round((134.4 + size * 1.05) * 1000) / 1000 });
+  const labeled = async () => {
+    screen = await openEditor(backend);
+    await tool("T");
+    screen.press(200, 150);
+    screen.release(200, 150);
+    screen.write("メモ");
+    screen.key("Enter");
+    await tool("A");
+    expect(drawn()).toEqual([LABEL]);
+  };
+
+  test("打っている途中に押すと、打っている文字が1段ずつ大きく・小さくなる", async () => {
+    screen = await openEditor(backend);
+    await tool("T");
+    screen.press(200, 150);
+    screen.release(200, 150);
+    screen.write("メモ");
+
+    expect(grow().defaultPrevented).toBe(true);
+    grow("+");
+    expect(shrink().defaultPrevented).toBe(true);
+    await screen.settle(() => expect(parseFloat(screen.input().style.fontSize)).toBe(28));
+    expect(screen.input().value).toBe("メモ");
+    screen.key("Enter");
+
+    // 帯のボタンと同じく、押した場所（y 150）が1行目の縦の中央のままで、文字が大きくなる。
+    expect(drawn()).toEqual([{ ...LABEL, size: 28, y: round(150 - (28 * 1.3) / 2 + 28 * 1.05) }]);
+  });
+
+  test("選んだテキストに効き、取り消せる。JIS の ⌘; でも大きくなる", async () => {
+    await labeled();
+    screen.press(210, 150);
+    screen.release(210, 150);
+    // テキストを選んでいるときは、色の代わりに大きさの案内を出す。
+    await screen.settle(() => expect(screen.hints()).toBe("↵コピーして閉じる⌘+ ⌘−大きさ⌫消すダブルクリック打ち直すesc選ぶのをやめる"));
+
+    grow(";");
+    expect(drawn()).toEqual([sized(28)]);
+    shrink();
+    shrink();
+    expect(drawn()).toEqual([sized(20)]);
+
+    // 1段ごとに取り消せる。
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([LABEL]);
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([sized(28)]);
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([LABEL]);
+  });
+
+  test("いちばん大きい・小さい段より先へは変えず、取り消しの履歴も増やさない", async () => {
+    await labeled();
+    screen.press(210, 150);
+    screen.release(210, 150);
+
+    for (let i = 0; i < 20; i++) shrink();
+    expect(drawn()).toEqual([sized(12)]);
+    for (let i = 0; i < 20; i++) grow();
+    expect(drawn()).toEqual([sized(96)]);
+
+    letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([sized(72)]);
+  });
+
+  test("矢印や囲いを選んでいるとき、何も選んでいないときは、何も変えない", async () => {
+    await labeled();
+    screen.drag([100, 400], [300, 400]);
+    const before = drawn();
+
+    expect(grow().defaultPrevented).toBe(true);
+    screen.press(200, 400);
+    screen.release(200, 400);
+    await screen.settle(() => expect(screen.hints()).not.toContain("大きさ"));
+    grow();
+    shrink();
+
+    expect(drawn()).toEqual(before);
   });
 });
 
