@@ -29,8 +29,9 @@ const hands = {
 };
 
 // 画面をユーザーと同じ入口（キー、入力、クリック、Go からのイベント）で動かし、
-// 検証スキルと同じ id・role で読む。
-export async function openScreen(backend: Backend, view = "launcher") {
+// 検証スキルと同じ id・role で読む。開いたとみなす条件は、ふつうは "show" のあとの呼び出しで決める。
+// 起動に失敗する場合など、その呼び出しが来ないテストは opened で条件を渡す。
+export async function openScreen(backend: Backend, view = "launcher", opened?: () => boolean) {
   document.body.innerHTML = '<div id="root"></div>';
   const dispose = render(() => <App />, document.getElementById("root")!);
 
@@ -75,10 +76,10 @@ export async function openScreen(backend: Backend, view = "launcher") {
     if (backend.listening("show") === 0) throw new Error("画面が Go のイベントを待ち始めていない");
   });
   // 画面は起動時に1回検索してから "show" を処理する。"show" のあとの呼び出しが出るまで待つ。
-  const opened = () => (view === "settings" ? backend.argsOf("Settings").length >= 1 : backend.argsOf("Search").length >= 2);
+  const shown = opened ?? (() => (view === "settings" ? backend.argsOf("Settings").length >= 1 : backend.argsOf("Search").length >= 2));
   screen.show(view);
   await vi.waitFor(() => {
-    if (!opened()) throw new Error(`${view} が開いていない`);
+    if (!shown()) throw new Error(`${view} が開いていない`);
   });
   await screen.idle();
   return screen;

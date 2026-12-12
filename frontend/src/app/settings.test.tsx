@@ -110,6 +110,18 @@ describe("設定画面から出る", () => {
     expect(screen.settingRows()).toHaveLength(0);
   });
 
+  test("設定に行が 1 つもなくても、↵ ← → ⌫ で壊れない", async () => {
+    backend.handlers.Settings = () => ({ ...SETTINGS, shortcuts: [], options: [] });
+    screen = await openScreen(backend, "settings");
+    expect(screen.settingRows()).toHaveLength(0);
+
+    for (const key of ["Enter", "ArrowLeft", "ArrowRight", "Backspace", "ArrowDown"]) {
+      expect(screen.key(key).defaultPrevented).toBe(true);
+    }
+    await screen.idle();
+    expect(screen.inSettings()).toBe(true);
+  });
+
   test("設定を読み込む前でも、esc と ⇥ は効く", async () => {
     backend.handlers.Settings = () => deferred<SettingsView>().promise;
     screen = await openScreen(backend, "settings");

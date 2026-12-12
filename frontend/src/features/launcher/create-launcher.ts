@@ -1,5 +1,5 @@
 import { createSignal, flush } from "solid-js";
-import { api, type Item, type PreviewContent, type View } from "../../api/wails";
+import { api, errorText, type Item, type PreviewContent, type View } from "../../api/wails";
 import { createPointer } from "../../ui/input";
 
 // プレビューに出しているもの。どの行のものかも持つ。
@@ -82,16 +82,24 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     if (!view || options.blanked()) return;
     const seq = ++searchSeq;
     let result: Item[] = [];
+    let failure = "";
     try {
       result = (await api.search(view.id, options.query())) ?? [];
     } catch (err) {
       console.error(err);
+      failure = errorText(err);
     }
     if (seq !== searchSeq) return;
     const query = options.query().trim();
+    const message = () => {
+      // 失敗を「一致なし」や「まだありません」と同じ文言にすると、あるはずのものが無いように見える。
+      if (failure) return `検索できませんでした（${failure}）`;
+      if (result.length > 0) return "";
+      return query ? `「${query}」に一致するものはありません` : view.empty;
+    };
     setItems(result);
     setSearchedAt(Date.now());
-    setEmpty(result.length > 0 ? "" : query ? `「${query}」に一致するものはありません` : view.empty);
+    setEmpty(message());
     flush();
     const kept = keep ? result.findIndex((item) => keyOf(item) === keep) : -1;
     select(kept >= 0 ? kept : 0);
@@ -115,13 +123,17 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     const item = list[selected()];
     if (!item || !options.view()?.removable) return;
     const neighbour = list[selected() + 1] ?? list[selected() - 1];
+    let failure = "";
     try {
       await api.remove(item.plugin, item.id);
     } catch (err) {
       console.error(err);
+      failure = errorText(err);
     }
     previews.delete(keyOf(item)!);
-    await refresh(keyOf(neighbour));
+    // 消せなかったら行は残るので、隣ではなく同じ行を選んだままにして理由を出す。
+    await refresh(keyOf(failure ? item : neighbour));
+    if (failure && keyOf(current()) === keyOf(item)) flash(failure);
   }
 
   function hover(event: MouseEvent, index: number) {

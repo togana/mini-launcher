@@ -241,7 +241,7 @@ export function createSettings(views: () => View[]) {
     else if (key === "ArrowRight") step(1);
     else if (key === "Enter") {
       if (pending()) confirmPending();
-      else if (row.kind === "shortcut") startRecording(row);
+      else if (row?.kind === "shortcut") startRecording(row);
     } else if (key === "Backspace" || key === "Delete") resetSelected();
     else if (key === "Escape" && pending()) {
       setPending(null);

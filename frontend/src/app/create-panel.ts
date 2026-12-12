@@ -62,7 +62,8 @@ export function createPanel() {
   });
 
   function changeMode(next: string) {
-    const target = views().some((v) => v.id === next) || next === SETTINGS ? next : views()[0].id;
+    const known = views().some((v) => v.id === next) || next === SETTINGS;
+    const target = known ? next : (views()[0]?.id ?? mode());
     setMode(target);
     launcher.clearFlash();
     flush();
@@ -140,8 +141,9 @@ export function createPanel() {
     if (!settings.recording() && isSettingsKey(event)) toggleSettings();
     else if (settings.keydown(event)) return true;
     else if (event.key === "Escape") closePanel();
-    else if (event.key === "Tab") switchMode(views()[0].id);
-    else return false;
+    else if (event.key === "Tab") {
+      if (views().length > 0) switchMode(views()[0].id);
+    } else return false;
     return true;
   }
 
@@ -150,7 +152,14 @@ export function createPanel() {
       if (settingsKeydown(event)) event.preventDefault();
       return;
     }
-    if (!view()) return;
+    if (!view()) {
+      // ビューの一覧を取れなかったとき。出せるものはないが、閉じることはできるようにする。
+      if (event.key === "Escape") {
+        closePanel();
+        event.preventDefault();
+      }
+      return;
+    }
 
     if (document.activeElement !== input && !event.metaKey) input.focus();
 
@@ -178,25 +187,39 @@ export function createPanel() {
     return !selection || selection.isCollapsed;
   };
 
+  async function loadViews() {
+    const list = await api.views();
+    setViews(list);
+    flush();
+    if (list.length === 0) return;
+    returnMode = list[0].id;
+    changeMode(list[0].id);
+    await launcher.refresh();
+  }
+
+  // ビューの一覧と最初の検索が済むのを待つ。起動時に取れなかったら、開くたびに取り直す。
+  let loading: Promise<void> | undefined;
+  const load = () =>
+    (loading ??= loadViews()
+      .catch(console.error)
+      .finally(() => (loading = undefined)));
+  async function ready() {
+    await loading;
+    if (views().length === 0) await load();
+  }
+
   onSettled(() => {
-    const ready = (async () => {
-      const list = await api.views();
-      setViews(list);
-      flush();
-      returnMode = list[0].id;
-      changeMode(list[0].id);
-      await launcher.refresh();
-    })().catch(console.error);
+    load();
 
     const offs = [
       on("show", async (data: { view: string; token: number }) => {
-        await ready;
+        await ready();
         openToken = data.token;
         openPanel(data.view);
       }),
       // 開いているときにショートカットが押された。同じビューなら閉じ、ほかのビューなら Go に出し直してもらう。
       on("toggle", async (next: string) => {
-        await ready;
+        await ready();
         if (!blanked && mode() === next) closePanel();
         else api.show(next).catch(console.error);
       }),

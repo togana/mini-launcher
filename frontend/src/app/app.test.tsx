@@ -57,7 +57,7 @@ describe("検索", () => {
     expect(screen.$("#empty")).toBeNull();
   });
 
-  test("検索が失敗したら、一致なしとして出す", async () => {
+  test("検索が失敗したら、一致なしとは別の文言で理由を出す", async () => {
     const errors = quiet();
     backend.handlers.Search = (_view, query) => {
       if (query) throw new Error("壊れた");
@@ -66,9 +66,39 @@ describe("検索", () => {
     screen = await openScreen(backend);
 
     screen.type("x");
-    await screen.settle(() => expect(screen.text("#empty")).toBe("「x」に一致するものはありません"));
+    await screen.settle(() => expect(screen.text("#empty")).toBe("検索できませんでした（壊れた）"));
     expect(screen.rows()).toHaveLength(0);
     expect(errors).toHaveBeenCalled();
+  });
+
+  test("文字を打っていないときの検索が失敗しても、「まだありません」とは出さない", async () => {
+    quiet();
+    let broken = false;
+    backend.handlers.Search = () => {
+      if (broken) throw new Error("読めません");
+      return [];
+    };
+    screen = await openScreen(backend, "clipboard");
+    expect(screen.text("#empty")).toBe("まだ履歴がありません");
+
+    broken = true;
+    backend.emit("changed", "clipboard");
+    await screen.settle(() => expect(screen.text("#empty")).toBe("検索できませんでした（読めません）"));
+  });
+
+  test("失敗のあとの検索が通れば、結果を出す", async () => {
+    quiet();
+    backend.handlers.Search = (_view, query) => {
+      if (query === "x") throw new Error("壊れた");
+      return three();
+    };
+    screen = await openScreen(backend);
+    screen.type("x");
+    await screen.settle(() => expect(screen.text("#empty")).toBe("検索できませんでした（壊れた）"));
+
+    screen.type("xy");
+    await screen.settle(() => expect(screen.titles()).toEqual(["a", "b", "c"]));
+    expect(screen.$("#empty")).toBeNull();
   });
 
   test("行には、アイコン・サムネイル・記号のどれかと、題・副題・検索した時点からの経過を出す", async () => {
@@ -469,6 +499,72 @@ describe("履歴の削除", () => {
     await screen.settle(() => expect(screen.titles()).toEqual(["1"]));
 
     expect(screen.selected()).toBe(0);
+  });
+});
+
+describe("履歴の削除が失敗したとき", () => {
+  test("行を残し、選んでいた行のまま、理由を出す", async () => {
+    quiet();
+    backend.handlers.Search = () => [entry("1"), entry("2"), entry("3")];
+    backend.handlers.Remove = () => {
+      throw new Error("消せませんでした");
+    };
+    screen = await openScreen(backend, "clipboard");
+    screen.key("ArrowDown");
+
+    screen.key("x", { ctrlKey: true });
+    await screen.settle(() => expect(screen.hints()).toBe("消せませんでした"));
+
+    expect(screen.titles()).toEqual(["1", "2", "3"]);
+    expect(screen.selected()).toBe(1);
+  });
+});
+
+describe("起動時にビューの一覧を取れなかったとき", () => {
+  test("次に開いたときに取り直して、ふつうに出す", async () => {
+    quiet();
+    let failed = false;
+    const views = backend.handlers.Views;
+    backend.handlers.Views = () => {
+      if (!failed) {
+        failed = true;
+        throw new Error("まだ用意できていない");
+      }
+      return views();
+    };
+    backend.handlers.Search = three;
+
+    screen = await openScreen(backend);
+
+    expect(backend.argsOf("Views")).toHaveLength(2);
+    expect(screen.mode()).toBe("launcher");
+    expect(screen.titles()).toEqual(["a", "b", "c"]);
+  });
+
+  test("取り直しても取れなければ、何も出さないが、esc では閉じられる", async () => {
+    quiet();
+    backend.handlers.Views = () => {
+      throw new Error("用意できない");
+    };
+    screen = await openScreen(backend, "launcher", () => backend.argsOf("Views").length >= 2);
+
+    expect(screen.rows()).toHaveLength(0);
+    screen.key("Tab");
+    screen.key("Escape");
+    await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
+  });
+
+  test("取れないまま設定を開いても、⇥ で壊れず、esc で閉じられる", async () => {
+    quiet();
+    backend.handlers.Views = () => {
+      throw new Error("用意できない");
+    };
+    screen = await openScreen(backend, "settings");
+
+    expect(screen.key("Tab").defaultPrevented).toBe(true);
+    expect(screen.inSettings()).toBe(true);
+    screen.key("Escape");
+    await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
   });
 });
 
