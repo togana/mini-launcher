@@ -600,6 +600,34 @@ describe("プレビュー", () => {
     await screen.settle(() => expect(screen.$("#preview-body img")?.getAttribute("src")).toBe("/plugin/clipboard/image/1"));
   });
 
+  test("読み込み途中の画像から、取得済みの別の画像に移っても、その画像を出す", async () => {
+    // ブラウザは、読み込みの途中で src が変わった img の decode() を失敗にする。
+    const decodes: { el: HTMLImageElement; resolve: () => void; reject: (err: Error) => void }[] = [];
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(function (this: HTMLImageElement) {
+      return new Promise<void>((resolve, reject) => decodes.push({ el: this, resolve, reject }));
+    });
+    backend.handlers.Search = () => [entry("1", { thumb: "/thumb/1" }), entry("2", { thumb: "/thumb/2" })];
+    backend.handlers.Preview = (_plugin, id) => ({ image: "/image/" + id });
+    screen = await openScreen(backend, "clipboard");
+    const image = () => screen.$<HTMLImageElement>("#preview-body img");
+    await screen.settle(() => expect(image()?.getAttribute("src")).toBe("/image/1"));
+    expect(image()!.hidden).toBe(true);
+    decodes[0].resolve();
+    await screen.settle(() => expect(image()!.hidden).toBe(false));
+
+    screen.key("ArrowDown");
+    await screen.settle(() => expect(image()?.getAttribute("src")).toBe("/image/2"));
+    screen.key("ArrowUp");
+    await screen.settle(() => expect(image()?.getAttribute("src")).toBe("/image/1"));
+    decodes[1].reject(new Error("src が変わった"));
+
+    expect(decodes).toHaveLength(3);
+    expect(decodes[2].el).toBe(image());
+    expect(image()!.hidden).toBe(true);
+    decodes[2].resolve();
+    await screen.settle(() => expect(image()!.hidden).toBe(false));
+  });
+
   test("一度出した行のプレビューは取り直さない。開き直したら取り直す", async () => {
     backend.handlers.Search = () => [entry("1"), entry("2")];
     backend.handlers.Preview = (_plugin, id) => ({ text: "中身" + id });

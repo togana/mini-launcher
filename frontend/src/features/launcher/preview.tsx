@@ -14,15 +14,18 @@ export function Preview(props: { shown: Shown | null; visible: boolean; ref: (el
   return (
     <section id="preview" aria-label="プレビュー" class={[styles.section, { [hidden]: !props.visible }]}>
       <div ref={props.ref} id="preview-body" class={styles.body({ image: !!props.shown?.content.image })}>
+        {/* keyed にして、画像が変わるたびに img を作り直す。使い回すと、前の画像の読み込み待ちが
+            src の変更で失敗に終わり、次の画像が隠れたままになる。 */}
         <Show
           when={props.shown?.content.image}
+          keyed
           fallback={
             <Show when={props.shown?.content.text !== undefined}>
               <pre class={styles.text}>{props.shown!.content.text}</pre>
             </Show>
           }
         >
-          {(src) => <DecodedImage src={src()} />}
+          {(src) => <DecodedImage src={src} />}
         </Show>
       </div>
       <p id="preview-meta" class={footerBar}>
