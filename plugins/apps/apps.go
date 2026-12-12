@@ -46,6 +46,8 @@ type Index struct {
 	byPath    map[string]bool
 	usage     map[string]int
 	scannedAt time.Time
+	// 進行中の走査の数。RescanIfStale は、これが 0 のときだけ走査を始める。
+	scanning int
 }
 
 func NewIndex(roots []string, usageFile string, displayName func(string) string) *Index {
@@ -87,6 +89,20 @@ func loadUsage(path string) map[string]int {
 const maxDepth = 2
 
 func (ix *Index) Rescan() {
+	ix.mu.Lock()
+	ix.scanning++
+	ix.mu.Unlock()
+	ix.scan()
+}
+
+// scan は走査して一覧を入れ替える。呼ぶ前に scanning を 1 増やしておく。終わったら自分で減らす。
+func (ix *Index) scan() {
+	defer func() {
+		ix.mu.Lock()
+		ix.scanning--
+		ix.mu.Unlock()
+	}()
+
 	var paths []string
 	seenDirs := map[string]bool{}
 	for _, root := range ix.roots {
@@ -127,13 +143,17 @@ func (ix *Index) Rescan() {
 	ix.mu.Unlock()
 }
 
+// RescanIfStale は、前の走査から maxAge たっていれば走査する。走査が進行中なら何もしない。
+// 空の検索のたびに呼ばれるので、進行中かを見ないと、終わるまでの間に同じ走査が重なって走る。
 func (ix *Index) RescanIfStale(maxAge time.Duration) {
-	ix.mu.RLock()
-	stale := time.Since(ix.scannedAt) >= maxAge
-	ix.mu.RUnlock()
-	if stale {
-		ix.Rescan()
+	ix.mu.Lock()
+	if ix.scanning > 0 || time.Since(ix.scannedAt) < maxAge {
+		ix.mu.Unlock()
+		return
 	}
+	ix.scanning++
+	ix.mu.Unlock()
+	ix.scan()
 }
 
 func scanDir(dir string, depth int, out *[]string, seenDirs map[string]bool) {
