@@ -1,0 +1,9 @@
+# tagpr の設定。main に push するたびに、次のリリースの PR を作り直す。
+# PR をマージするとタグを打ち、.github/workflows/release.yml の後半がビルドして公開する。
+[tagpr]
+	vPrefix = true
+	releaseBranch = main
+	versionFile = version.go
+	# 下書きで作り、zip を付けてから公開する（zip のないリリースを、古い版の自動アップデートが見つけないように）。
+	release = draft
+	changelog = true

@@ -14,7 +14,7 @@ Go 側の処理（計算、アプリ一覧、クリップボードの読み書�
 ## なぜこの形か（先に読む）
 
 - ユーザーはふだん使いの MiniLauncher（`build/MiniLauncher.app`）を常駐させていることが多い。
-  - 通常版はユーザーごとに1つしか起動できない（Wails の単一起動ロック。`NSTemporaryDirectory()/local.minilauncher.lock` と、同じ名前の分散通知）。
+  - 通常版はユーザーごとに1つしか起動できない（Wails の単一起動ロック。`NSTemporaryDirectory()/io.github.togana.minilauncher.lock` と、同じ名前の分散通知）。
   - そのため、もう1つ起動しても **ユーザーのランチャーが開いて、こちらはすぐ終了する**。
   - サーバー版にはこのロックがないので、ユーザーのインスタンスと並べて動かせる。
 - computer-use の `app_*` ツールは使えなかった。ビルドしたての常駐アプリ（Dock に出ない）は `request_access` のアプリ一覧に入らず、`@` で指定しても見つからなかった（2026-12 時点）。

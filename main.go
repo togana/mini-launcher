@@ -9,6 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 
 	"minilauncher/internal/backend"
 	"minilauncher/internal/hotkeys"
@@ -32,6 +33,10 @@ var frontend embed.FS
 var trayIcon []byte
 
 func main() {
+	// 自動アップデートで .app を入れ替えるとき、Wails はこのアプリ自体を入れ替え役として起動し直す。
+	// そのときは設定や履歴を開く前に、入れ替えだけをして終わる（application.New より先に呼ぶ）。
+	updater.HandleHelperMode()
+
 	log.SetFlags(log.Ltime)
 	log.SetPrefix("minilauncher: ")
 
@@ -234,6 +239,7 @@ func main() {
 	for _, item := range backend.ClearItems(host) {
 		menu.Add(item.Label).OnClick(func(*application.Context) { item.Run() })
 	}
+	startUpdater(app, menu)
 	menu.AddSeparator()
 	menu.Add(appName + " を終了").OnClick(func(*application.Context) {
 		app.Quit()

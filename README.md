@@ -149,6 +149,15 @@
 
 [mise](https://mise.jdx.dev/) を使っているなら、`mise install` で `mise.toml` に書いた Go と Node が入ります。
 
+## 入れ方（リリース版）
+
+[Releases](https://github.com/togana/mini-launcher/releases/latest) の `MiniLauncher-darwin-arm64.zip` を落として展開し、`MiniLauncher.app` を「アプリケーション」フォルダに移してから開きます。Apple シリコンの Mac 用です（Intel の Mac では動きません）。
+
+- Apple の公証を受けていない（自己署名の）アプリなので、初めて開くときは「開発元を確認できません」という警告が出て、そのままでは開けません。システム設定 →「プライバシーとセキュリティ」の下にある「このまま開く」を押してください。ターミナルで `xattr -dr com.apple.quarantine /Applications/MiniLauncher.app` を実行しても開けるようになります。どちらも最初の1回だけです。
+- 新しい版が出ると、起動中に更新の窓が出て、そのまま取ってきます。「Restart & Apply」で入れ替えて開き直します。メニューバーのアイコンの「アップデートを確認…」からも確かめられます。
+- 更新しても、「画面収録」などの許可は外れません（どの版も同じ証明書で署名しているため）。
+- 「アプリケーション」フォルダに移さずに、展開した場所のまま開くと、macOS がアプリを読み取り専用の仮の場所で動かすため、更新で入れ替えられません。
+
 ## ビルドと起動
 
 ```sh
@@ -156,7 +165,9 @@
 open build/MiniLauncher.app
 ```
 
-初回は依存モジュール（Wails と、画面の npm パッケージ）の取得が入るので少し時間がかかります。問題なく動いたら、`build/MiniLauncher.app` を「アプリケーション」フォルダに移して使ってください。
+初回は依存モジュール（Wails と、画面の npm パッケージ）の取得が入るので少し時間がかかります。
+
+`./build.sh` で作るのは手元用のビルドで、リリース版とは別のアプリ（名前は「MiniLauncher Dev」、識別子は `io.github.togana.minilauncher.dev`）として扱われます。自動アップデートはしません。手元でビルドし直しても、リリース版の許可には影響しません。ただし設定と履歴の置き場所は同じで、同時に動かせるのはどちらか1つです。
 
 既定の `⌃ Space` は、macOS の「前の入力ソースを選択」と同じキーです。macOS 側が先に反応してランチャーが開かないので、システム設定（キーボード → キーボードショートカット → 入力ソース）でそちらをオフにするか、MiniLauncher 側のキーを変えてください（設定画面で変えられます）。Raycast などほかのアプリと同じキーにした場合も、両方が反応するので、どちらかを変えてください。
 
@@ -399,6 +410,8 @@ main.go              アプリの組み立て（プラグインの一覧、ウ�
 service.go           ランチャーのウィンドウの出し入れ
 editor.go            スクリーンショットに注釈を入れるウィンドウの出し入れ
 config.go            既定値など
+version.go           バージョン（リリースのたびに tagpr が書き換える）
+update.go            自動アップデート（リリース版だけ）
 plugins/
   plugin.go          プラグインの決まりごと（インターフェース）
   text.go            プラグインを書くときの小さな道具（Fold、Match など）
@@ -418,8 +431,10 @@ frontend/            画面（Solid 2 + Panda CSS v2 + Vite。npm run build で 
   src/ui/            見た目の部品（行のスタイル、キー案内、アイコン）
   src/api/wails.ts   Go 側の呼び出し
   panda.config.ts    色・寸法などのトークン
-build.sh             .app を作るスクリプト
+build.sh             .app を作るスクリプト（RELEASE=1 でリリース用の zip も作る）
 build/Info.plist     .app の情報
+.tagpr               tagpr の設定
+.github/workflows/release.yml  リリースの PR、タグ、ビルド、公開
 ```
 
 ランチャーの画面は「ビュー（タブ）・行・プレビュー・設定項目」という共通の形だけを知っていて、どんなプラグインが入っているかは知りません。スクリーンショットの注釈だけは専用の画面（`src/features/editor/`）で、ランチャーとは別のウィンドウに同じ `frontend/` を `?window=editor` 付きで読み込んで出しています。図形は画像のピクセルの座標で持ち、画面に出すときとコピーするときに、同じ関数（`shapes.ts`）で canvas に描きます。macOS 固有の処理は `internal/native/native_darwin.m` の1ファイルにまとめてあります。クリップボードの変更は通知で受け取れないため、変更番号（`changeCount`）を一定間隔で見て検知しています。
@@ -445,6 +460,54 @@ FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run .     # 別のターミナ�
 
 - 先に、常駐している MiniLauncher を終了してください。同時に1つしか動かないので、残っていると `go run .` はそちらを開いて終わります。
 - 開発サーバーを使えるのは `go run .` などのデバッグ用ビルドだけです。`./build.sh` の .app（`production` タグ付き）は、いつも埋め込んだ `frontend/dist` を使います。
+
+## リリース
+
+[tagpr](https://github.com/Songmu/tagpr) で出します。`.github/workflows/release.yml` が次の順に動きます。
+
+1. `main` に push するたびに、tagpr が次のリリースの PR（`version.go` と `CHANGELOG.md` の更新）を作り直す。
+2. その PR をマージすると、tagpr がタグ（`v0.1.1` など）を打ち、リリースを下書きで作る。
+3. 続けて macOS のランナーで `RELEASE=1 ./build.sh` を実行し、自己署名した `.app` を zip にして、`checksums.txt` と一緒に下書きに付けてから公開する。
+
+上げる桁は、リリースの PR に `tagpr:minor` か `tagpr:major` のラベルを付けると変えられます（付けなければ一番下の桁）。PR の `version.go` を直接書き換えてもかまいません。途中で失敗したときは、Actions の「release」から「Run workflow」でタグを指定すると、ビルドと公開だけをやり直せます。
+
+### 署名
+
+リリース版は、どの版も同じ自己署名の証明書（`MiniLauncher Release`）で署名します。macOS は「画面収録」などの許可を、アプリの識別子と署名した証明書の組で覚えているので、証明書が同じなら自動アップデートのあとも許可が残ります。アドホック署名ではビルドのたびに別のアプリになるため、`RELEASE=1` のときは使えないようにしてあります。
+
+証明書と秘密鍵は、リポジトリの Actions の secrets に入れてあります。
+
+| secret | 中身 |
+| --- | --- |
+| `MACOS_SIGNING_P12` | 証明書と秘密鍵の `.p12` を base64 にしたもの |
+| `MACOS_SIGNING_P12_PASSWORD` | その `.p12` のパスワード |
+
+- **証明書をなくさないでください。** 作り直すと別のアプリとして扱われ、次の更新で全員の許可が1回外れます。`.p12` とパスワードの控えは、パスワードマネージャーなどに置いておきます。
+- 証明書の期限は 20 年にしてあります。
+- Apple の Developer ID（年額）に切り替えると、初回の警告も出なくなります。切り替えた版への更新では、署名が変わるので許可が1回外れます。
+
+証明書を作り直すときは、次のようにします（`MiniLauncher Release` の名前は workflow の `SIGNING_IDENTITY` と同じにする）。
+
+```sh
+cat > cert.cnf <<'CNF'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = MiniLauncher Release
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CNF
+openssl req -x509 -newkey rsa:3072 -nodes -keyout key.pem -out cert.pem -days 7300 -config cert.cnf
+openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -name "MiniLauncher Release" -out signing.p12
+base64 -i signing.p12 | gh secret set MACOS_SIGNING_P12
+gh secret set MACOS_SIGNING_P12_PASSWORD
+```
+
+`-legacy` は、macOS の `security import` が読める形式で書き出すためです（Homebrew などの OpenSSL 3 の場合）。
 
 ## 動作確認の状況
 

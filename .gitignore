@@ -1,3 +1,6 @@
 build/MiniLauncher.app/
 # go build . の出力
 /minilauncher
+
+# RELEASE=1 ./build.sh が作るリリース用の zip
+/dist/

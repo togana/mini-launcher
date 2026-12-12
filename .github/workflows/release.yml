@@ -1,0 +1,115 @@
+# リリースの流れ。
+#
+#   1. main に push すると、tagpr が次のリリースの PR を作る（作ってあれば更新する）。
+#   2. その PR をマージすると、tagpr がタグを打ち、リリースを下書きで作る。
+#   3. 続けて macOS でビルドして自己署名し、zip と checksums.txt を下書きに付けてから公開する。
+#      アプリの自動アップデートは、公開されたリリースの zip を取りに来る。
+#
+# tagpr が GITHUB_TOKEN で打ったタグでは別の workflow が動かないので、ビルドもこの workflow でする。
+# 失敗したリリースは、Actions の画面から「Run workflow」でタグを指定して作り直せる。
+#
+# 使う secrets（README の「リリース」を参照）:
+#   MACOS_SIGNING_P12           署名用の証明書と秘密鍵（.p12 を base64 にしたもの）
+#   MACOS_SIGNING_P12_PASSWORD  その .p12 のパスワード
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: ビルドし直すリリースのタグ（例 v0.1.0）
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tagpr:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tagpr.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: tagpr
+        uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    needs: tagpr
+    if: ${{ !cancelled() && !failure() && (needs.tagpr.outputs.tag != '' || github.event_name == 'workflow_dispatch') }}
+    runs-on: macos-26
+    env:
+      TAG: ${{ needs.tagpr.outputs.tag || inputs.tag }}
+      SIGNING_IDENTITY: MiniLauncher Release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: タグと version.go のバージョンがそろっているか確かめる
+        run: |
+          version="$(sed -n 's/^const version = "\(.*\)"$/\1/p' version.go)"
+          if [[ "v$version" != "$TAG" ]]; then
+            echo "::error::version.go は $version ですが、タグは $TAG です。"
+            exit 1
+          fi
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+
+      - name: 署名用の証明書を一時キーチェーンに入れる
+        env:
+          P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          if [[ -z "$P12" || -z "$P12_PASSWORD" ]]; then
+            echo "::error::secrets の MACOS_SIGNING_P12 と MACOS_SIGNING_P12_PASSWORD がありません。"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$P12" | base64 --decode >"$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          echo "CODESIGN_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+
+      - name: ビルドして署名する
+        run: RELEASE=1 CODESIGN_IDENTITY="$SIGNING_IDENTITY" ./build.sh
+
+      - name: 署名を確かめる
+        run: |
+          codesign --verify --deep --strict --verbose=2 build/MiniLauncher.app
+          codesign -d -r- build/MiniLauncher.app
+
+      - name: リリースに付けて公開する
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --generate-notes --title "$TAG"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false --latest
+
+      - name: 一時キーチェーンを消す
+        if: always()
+        run: |
+          if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$CODESIGN_KEYCHAIN" || true
+          fi

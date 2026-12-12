@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
+)
+
+// startUpdater は、リリースのビルドで自動アップデートを始め、メニューに「アップデートを確認…」を足す。
+// 新しい版は GitHub Releases の zip（RELEASE=1 ./build.sh が作るもの）から取り、checksums.txt で確かめる。
+// 手元のビルド（updateRepository が空）では何もしない。
+func startUpdater(app *application.App, menu *application.Menu) {
+	if updateRepository == "" {
+		return
+	}
+	source, err := github.New(github.Config{
+		Repository:    updateRepository,
+		ChecksumAsset: "checksums.txt",
+	})
+	if err != nil {
+		log.Printf("自動アップデートを始められませんでした: %v", err)
+		return
+	}
+	if err := app.Updater.Init(updater.Config{
+		CurrentVersion: version,
+		Providers:      []updater.Provider{source},
+	}); err != nil {
+		log.Printf("自動アップデートを始められませんでした: %v", err)
+		return
+	}
+
+	// 手で確かめたときは、新しい版がなくても Wails の更新の窓を出して「最新です」と見せる。
+	menu.Add("アップデートを確認…").OnClick(func(*application.Context) {
+		go func() {
+			if err := app.Updater.CheckAndInstall(context.Background()); err != nil {
+				log.Printf("アップデートを確認できませんでした: %v", err)
+			}
+		}()
+	})
+
+	// 定期の確認は、新しい版が見つかったときだけ窓を出す（Wails の CheckInterval は、
+	// 新しい版がなくても毎回「最新です」の窓を出してしまうので使わない）。
+	go func() {
+		time.Sleep(updateFirstCheck)
+		for {
+			checkForUpdate(app.Updater)
+			time.Sleep(updateCheckInterval)
+		}
+	}()
+}
+
+// checkForUpdate は、新しい版があれば更新の窓を出して取ってくる。なければ何も出さない。
+func checkForUpdate(u *updater.Updater) {
+	switch u.State() {
+	case updater.StateIdle, updater.StateUpToDate, updater.StateAvailable, updater.StateError:
+	default:
+		return // 取ってきている途中か、取ってきて再起動を待っている
+	}
+	ctx := context.Background()
+	release, err := u.Check(ctx)
+	if err != nil {
+		log.Printf("アップデートを確認できませんでした: %v", err)
+		return
+	}
+	if release == nil {
+		return
+	}
+	if err := u.CheckAndInstall(ctx); err != nil {
+		log.Printf("アップデートを取ってこられませんでした: %v", err)
+	}
+}

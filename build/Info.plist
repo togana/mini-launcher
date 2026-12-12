@@ -6,19 +6,20 @@
 	<string>MiniLauncher</string>
 	<key>CFBundleDisplayName</key>
 	<string>MiniLauncher</string>
-	<!-- config.go の appID と同じにする -->
+	<!-- config.go の appID と同じにする。手元のビルドでは ./build.sh が末尾に .dev を付ける -->
 	<key>CFBundleIdentifier</key>
-	<string>local.minilauncher</string>
+	<string>io.github.togana.minilauncher</string>
 	<key>CFBundleExecutable</key>
 	<string>minilauncher</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<!-- 2つとも ./build.sh が version.go の値で書き換える -->
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>0.0.0</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<!-- Dock に出さない常駐アプリ -->
