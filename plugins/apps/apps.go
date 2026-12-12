@@ -1,7 +1,9 @@
 package apps
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -55,14 +57,31 @@ func NewIndex(roots []string, usageFile string, displayName func(string) string)
 		usage:       map[string]int{},
 	}
 	if usageFile != "" {
-		if data, err := os.ReadFile(usageFile); err == nil {
-			_ = json.Unmarshal(data, &ix.usage)
-			if ix.usage == nil {
-				ix.usage = map[string]int{}
-			}
-		}
+		ix.usage = loadUsage(usageFile)
 	}
 	return ix
+}
+
+// loadUsage は起動回数を読む。読めないファイルは path.broken に移して残す。
+// そのままにすると、次の起動のときに 1 件だけの中身で上書きして、元の回数を戻せなくなる。
+func loadUsage(path string) map[string]int {
+	data, err := os.ReadFile(path)
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return map[string]int{}
+	}
+	var usage map[string]int
+	if parseErr := json.Unmarshal(data, &usage); parseErr != nil {
+		if err := atomicfile.SetAside(path); err != nil {
+			log.Printf("読めない起動回数のファイルを退避できませんでした: %v", err)
+		} else {
+			log.Printf("起動回数を読めなかったので %s.broken に移しました: %v", path, parseErr)
+		}
+		return map[string]int{}
+	}
+	if usage == nil {
+		usage = map[string]int{}
+	}
+	return usage
 }
 
 const maxDepth = 2
@@ -231,5 +250,7 @@ func (ix *Index) RecordLaunch(path string) {
 	if err != nil || ix.usageFile == "" {
 		return
 	}
-	_ = atomicfile.Write(ix.usageFile, data, 0o600)
+	if err := atomicfile.Write(ix.usageFile, data, 0o600); err != nil {
+		log.Printf("起動回数を保存できませんでした: %v", err)
+	}
 }

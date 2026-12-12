@@ -1,11 +1,14 @@
 package apps
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +91,97 @@ func TestRecordLaunchKeepsCountsOfReleasedUsageFile(t *testing.T) {
 	want := map[string]int{safari: 5, "/Applications/Uninstalled.app": 7}
 	if got := readUsage(t, usage); !reflect.DeepEqual(got, want) {
 		t.Errorf("usage.json = %v, want %v", got, want)
+	}
+}
+
+// 読めない usage.json をそのままにすると、次の起動で 1 件だけの中身に上書きされ、元の回数を戻せなくなる。
+func TestIndexSetsAsideUsageFileItCannotRead(t *testing.T) {
+	for name, content := range map[string]string{
+		"途中で切れている": `{"/Applications/Safari.app": 4, "/Applications/Sp`,
+		"回数が数字でない": `{"/Applications/Safari.app": 4, "/Applications/Spotify.app": "many"}`,
+		"形が違う":     `["/Applications/Safari.app"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			makeTree(t, root, "Safari.app")
+			safari := filepath.Join(root, "Safari.app")
+			usage := filepath.Join(t.TempDir(), "usage.json")
+			if err := os.WriteFile(usage, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			ix := NewIndex([]string{root}, usage, nil)
+			ix.Rescan()
+
+			if kept, err := os.ReadFile(usage + ".broken"); err != nil || string(kept) != content {
+				t.Fatalf("usage.json.broken = %q, %v; want the unreadable file kept as it was", kept, err)
+			}
+			if _, err := os.Stat(usage); !os.IsNotExist(err) {
+				t.Errorf("usage.json still exists after it was set aside (err = %v)", err)
+			}
+
+			ix.RecordLaunch(safari)
+			if got, want := readUsage(t, usage), map[string]int{safari: 1}; !reflect.DeepEqual(got, want) {
+				t.Errorf("usage.json = %v, want %v (counts start over, nothing half-read is carried on)", got, want)
+			}
+			if kept, _ := os.ReadFile(usage + ".broken"); string(kept) != content {
+				t.Errorf("usage.json.broken changed after a launch: %q", kept)
+			}
+		})
+	}
+}
+
+// 空のファイルは「まだ何も記録していない」と同じで、退避するものがない。
+func TestIndexTreatsEmptyUsageFileAsNoCounts(t *testing.T) {
+	root := t.TempDir()
+	makeTree(t, root, "Safari.app")
+	safari := filepath.Join(root, "Safari.app")
+	usage := filepath.Join(t.TempDir(), "usage.json")
+	if err := os.WriteFile(usage, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ix := NewIndex([]string{root}, usage, nil)
+	ix.Rescan()
+	ix.RecordLaunch(safari)
+
+	if _, err := os.Stat(usage + ".broken"); !os.IsNotExist(err) {
+		t.Errorf("an empty usage.json was set aside (err = %v)", err)
+	}
+	if got, want := readUsage(t, usage), map[string]int{safari: 1}; !reflect.DeepEqual(got, want) {
+		t.Errorf("usage.json = %v, want %v", got, want)
+	}
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	before, flags := log.Writer(), log.Flags()
+	log.SetOutput(&out)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(before)
+		log.SetFlags(flags)
+	})
+	return &out
+}
+
+// 保存に失敗しても起動は続けるが、黙っていると並び順が育たない理由がわからない。
+func TestRecordLaunchLogsWhenUsageFileCannotBeWritten(t *testing.T) {
+	root := t.TempDir()
+	makeTree(t, root, "Safari.app")
+	safari := filepath.Join(root, "Safari.app")
+	usage := filepath.Join(t.TempDir(), "no-such-dir", "usage.json")
+	out := captureLog(t)
+
+	ix := NewIndex([]string{root}, usage, nil)
+	ix.Rescan()
+	ix.RecordLaunch(safari)
+
+	if !strings.Contains(out.String(), "起動回数を保存できませんでした") {
+		t.Errorf("log = %q, want a line saying the count was not saved", out.String())
+	}
+	if got := names(ix.Search("s", 0)); !reflect.DeepEqual(got, []string{"Safari"}) {
+		t.Errorf("Search(s) = %v after a failed save, want the index still usable", got)
 	}
 }
