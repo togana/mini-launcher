@@ -384,6 +384,22 @@ describe("矢印と囲い", () => {
     expect(screen.canUndo()).toBe(true);
   });
 
+  test("離した場所が最後に動かした場所と違っても、離した場所までを図形にする", async () => {
+    screen = await openEditor(backend);
+    await tool("R");
+
+    screen.press(100, 100);
+    screen.moveTo(200, 150);
+    screen.release(300, 200);
+    expect(drawn()).toEqual([{ kind: "rect", x: 100, y: 100, w: 200, h: 100, color: RED, width: 5 }]);
+
+    // 動いたという知らせが 1 つもなくても、離した場所まで引いたことにする。
+    await tool("A");
+    screen.press(100, 300);
+    screen.release(300, 400);
+    expect(drawn()[1]).toMatchObject({ kind: "path", tail: [100, 300], tip: [300, 400] });
+  });
+
   test("縮めて出している画像では、画面の位置を画像のピクセルに直す。太さは画面で選んだとおりに見える", async () => {
     screen = await openEditor(backend);
     screen.display.zoom = 0.5;
@@ -725,14 +741,31 @@ describe("テキスト", () => {
 
     expect(drawn()).toEqual([expect.objectContaining({ kind: "text", text: "大きい", x: 200, size: 72 })]);
 
-    // 打っている途中で大きさを替えると、入力欄もその大きさになる。
+    // 打っている途中で大きさを替えると、入力欄もその大きさになる。押した所（画像の 200, 400）は、行の中央のまま。
     screen.press(100, 200);
     screen.write("小さい");
     screen.click(screen.$("#size-1")!);
-    await screen.settle(() => expect(box()).toMatchObject({ width: 3 * 8 + 16, height: 20.8, font: 16 }));
+    await screen.settle(() =>
+      expect(box()).toMatchObject({ top: round(((400 - 10.4 / 0.5) / 600) * 100), width: 3 * 8 + 16, height: 20.8, font: 16 }),
+    );
     screen.key("Enter");
 
-    expect(drawn()[1]).toMatchObject({ kind: "text", text: "小さい", size: 32 });
+    expect(drawn()[1]).toMatchObject({ kind: "text", text: "小さい", x: 200, y: 400 + 32 * 0.4, size: 32 });
+  });
+
+  test("打っている途中で文字の大きさを替えても、押した所が 1 行目の縦の中央のまま", async () => {
+    screen = await openEditor(backend);
+    await tool("T");
+    screen.press(200, 150);
+    screen.write("メモ");
+    await screen.settle(() => expect(box()).toMatchObject({ top: round(((150 - 15.6) / 600) * 100), font: 24 }));
+
+    await pick("#size-3");
+    await screen.settle(() => expect(box()).toMatchObject({ left: 25, top: round(((150 - 23.4) / 600) * 100), font: 36 }));
+    screen.key("Enter");
+
+    // 行の中央が 150 のまま。canvas の代わりでは、ベースラインは 150 + 36 × 0.4。
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "text", text: "メモ", x: 200, y: 164.4, size: 36 })]);
   });
 
   test("色は確定したときに選んでいるもの。明るい色の文字には暗い縁、ほかには白い縁を付ける", async () => {
@@ -913,6 +946,23 @@ describe("動かす", () => {
 
     screen.drag([100, 150], [103, 150]);
     expect(drawn()).toEqual([{ ...box, x: 206 }]);
+  });
+
+  test("動かすときも、離した場所までを動かした先にする", async () => {
+    await boxed();
+
+    screen.press(100, 150);
+    screen.moveTo(120, 150);
+    screen.release(160, 190);
+    expect(drawn()).toEqual([{ ...RECT, x: 160, y: 140 }]);
+
+    // 動いたという知らせがなくても、3px 以上離れた所で離せば動く。満たなければ動かない。
+    screen.press(160, 190);
+    screen.release(170, 190);
+    expect(drawn()).toEqual([{ ...RECT, x: 170, y: 140 }]);
+    screen.press(170, 190);
+    screen.release(172, 190);
+    expect(drawn()).toEqual([{ ...RECT, x: 170, y: 140 }]);
   });
 
   test("いったん動きはじめたら、元の場所の近くへ戻しても付いてくる", async () => {
@@ -1137,6 +1187,20 @@ describe("形を変える", () => {
 
     expect(drawn()).toEqual([expect.objectContaining({ kind: "path", tail: [100, 300], tip: [350, 250] })]);
     letter("Z", { metaKey: true });
+    expect(drawn()).toEqual([expect.objectContaining(ARROW)]);
+  });
+
+  test("形を変えるときも、離した場所までを変えた形にする", async () => {
+    await arrowed();
+
+    screen.press(300, 300);
+    screen.moveTo(320, 300);
+    screen.release(350, 250);
+    expect(drawn()).toEqual([expect.objectContaining({ kind: "path", tail: [100, 300], tip: [350, 250] })]);
+
+    // 動いたという知らせがなくても、離れた所で離せば、そこまで変わる。
+    screen.press(350, 250);
+    screen.release(300, 300);
     expect(drawn()).toEqual([expect.objectContaining(ARROW)]);
   });
 

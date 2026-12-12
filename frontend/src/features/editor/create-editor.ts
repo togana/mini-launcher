@@ -280,7 +280,14 @@ export function createEditor() {
 
   function pickSize(index: number) {
     setSize(index);
-    setEditing((at) => at && { ...at, size: SIZES[index].font / at.zoom });
+    setEditing((at) => {
+      if (!at) return at;
+      const size = SIZES[index].font / at.zoom;
+      // 新しく打っているときは、押した場所が1行目の縦の中央のままになるように、上端をずらす。
+      // 置いたテキストを打ち直しているときは、上端を動かさない。
+      const y = at.index === null ? at.y + ((at.size - size) * LINE_HEIGHT) / 2 : at.y;
+      return { ...at, size, y };
+    });
     const zoom = zoomNow();
     restyle((shape) =>
       shape.kind === "text" ? { ...shape, size: SIZES[index].font / zoom } : { ...shape, width: SIZES[index].stroke / zoom },
@@ -335,18 +342,17 @@ export function createEditor() {
     canvas.setPointerCapture(event.pointerId);
   }
 
-  function pointermove(event: PointerEvent) {
-    const point = toImage(event);
+  // つかんでいる図形・引いている図形を、ポインタの場所まで進める。変わったら true。
+  function follow(point: { x: number; y: number; zoom: number }) {
     if (drag?.handle) {
       const handle = drag.handle;
       // つまみは、画像の外へは出さない。
       const at = handlesOf(drag.from).find((h) => JSON.stringify(h.handle) === JSON.stringify(handle))!;
       const dx = Math.min(Math.max(at.x + point.x - drag.x, 0), canvas.width) - at.x;
       const dy = Math.min(Math.max(at.y + point.y - drag.y, 0), canvas.height) - at.y;
-      if (!drag.to && Math.hypot(point.x - drag.x, point.y - drag.y) * point.zoom < NUDGE) return;
+      if (!drag.to && Math.hypot(point.x - drag.x, point.y - drag.y) * point.zoom < NUDGE) return false;
       drag.to = reshaped(drag.from, handle, dx, dy);
-      redrawSoon();
-      return;
+      return true;
     }
     if (drag) {
       // はじめから端にある図形は、つかんだ場所より外へ行かないようにするだけで、内側へは飛ばさない。
@@ -355,21 +361,28 @@ export function createEditor() {
         Math.min(Math.max(value, Math.min(inset, start)), Math.max(size - inset, start));
       const dx = keep(point.x, drag.x, canvas.width) - drag.x;
       const dy = keep(point.y, drag.y, canvas.height) - drag.y;
-      if (!drag.to && Math.hypot(dx, dy) * point.zoom < NUDGE) return;
+      if (!drag.to && Math.hypot(dx, dy) * point.zoom < NUDGE) return false;
       drag.to = moved(drag.from, dx, dy);
-      redrawSoon();
-      return;
+      return true;
     }
-    if (!draft) {
+    if (!draft) return false;
+    if (draft.kind === "arrow") draft = { ...draft, x2: point.x, y2: point.y };
+    else if (draft.kind === "rect") draft = { ...draft, w: point.x - draft.x, h: point.y - draft.y };
+    return true;
+  }
+
+  function pointermove(event: PointerEvent) {
+    const point = toImage(event);
+    if (!drag && !draft) {
       hoverOn(event.buttons === 0 && !busy ? grabAt(point) : null);
       return;
     }
-    if (draft.kind === "arrow") draft = { ...draft, x2: point.x, y2: point.y };
-    else if (draft.kind === "rect") draft = { ...draft, w: point.x - draft.x, h: point.y - draft.y };
-    redrawSoon();
+    if (follow(point)) redrawSoon();
   }
 
-  function pointerup() {
+  function pointerup(event: PointerEvent) {
+    // 離した場所は、最後に動いたと知らされた場所と違うことがある。離した場所までを図形にする。
+    follow(toImage(event));
     if (drag) {
       const { index, to, zoom, handle, from } = drag;
       drag = null;
