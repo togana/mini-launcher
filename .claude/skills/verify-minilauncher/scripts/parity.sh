@@ -65,6 +65,14 @@ expect_row() {
 	fi
 }
 
+# 「消して変更」の確認が出ているか。出ていないときの esc は画面を閉じ、↵ は別の行の操作になるので、押す前に確かめる。
+pending() { [[ $($V ab get text '#hints' 2>/dev/null || true) == *消して変更* ]]; }
+expect_pending() {
+	pending && return
+	echo "設定画面で「消して変更」の確認が出ているはずが、出ていません。parity.sh の手順を、いまの件数の選択肢と履歴の件数に合わせてください。" >&2
+	exit 4
+}
+
 # $ROOT/current は全セッションで共有で、ほかのセッションの build で向き先が変わる。
 # そのままだと途中から相手の実行を操作してしまうので、build が出した RUN_ID をすぐ固定する。
 built=$(SKIP_BUILD_SH=${SKIP_BUILD_SH:-} $V build | tee /dev/stderr)
@@ -130,23 +138,27 @@ key ArrowDown
 key ArrowDown
 key ArrowDown
 expect_row '履歴に残す件数'
-key ArrowRight
-snap settings-count-500
-record settings-count-500
+key ArrowLeft
+snap settings-count-step
+record settings-count-step
 key Backspace
 record settings-reset
-key ArrowLeft
-record settings-count-100
-key ArrowLeft
-snap settings-confirm-50
-record settings-confirm-50
+# 履歴（60 件）が消える件数まで減らし、確認を出す。既定の件数は変わることがあるので、回数は決め打ちしない。
+for _ in 1 2 3 4 5 6; do
+	pending && break
+	key ArrowLeft
+done
+expect_pending
+snap settings-confirm
+record settings-confirm
 key Escape
 snap settings-cancel
 record settings-cancel
 key ArrowLeft
+expect_pending
 key Enter
-snap settings-applied-50
-record settings-applied-50
+snap settings-applied
+record settings-applied
 key ArrowDown
 expect_row '履歴を残す期間'
 key ArrowLeft
