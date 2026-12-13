@@ -1,0 +1,450 @@
+// 注釈画面の取り消し・やり直しの oracle（undo.oracle.test.tsx）が使う、操作の並びの組み立てと、手で持つ取り消しの規則。
+// テストを登録しないので、oracle ファイルの解決（resolve）とモデルの両方から読める。
+// 本番のコードは読まない。使う数値は、ドキュメントとテストに書かれたもの（下の出どころ）を写している。
+
+// ── 並びの文法 ──────────────────────────────────────────────
+
+// 生成する操作。どれも、利用者が画面でする操作の1回分。
+export const OPS = [
+  "draw",
+  "draw",
+  "tiny",
+  "nudge",
+  "move",
+  "moveBack",
+  "reshape",
+  "reshapeBack",
+  "edgePull",
+  "recolor",
+  "resize",
+  "textAdd",
+  "retype",
+  "textStep",
+  "delete",
+  "undo",
+  "undo",
+  "redo",
+] as const;
+export type Op = (typeof OPS)[number];
+
+// 操作と、その中身を決める4つの数（どの図形・どの向き・どの色などを、それぞれの操作が自分で読む）。
+export type Step = { op: Op; p: number; q: number; r: number; s: number };
+// zoom は表示の倍率（画面の px ÷ 画像のピクセル）。縮めて出している大きな画像では 0.5。
+export type History = { zoom: number; steps: Step[] };
+export const ZOOMS = [1, 0.5];
+export const MAX_STEPS = 14;
+export const PARAM = 9999;
+
+// 打つ文字。空・空白だけ・末尾に空白（確定で落ちる）・途中に空白を含む。長さは3文字まで。
+export const TEXTS = ["", " ", "あ", "ab", "ab ", "x y"];
+
+// ── ドライバーに渡す、画面への入力 ──────────────────────────────
+
+// 座標は画像のピクセル。ドライバーが表示の倍率を掛けて画面の位置にする。
+export type Command =
+  | { t: "key"; key: string; code: string; meta?: boolean; shift?: boolean }
+  | { t: "press" | "move" | "release" | "dbl"; x: number; y: number }
+  | { t: "click"; id: string }
+  | { t: "write"; text: string };
+
+// 1つの操作の結果。effect は見た目と取り消しの履歴に何が起きるべきか。
+// change: 見た目が変わり、取り消しの履歴に1段積まれる。noop: 見た目も履歴も変わらない。
+// undo / redo: 取り消し・やり直し（戻れる先・進める先がなければ、何も変わらない）。
+export type Effect = "change" | "noop" | "undo" | "redo";
+export type Planned = { commands: Command[]; effect: Effect; labels: string[] };
+
+// ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
+
+// 画像の大きさ（test/backend.ts の SHOT）。これを横 4・縦 3 のマスに分け、1マスに図形を1つずつ置く。
+// 図形どうしが重ならないので、つかむ場所が別の図形に当たることがない（重なりの規則は、この oracle の外）。
+const W = 800;
+const H = 600;
+const CELL = 200;
+const COLS = 4;
+const CELLS = 12;
+// 画面で 3px に満たない動きは、動かしたことにしない（editor.test.tsx:918, :939）。
+const NUDGE = 3;
+// 動かしている間、つかんだ場所は画像の端から画面の 16px 内側にとどまる（editor.test.tsx「画像の外まで引いても…16px 内側」）。
+const EDGE = 16;
+// 太さの小・中・大で、文字は 16・24・36px（editor.test.tsx:729）。
+const FONTS = [16, 24, 36];
+// ⌘+ / ⌘− で1段ずつ変える文字の大きさ（create-editor.ts の FONT_STEPS の説明と editor.test.tsx:1703, :1725）。
+const FONT_STEPS = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 72, 96];
+// テキストは、この大きさまでしか大きくしない（マスからはみ出さないように）。
+const TEXT_MAX_PX = 36;
+// 確定した文字は、1行目の縦の中央が押した場所になり、行の高さは文字の大きさの 1.3 倍（editor.test.tsx:551, :757）。
+const LINE = 1.3;
+
+// ── 手で持つ図形 ──────────────────────────────────────────
+
+// 本番の図形（shapes.ts の Shape）と同じ3種類。色は COLORS の番号、size は SIZES の番号で持つ（モデルだけの持ち方）。
+// テキストの px は、画面での文字の大きさ。edge は、左の辺が画像の左端（x = 0）にある囲い（モデルだけの印）。
+type Arrow = { kind: "arrow"; cell: number; x1: number; y1: number; x2: number; y2: number; color: number; size: number };
+type Rect = { kind: "rect"; cell: number; x: number; y: number; w: number; h: number; color: number; size: number; edge: boolean };
+type Text = { kind: "text"; cell: number; x: number; y: number; text: string; color: number; px: number };
+type Shape = Arrow | Rect | Text;
+
+type State = { shapes: Shape[]; past: Shape[][]; future: Shape[][]; color: number; size: number };
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const origin = (cell: number) => ({ cx: (cell % COLS) * CELL, cy: Math.floor(cell / COLS) * CELL });
+const sign = (n: number) => (n % 2 ? -1 : 1);
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+
+// 図形をつかむ点。囲いは左の辺の中央、矢印は軸の中央、テキストは左上のすぐ内側。
+// どれも、つまみ（囲いの角・矢印の端）から画面の 8px より離れている。
+function grabOf(shape: Shape) {
+  if (shape.kind === "rect") return { x: shape.x, y: shape.y + shape.h / 2 };
+  if (shape.kind === "arrow") return { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2 };
+  return { x: shape.x + 2, y: shape.y + 2 };
+}
+
+// 図形が収まっているべき範囲（マスの中の座標）。
+// 囲いとテキストは 40〜185、矢印は矢じりの幅のぶん内側の 50〜150。端の囲いだけは、左の辺が x = 0 のまま。
+// テキストは、いちばん長い3文字を最大の大きさにしても収まる幅と高さで見る。
+function fits(shape: Shape, zoom: number) {
+  const { cx, cy } = origin(shape.cell);
+  const inside = (x0: number, y0: number, x1: number, y1: number, lo: number, hi: number) =>
+    x0 >= cx + lo && y0 >= cy + lo && x1 <= cx + hi && y1 <= cy + hi;
+  if (shape.kind === "arrow") {
+    const long = Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) >= 45;
+    const [x0, x1] = [Math.min(shape.x1, shape.x2), Math.max(shape.x1, shape.x2)];
+    const [y0, y1] = [Math.min(shape.y1, shape.y2), Math.max(shape.y1, shape.y2)];
+    return long && inside(x0, y0, x1, y1, 50, 150);
+  }
+  if (shape.kind === "rect") {
+    if (shape.w < 50 || shape.h < 50) return false;
+    if (shape.edge) return shape.x === 0 && shape.y >= cy + 40 && shape.y + shape.h <= cy + 185 && shape.w <= 150;
+    return inside(shape.x, shape.y, shape.x + shape.w, shape.y + shape.h, 40, 185);
+  }
+  const width = (3 * TEXT_MAX_PX) / 2 / zoom;
+  const height = (LINE * TEXT_MAX_PX) / zoom;
+  return inside(shape.x, shape.y, shape.x + width, shape.y + height, 40, 185);
+}
+
+function movedBy(shape: Shape, dx: number, dy: number): Shape {
+  if (shape.kind === "arrow") return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy };
+  return { ...shape, x: shape.x + dx, y: shape.y + dy };
+}
+
+// requested を、収まる範囲で 0 に近づけていく（収まらなければ 0）。
+function fitDelta(make: (d: number) => Shape, requested: number, zoom: number) {
+  for (let d = requested; d !== 0; d -= Math.sign(d)) if (fits(make(d), zoom)) return d;
+  return 0;
+}
+
+// 本番の「画面で 3px に満たない動きは動かさない」。
+const moves = (dx: number, dy: number, zoom: number) => Math.hypot(dx, dy) * zoom >= NUDGE;
+
+// 文字を1段大きく・小さく。端の段より先へは変えない（editor.test.tsx:1725）。
+function stepped(px: number, step: 1 | -1) {
+  const i = FONT_STEPS.indexOf(px);
+  return FONT_STEPS[clamp(i + step, 0, FONT_STEPS.length - 1)];
+}
+
+const key = (k: string, code: string, extra: { meta?: boolean; shift?: boolean } = {}): Command => ({ t: "key", key: k, code, ...extra });
+const ESC = key("Escape", "Escape");
+const at = (t: "press" | "move" | "release" | "dbl", p: { x: number; y: number }): Command => ({ t, x: p.x, y: p.y });
+const click = (p: { x: number; y: number }) => [at("press", p), at("release", p)];
+
+// ── 並びを、画面への入力と、起きるべきことに直す ─────────────────────────
+
+// 並びの各操作を、いまの状態で意味のある入力に直す（対象がなければ、できる操作に置き換える）。
+// 取り消しの規則は、承認された法則そのもの: 見た目を変えた操作だけが1段積まれ、⌘Z で1段戻り、⇧⌘Z で1段進み、
+// 見た目を変える新しい操作はやり直し先を捨てる。見た目を変えない操作は、どちらも変えない。
+export function simulate(history: History): Planned[] {
+  const zoom = history.zoom;
+  const state: State = { shapes: [], past: [], future: [], color: 0, size: 1 };
+  const out: Planned[] = [];
+  for (const step of history.steps) {
+    const before = state.shapes;
+    const pending = state.future.length > 0;
+    const planned = plan(state, step, zoom);
+    if (planned.effect === "change" || planned.effect === "noop") {
+      planned.effect = same(before, state.shapes) ? "noop" : "change";
+      if (planned.effect === "change") {
+        state.past = [...state.past, before];
+        state.future = [];
+        if (pending) planned.labels.push("redo discarded by a change");
+      } else if (pending) planned.labels.push("no-op while redo is pending");
+    }
+    out.push(planned);
+  }
+  return out;
+}
+
+const free = (state: State) => Array.from({ length: CELLS }, (_, i) => i).filter((c) => !state.shapes.some((s) => s.cell === c));
+
+function plan(state: State, step: Step, zoom: number): Planned {
+  const { p, q, r, s } = step;
+  const n = state.shapes.length;
+  const cells = free(state);
+  const pick = <T extends Shape>(list: T[]) => list[p % list.length];
+  const indexOf = (shape: Shape) => state.shapes.indexOf(shape);
+  const set = (i: number, shape: Shape) => (state.shapes = state.shapes.map((x, j) => (j === i ? shape : x)));
+  const result = (labels: string[], commands: Command[], effect: Effect = "change"): Planned => ({ commands, effect, labels });
+
+  // 対象がない操作は、描くか、押すだけに置き換える。
+  const fallback = (): Planned => (cells.length ? plan(state, { ...step, op: "draw" }, zoom) : plan(state, { ...step, op: "nudge" }, zoom));
+
+  switch (step.op) {
+    case "draw": {
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const cell = cells[p % cells.length];
+      const { cx, cy } = origin(cell);
+      const kind = q % 3 === 2 && cell % COLS === 0 ? "edge" : q % 3 === 0 ? "arrow" : "rect";
+      if (kind === "arrow") {
+        const a = { x: cx + 50 + (r % 11), y: cy + 50 + (s % 101) };
+        const b = { x: cx + 130 + (s % 21), y: cy + 50 + (r % 101) };
+        state.shapes = [...state.shapes, { kind: "arrow", cell, x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: state.color, size: state.size }];
+        return result(["draw"], [key("a", "KeyA"), at("press", a), at("move", b), at("release", b)]);
+      }
+      const edge = kind === "edge";
+      const a = { x: edge ? 0 : cx + 40 + (r % 21), y: cy + 40 + (s % 21) };
+      const b = { x: a.x + (edge ? 100 : 80) + (s % 21), y: a.y + 80 + (r % 21) };
+      state.shapes = [...state.shapes, { kind: "rect", cell, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, color: state.color, size: state.size, edge }];
+      return result([edge ? "draw at the edge" : "draw"], [key("r", "KeyR"), at("press", a), at("move", b), at("release", b)]);
+    }
+    case "tiny": {
+      // 図形のない所を押してすぐ離す。描くには短すぎるので、何も起きない。
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const { cx, cy } = origin(cells[p % cells.length]);
+      return result(["click on empty"], [key("a", "KeyA"), ...click({ x: cx + 100, y: cy + 100 })], "noop");
+    }
+    case "nudge": {
+      // 図形をつかんで、画面で 2px だけ動かして離す。動かしたことにならない。
+      if (!n) return fallback();
+      const g = grabOf(pick(state.shapes));
+      const to = { x: g.x + 2 / zoom, y: g.y };
+      return result(["nudge"], [at("press", g), at("move", to), at("release", to), ESC], "noop");
+    }
+    case "move":
+    case "moveBack": {
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      const i = indexOf(shape);
+      // 端の囲いは、横には動かさない（はじめから端にある図形は外へ行かない、という別の規則を避ける）。
+      const wantX = shape.kind === "rect" && shape.edge ? 0 : sign(q) * (10 + (r % 16));
+      const wantY = sign(r) * (s % 26);
+      const dx = fitDelta((d) => movedBy(shape, d, 0), wantX, zoom);
+      const dy = fitDelta((d) => movedBy(shape, dx, d), wantY, zoom);
+      const g = grabOf(shape);
+      const to = { x: g.x + dx, y: g.y + dy };
+      if (step.op === "moveBack") {
+        // 遠くまで動かしてから、ちょうど元の場所に戻して離す。
+        return result(["moved back"], [at("press", g), at("move", to), at("move", g), at("release", g), ESC], "noop");
+      }
+      if (moves(dx, dy, zoom)) set(i, movedBy(shape, dx, dy));
+      return result(["move"], [at("press", g), at("move", to), at("release", to), ESC]);
+    }
+    case "reshape":
+    case "reshapeBack": {
+      const handled = state.shapes.filter((x): x is Arrow | Rect => x.kind !== "text");
+      if (!handled.length) return fallback();
+      const shape = pick(handled);
+      const i = indexOf(shape);
+      // つまみと、つまみを dx・dy 動かした形。囲いの角は、その角だけが動き、向かいの角はそのまま（shapes.test.ts:103）。
+      let point: { x: number; y: number };
+      let make: (dx: number, dy: number) => Shape;
+      if (shape.kind === "arrow") {
+        const end = q % 2 ? 2 : 1;
+        point = end === 1 ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 };
+        make = (dx, dy) => (end === 1 ? { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy } : { ...shape, x2: shape.x2 + dx, y2: shape.y2 + dy });
+      } else {
+        // 端の囲いの左の角は、ここでは動かさない（edgePull で外へ引く）。
+        const ccx = shape.edge ? 1 : q % 2;
+        const ccy = Math.floor(q / 2) % 2;
+        point = { x: shape.x + ccx * shape.w, y: shape.y + ccy * shape.h };
+        make = (dx, dy) => ({
+          ...shape,
+          x: ccx ? shape.x : shape.x + dx,
+          y: ccy ? shape.y : shape.y + dy,
+          w: ccx ? shape.w + dx : shape.w - dx,
+          h: ccy ? shape.h + dy : shape.h - dy,
+        });
+      }
+      const dx = fitDelta((d) => make(d, 0), sign(r) * (10 + (s % 16)), zoom);
+      const dy = fitDelta((d) => make(dx, d), sign(s) * (r % 26), zoom);
+      const to = { x: point.x + dx, y: point.y + dy };
+      if (step.op === "reshapeBack") {
+        return result(["handle moved back"], [at("press", point), at("move", to), at("move", point), at("release", point), ESC], "noop");
+      }
+      if (moves(dx, dy, zoom)) set(i, make(dx, dy));
+      return result(["reshape"], [at("press", point), at("move", to), at("release", to), ESC]);
+    }
+    case "edgePull": {
+      // 画像の左端にある囲いを、外へ引く。端より外へは出ないので、形も場所も変わらない。
+      const edges = state.shapes.filter((x): x is Rect => x.kind === "rect" && x.edge);
+      if (!edges.length) {
+        const column0 = cells.filter((c) => c % COLS === 0);
+        if (column0.length) return plan(state, { op: "draw", p: cells.indexOf(column0[p % column0.length]), q: 2, r, s }, zoom);
+        return plan(state, { ...step, op: "nudge" }, zoom);
+      }
+      const shape = pick(edges);
+      if (q % 2 === 0) {
+        // 図形ごと引く（つかんだ場所が端にあるので、外へは行かない）。
+        const g = grabOf(shape);
+        const out = { x: -20, y: g.y };
+        return result(["edge shape pulled out"], [at("press", g), at("move", out), at("release", out), ESC], "noop");
+      }
+      // 左の角のつまみを引く（つまみは画像の外へ出ない）。
+      const corner = { x: 0, y: shape.y + (Math.floor(q / 2) % 2) * shape.h };
+      const out = { x: -20, y: corner.y };
+      return result(["edge handle pulled out"], [at("press", corner), at("move", out), at("release", out), ESC], "noop");
+    }
+    case "recolor": {
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      const color = r % 6;
+      // 色を選ぶと、次に描く色も替わる。選んでいる図形の色が替わる（同じ色なら変わらない）。
+      state.color = color;
+      set(indexOf(shape), { ...shape, color });
+      const digit = String(color + 1);
+      return result([shape.color === color ? "same color" : "recolor"], [...click(grabOf(shape)), key(digit, "Digit" + digit), ESC]);
+    }
+    case "resize": {
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      const size = r % 3;
+      state.size = size;
+      const next: Shape = shape.kind === "text" ? { ...shape, px: FONTS[size] } : { ...shape, size };
+      set(indexOf(shape), next);
+      return result([same(next, shape) ? "same size" : "resize"], [...click(grabOf(shape)), { t: "click", id: `size-${size + 1}` }, ESC]);
+    }
+    case "textAdd": {
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const cell = cells[p % cells.length];
+      const { cx, cy } = origin(cell);
+      const typed = TEXTS[q % TEXTS.length];
+      const px = FONTS[state.size];
+      const point = { x: cx + 40 + (r % 21), y: cy + 100 };
+      const text = typed.replace(/\s+$/, "");
+      // 押した場所が1行目の縦の中央。末尾の空白は落ち、空白だけなら何も入らない（editor.test.tsx:558, :631）。
+      if (text.trim()) state.shapes = [...state.shapes, { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px }];
+      return result([text.trim() ? "add text" : "add blank text"], [key("t", "KeyT"), ...click(point), { t: "write", text: typed }, key("Enter", "Enter")]);
+    }
+    case "retype": {
+      const texts = state.shapes.filter((x): x is Text => x.kind === "text");
+      if (!texts.length) return plan(state, { ...step, op: "textAdd" }, zoom);
+      const shape = pick(texts);
+      const typed = TEXTS[r % TEXTS.length];
+      const text = typed.replace(/\s+$/, "");
+      // 全部消して確定すると消え、変えずに確定すると何も変わらない（editor.test.tsx:1409, :1423）。
+      if (!text.trim()) state.shapes = state.shapes.filter((x) => x !== shape);
+      else set(indexOf(shape), { ...shape, text });
+      const label = !text.trim() ? "retype to blank" : text === shape.text ? "retype unchanged" : "retype";
+      return result([label], [at("dbl", grabOf(shape)), { t: "write", text: typed }, key("Enter", "Enter")]);
+    }
+    case "textStep": {
+      const texts = state.shapes.filter((x): x is Text => x.kind === "text");
+      if (!texts.length) return plan(state, { ...step, op: "textAdd" }, zoom);
+      const shape = pick(texts);
+      const grow = q % 2 === 1 && shape.px < TEXT_MAX_PX;
+      const px = stepped(shape.px, grow ? 1 : -1);
+      set(indexOf(shape), { ...shape, px });
+      const press = grow ? key("=", "Equal", { meta: true }) : key("-", "Minus", { meta: true });
+      return result([px === shape.px ? "text step at the end" : "text step"], [...click(grabOf(shape)), press, ESC]);
+    }
+    case "delete": {
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      state.shapes = state.shapes.filter((x) => x !== shape);
+      return result(["delete"], [...click(grabOf(shape)), key("Backspace", "Backspace")]);
+    }
+    case "undo": {
+      // ⌘Z、帯のボタン、何も選んでいないときの ⌫（editor.test.tsx:1571）。どれも同じ取り消し。
+      const how = q % 3;
+      const command: Command = how === 0 ? key("z", "KeyZ", { meta: true }) : how === 1 ? { t: "click", id: "undo" } : key("Backspace", "Backspace");
+      const labels = [how === 0 ? "undo" : how === 1 ? "undo via button" : "undo via backspace"];
+      if (state.past.length) {
+        state.future = [...state.future, state.shapes];
+        state.shapes = state.past[state.past.length - 1];
+        state.past = state.past.slice(0, -1);
+      } else labels.push("nothing to undo");
+      return result(labels, [command], "undo");
+    }
+    case "redo": {
+      const button = q % 2 === 1;
+      const command: Command = button ? { t: "click", id: "redo" } : key("z", "KeyZ", { meta: true, shift: true });
+      const labels = [button ? "redo via button" : "redo"];
+      if (state.future.length) {
+        state.past = [...state.past, state.shapes];
+        state.shapes = state.future[state.future.length - 1];
+        state.future = state.future.slice(0, -1);
+      } else labels.push("nothing to redo");
+      return result(labels, [command], "redo");
+    }
+  }
+}
+
+// ── モデル ───────────────────────────────────────────────
+
+// チェックポイントの番号。0 は開いた直後、k は k 番目の操作のあと。
+// equals は、そのチェックポイントの見た目が、どのチェックポイントの見た目と同じであるべきか（change の操作では null）。
+// differsFrom は、change の操作で、見た目が変わっているべき元のチェックポイント（ほかでは null）。
+export type Expected = { effect: Effect; equals: number | null; differsFrom: number | null; canUndo: boolean; canRedo: boolean };
+
+// 見た目そのものは予測しない。取り消しの法則が言うのは「どの時点の見た目に戻るか」と「ボタンが押せるか」なので、
+// 戻り先と進み先を、チェックポイントの番号の積み上げで持つ（本番の、図形の一覧の積み上げに当たる）。
+export function expectations(planned: Planned[]): Expected[] {
+  let current = 0;
+  let past: number[] = [];
+  let future: number[] = [];
+  return planned.map((step, i) => {
+    const k = i + 1;
+    const from = current;
+    if (step.effect === "change") {
+      past = [...past, from];
+      future = [];
+      current = k;
+    } else if (step.effect === "undo" && past.length) {
+      future = [...future, current];
+      current = past[past.length - 1];
+      past = past.slice(0, -1);
+    } else if (step.effect === "redo" && future.length) {
+      past = [...past, current];
+      current = future[future.length - 1];
+      future = future.slice(0, -1);
+    }
+    const changed = step.effect === "change";
+    // 取り消し・やり直しで戻った・進んだ先は、その状態が出ていたチェックポイント。何も起きなければ、ひとつ前のまま。
+    return { effect: step.effect, equals: changed ? null : current === from ? k - 1 : current, differsFrom: changed ? from : null, canUndo: past.length > 0, canRedo: future.length > 0 };
+  });
+}
+
+// 並びに現れる場面の名前（到達の数を数える）。
+export const LABELS = [
+  "draw",
+  "draw at the edge",
+  "click on empty",
+  "nudge",
+  "move",
+  "moved back",
+  "reshape",
+  "handle moved back",
+  "edge shape pulled out",
+  "edge handle pulled out",
+  "recolor",
+  "same color",
+  "resize",
+  "same size",
+  "add text",
+  "add blank text",
+  "retype",
+  "retype unchanged",
+  "retype to blank",
+  "text step",
+  "text step at the end",
+  "delete",
+  "undo",
+  "undo via button",
+  "undo via backspace",
+  "nothing to undo",
+  "redo",
+  "redo via button",
+  "nothing to redo",
+  "no-op while redo is pending",
+  "redo discarded by a change",
+] as const;
+
+export const IMAGE = { width: W, height: H, edge: EDGE };

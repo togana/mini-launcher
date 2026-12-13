@@ -18,6 +18,8 @@
     "@pandacss/preset-base": "2.7.0",
     "@pandacss/vite": "2.7.0",
     "@solidjs/vite-plugin": "3.0.1",
+    "@tanstack/oracles": "0.0.7",
+    "fast-check": "4.11.0",
     "happy-dom": "21.0.4",
     "typescript": "7.0.2",
     "vite": "8.4.2",

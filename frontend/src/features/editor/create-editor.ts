@@ -172,7 +172,9 @@ export function createEditor() {
   }
 
   const reset = () => setAll([], [], []);
-  const change = (next: Shape[], keep = false) => setAll(next, [...past(), shapes()], [], keep);
+  // 図形が何も変わらない変更（動かして元の場所で離した、など）は、取り消しの履歴に積まず、やり直し先も捨てない。
+  const change = (next: Shape[], keep = false) =>
+    JSON.stringify(next) === JSON.stringify(shapes()) ? setAll(next, past(), future(), keep) : setAll(next, [...past(), shapes()], [], keep);
   const add = (shape: Shape) => change([...shapes(), shape]);
   // index の図形を置き換える（重なりの上下は変えない）。選んでいる図形は、そのまま選んでおく。
   const replace = (index: number, shape: Shape) => change(shapes().map((s, i) => (i === index ? shape : s)), true);
@@ -268,11 +270,9 @@ export function createEditor() {
       if (label) add(label);
       return;
     }
-    const before = shapes()[at.index];
     // 文字を全部消して確定したら、そのテキストを消す。
     if (!label) change(shapes().filter((_, i) => i !== at.index));
-    else if (JSON.stringify(label) !== JSON.stringify(before)) replace(at.index, label);
-    else redraw();
+    else replace(at.index, label);
   }
 
   function cancelText() {
@@ -333,9 +333,7 @@ export function createEditor() {
     const index = selected();
     const shape = index === null || editing() ? null : shapes()[index];
     if (!shape) return;
-    const next = apply(shape);
-    // 同じ色・太さを選び直しただけなら、取り消しの履歴を増やさない。
-    if (JSON.stringify(next) !== JSON.stringify(shape)) replace(index!, next);
+    replace(index!, apply(shape));
   }
 
   // 入力欄の大きさ（画面の px）。打った文字に合わせて広げる。
