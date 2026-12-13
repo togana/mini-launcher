@@ -16,6 +16,10 @@ name: release
 on:
   push:
     branches: [main]
+  # Dependabot の PR の自動マージは GITHUB_TOKEN で行われるので、マージしても push の workflow が動かない。
+  # 1日1回 tagpr を動かして、リリース PR に取り込む。
+  schedule:
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       tag:
@@ -33,7 +37,7 @@ concurrency:
 
 jobs:
   tagpr:
-    if: github.event_name == 'push'
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tagpr.outputs.tag }}

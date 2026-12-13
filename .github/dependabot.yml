@@ -1,9 +1,10 @@
-# 依存の更新。週に1回、PR を作る。PR は .github/workflows/check.yml が確かめる。
+# 依存の更新。週に1回、PR を作る。PR は .github/workflows/check.yml が確かめ、通れば
+# .github/workflows/dependabot-automerge.yml が自動でマージする（Wails が入っている PR は除く）。
 #
 # - Go と画面（npm）の依存は、1つの PR にまとめる。Go 側の Wails と画面の @wailsio/runtime は、
 #   同じ版でないと動かないので、別々の PR にしない。
-#   Wails が上がったときは、assets/update-window.html（Wails の更新の窓を写したもの）と、
-#   元の pkg/updater/assets/window.html を見比べてからマージする。
+#   Wails が上がったときは自動マージせず、assets/update-window.html（Wails の更新の窓を写したもの）と、
+#   元の pkg/updater/assets/window.html を見比べてから手でマージする。
 # - mise.toml の Go と Node は Dependabot の対象外なので、手で上げる。
 version: 2
 
