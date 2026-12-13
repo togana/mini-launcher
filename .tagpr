@@ -4,6 +4,10 @@
 	vPrefix = true
 	releaseBranch = main
 	versionFile = version.go
+	# 日付のバージョン（例 v2026.1213.0。年.月日.その日の何本目）。
+	# どの桁も 0 で始めないこと（0M・0D・0W で始まる桁を作らない）。Wails の自動アップデートは
+	# SemVer として比べるので、2026.01.0 のような版は「壊れた版」になり、どの版からも更新されなくなる。
+	calendarVersioning = YYYY.MM0D.MICRO
 	# 下書きで作り、zip を付けてから公開する（zip のないリリースを、古い版の自動アップデートが見つけないように）。
 	release = draft
 	changelog = true
