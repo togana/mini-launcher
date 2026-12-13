@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "oracles:gaps": "oracle-gaps --package . --source src/features/editor/create-editor.ts"
   },
   "dependencies": {
     "@solidjs/web": "2.0.5",
