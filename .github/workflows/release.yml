@@ -5,10 +5,14 @@
 #   3. 続けて macOS でビルドして自己署名し、zip と checksums.txt を下書きに付けてから公開する。
 #      アプリの自動アップデートは、公開されたリリースの zip を取りに来る。
 #
-# tagpr が GITHUB_TOKEN で打ったタグでは別の workflow が動かないので、ビルドもこの workflow でする。
+# tagpr は 自分用の GitHub App のトークンで動かす。GITHUB_TOKEN で作ったリリース PR では
+# check が承認待ちで止まるが、App のトークンなら PR の check がふつうに動く。
+# ビルドはタグで別の workflow を動かさず、この workflow の中で続けてする。
 # 失敗したリリースは、Actions の画面から「Run workflow」でタグを指定して作り直せる。
 #
-# 使う secrets（README の「リリース」を参照）:
+# 使う variables と secrets（README の「リリース」を参照）:
+#   TAGPR_APP_CLIENT_ID         tagpr 用の GitHub App の Client ID（variables）
+#   TAGPR_APP_PRIVATE_KEY       その App の秘密鍵（.pem の中身）
 #   MACOS_SIGNING_P12           署名用の証明書と秘密鍵（.p12 を base64 にしたもの）
 #   MACOS_SIGNING_P12_PASSWORD  その .p12 のパスワード
 name: release
@@ -27,9 +31,7 @@ on:
         required: true
 
 permissions:
-  contents: write
-  pull-requests: write
-  issues: read
+  contents: read
 
 concurrency:
   group: release
@@ -42,18 +44,29 @@ jobs:
     outputs:
       tag: ${{ steps.tagpr.outputs.tag }}
     steps:
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.TAGPR_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TAGPR_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
       - id: tagpr
         uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
 
   release:
     needs: tagpr
     if: ${{ !cancelled() && !failure() && (needs.tagpr.outputs.tag != '' || github.event_name == 'workflow_dispatch') }}
     runs-on: macos-26
+    permissions:
+      contents: write
     env:
       TAG: ${{ needs.tagpr.outputs.tag || inputs.tag }}
       SIGNING_IDENTITY: MiniLauncher Release
