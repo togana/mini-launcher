@@ -3,3 +3,6 @@ styled-system/
 # dist は npm run build で作る。go:embed が空のチェックアウトでも通るよう、.gitkeep だけは残す
 dist/*
 !dist/.gitkeep
+
+# 見落としのチェック（oracle-gaps）が動いているあいだの作業用フォルダ
+.oracle-gaps-*/
