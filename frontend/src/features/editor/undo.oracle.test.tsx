@@ -7,6 +7,9 @@
 ⌘Z                       // → 直前に見た目を変えた操作の、前の見た目に戻る
 ⇧⌘Z                      // → 取り消した順の逆にたどって戻る。見た目を変える新しい操作のあとは、やり直せない
 動かして元の場所で離す → ⌘Z  // → その前の変更が取り消される（空振りしない）
+打っている途中に ⌘Z         // → 入力欄の中の取り消し。注釈も履歴も変えない
+打っている途中に帯の取り消し    // → 打った文字を確定してから、それを取り消す（やり直せば戻る）
+次の画像が届く               // → 注釈も、取り消し・やり直しの履歴も空になる
 ↵                        // → コピーされる画像の注釈は、画面に見えている注釈と同じ
 ```
 
@@ -20,7 +23,10 @@
 - 取り消し: どんな操作の並びのあとでも、⌘Z（帯のボタン、何も選んでいないときの ⌫ も同じ）は、直前に見た目を変えた操作の
   前の見た目に、図形の種類・位置・形・色・太さ・文字まで同じに戻す。戻り先がなければ何も変えない。取り消しのボタンは、
   戻り先があるときだけ押せる（docs/usage.md「取り消す / やり直す」、editor.test.tsx「⌘Z で新しいものから取り消し」
-  「できないときは押せなくなる」）。
+  「できないときは押せなくなる」）。打っている途中の ⌘Z・⇧⌘Z は入力欄に任せて注釈を変えず（editor.test.tsx「打っているあいだは、
+  道具・色・取り消し・コピーのキーを入力欄に任せる」）、帯のボタンは、↵ やコピーのボタンと同じく打った文字を確定してから
+  取り消す・やり直す。次の画像が届いたら、注釈も戻り先も進み先も捨てる（editor.test.tsx「Go から次の画像が届いたら、それに替えて、
+  注釈と取り消しの履歴を捨てる」「文字を打っている途中で次の画像が届いたら、打ちかけを捨てる」）。
 - やり直し: どんな操作の並びのあとでも、⇧⌘Z（帯のボタンも同じ）は、取り消した順の逆に見た目をたどって戻す。見た目を変える
   新しい操作は、進み先を捨てる。やり直しのボタンは、進み先があるときだけ押せる（editor.test.tsx「⇧⌘Z で取り消した順の
   逆にやり直す」「やり直せるものは捨てる」）。
@@ -33,7 +39,8 @@
 - 例外を出さない: どんな操作の並びでも、画面は例外もコンソールのエラーも出さない。
 
 モデルは見た目そのものを計算しない。法則が言うのは「どの時点の見た目に戻るか」なので、戻り先と進み先をチェックポイントの番号で
-積み、操作ごとに、画面の見た目がどの番号の見た目と同じであるべきか（変える操作なら、ひとつ前と違うべきか）と、2つのボタンが
+積み（ボタンで確定した文字の見た目は、まだ画面に出ていないので仮の番号で積み、初めて出たときの番号を覚える）、
+操作ごとに、画面の見た目がどの番号の見た目と同じであるべきか（変える操作なら、ひとつ前と違うべきか）と、2つのボタンが
 押せるべきかを予測する。どの操作が見た目を変えるかは、並びの組み立て（undo-model-oracle.ts）が操作の中身から決める。画像を
 横 4・縦 3 のマスに分けて1マスに1つずつ図形を置き、マスの内側でだけ動かすので、つかむ場所が別の図形に当たらず、画像の端で
 止まる動きも、端の囲いを外へ引く並びでしか起きない。ドライバーは、テストと同じ偽の canvas が描いた図形を見た目として読み、
@@ -41,7 +48,7 @@
 
 図形がどこへ動くか（つかんだ場所が端から 16px 内側にとどまる、など）と、重なった図形のどれをつかむかは、この oracle では
 確かめない。取り消しとは別の約束で、並びがマスの内側にとどまるのもそのため。テキストは1行、3文字まで、大きさは 36px まで。
-打っている途中の取り消し（入力欄の中の取り消しになる）と、次の画像が届いたときに履歴を捨てることも、ここでは確かめない。
+打っている途中の取り消しは、新しく打ち始めた文字でだけ並びに入る（打ち直しの途中は入らない）。次の画像は、いまの画像と同じ大きさ。
 */
 import fc from "fast-check";
 import { flush } from "solid-js";
@@ -109,6 +116,7 @@ let token = 1000;
 
 async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) => void) {
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
+  let current = shot;
   const errors: string[] = [];
   const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(" ")));
   const onError = (event: ErrorEvent) => void errors.push(String(event.message));
@@ -123,7 +131,11 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     plan.steps.forEach((commands, i) => {
       for (const command of commands) {
         try {
-          run(opened, command, plan.zoom);
+          // Go が次の画像を出す。番号を替えて送る（閉じるときは、いちばん新しい番号を添える）。
+          if (command.t === "next") {
+            current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
+            opened.shot(current);
+          } else run(opened, command, plan.zoom);
         } catch (error) {
           errors.push(String(error));
         }
@@ -134,7 +146,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     const shown = round(screen.drawn());
     screen.key("Enter", { code: "Enter" });
     await vi.waitFor(() => {
-      if (!backend.argsOf("EditorClose").some(([t]) => t === shot.token)) throw new Error("まだ閉じていない");
+      if (!backend.argsOf("EditorClose").some(([t]) => t === current.token)) throw new Error("まだ閉じていない");
     }, { timeout: 2000, interval: 2 });
     const output = screen.output();
     observe("copy", { shown, copied: output ? round(output.drawn.slice(1)) : null });
@@ -163,6 +175,15 @@ function viewHolds(law: string, k: number, seen: Look[], e: Expected[number]): V
   if (e.equals !== null) return differs(at, law, seen[k].view, seen[e.equals].view, `step ${e.equals} と同じ見た目であるべき`);
   if (e.differsFrom !== null && JSON.stringify(seen[k].view) === JSON.stringify(seen[e.differsFrom].view)) {
     return violation(at, `見た目を変える操作のはずが、step ${e.differsFrom} と同じ見た目のまま`, law);
+  }
+  if (e.adds !== null) {
+    // ボタンで確定した文字の見た目は、打ち始める前の見た目に、テキストを1つ足したもの。
+    const base = seen[e.adds].view;
+    const now = seen[k].view;
+    const last = now.at(-1) as { kind?: string } | undefined;
+    if (now.length !== base.length + 1 || JSON.stringify(now.slice(0, -1)) !== JSON.stringify(base) || last?.kind !== "text") {
+      return violation(at, `打った文字を確定した見た目のはずが、step ${e.adds} の見た目にテキストを1つ足したものになっていない`, law);
+    }
   }
   return undefined;
 }
@@ -210,25 +231,38 @@ const BACK_WHILE_REDO_PENDING: Fixed[] = [
 
 // ── 法則 ─────────────────────────────────────────────────
 
-const UNDO_STATES = ["undo", "undo via button", "undo via backspace", "nothing to undo"];
+const UNDO_STATES = [
+  "undo",
+  "undo via button",
+  "undo via backspace",
+  "nothing to undo",
+  "undo key while typing",
+  "undo via button while typing",
+  "next image",
+  "next image while typing",
+];
 oracleProperty({
   id: "undo",
   ...COMMON,
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "どんな操作の並びのあとでも、⌘Z（帯のボタン、何も選んでいないときの ⌫ も同じ）は、直前に見た目を変えた操作の前の見た目にぴったり戻し、戻り先がなければ何も変えない。取り消しのボタンは、戻り先があるときだけ押せる。",
-    authority: "docs/usage.md「取り消す / やり直す」; editor.test.tsx「⌘Z で新しいものから取り消し、⇧⌘Z で取り消した順の逆にやり直す」「帯のボタンでも取り消し・やり直しができ、できないときは押せなくなる」",
-    limits: "図形がどこへ動くかは見ない（見た目が変わったかと、戻った先が前の見た目と同じかだけを見る）。重なった図形、打っている途中の取り消し、次の画像が届いたときの履歴は並びにない。",
+      "どんな操作の並びのあとでも、⌘Z（帯のボタン、何も選んでいないときの ⌫ も同じ）は、直前に見た目を変えた操作の前の見た目にぴったり戻し、戻り先がなければ何も変えない。取り消しのボタンは、戻り先があるときだけ押せる。打っている途中の ⌘Z は入力欄に任せて注釈を変えず、帯のボタンは打った文字を確定してから取り消す。次の画像が届いたら、注釈も戻り先も捨てる。",
+    authority: "docs/usage.md「取り消す / やり直す」; editor.test.tsx「⌘Z で新しいものから取り消し、⇧⌘Z で取り消した順の逆にやり直す」「帯のボタンでも取り消し・やり直しができ、できないときは押せなくなる」「打っているあいだは、道具・色・取り消し・コピーのキーを入力欄に任せる」「Go から次の画像が届いたら、それに替えて、注釈と取り消しの履歴を捨てる」「文字を打っている途中で次の画像が届いたら、打ちかけを捨てる」; 打っている途中の帯のボタンが文字を確定してから取り消すことは、2026-12-14 に togana が並びに足すよう指示した",
+    limits: "図形がどこへ動くかは見ない（見た目が変わったかと、戻った先が前の見た目と同じかだけを見る）。重なった図形と、打ち直しの途中の取り消しは並びにない。次の画像は、いまの画像と同じ大きさのものだけ。",
   },
   histories: generated(UNDO_STATES, [
     { name: "undo of a change", enters: ["undo"], prefix: [RECT, RECT, S("undo", 0, 0)] },
     { name: "undo by the button", enters: ["undo via button"], prefix: [RECT, S("undo", 0, 1)] },
     { name: "undo by backspace", enters: ["undo via backspace"], prefix: [RECT, S("undo", 0, 2)] },
     { name: "undo with nothing to undo", enters: ["nothing to undo"], prefix: [S("undo", 0, 0)] },
+    { name: "undo key while typing", enters: ["undo key while typing"], prefix: [RECT, S("typeUndo", 0, 0, 0, AB)] },
+    { name: "undo button while typing", enters: ["undo via button while typing"], prefix: [RECT, S("typeUndo", 0, 2, 0, AB)] },
+    { name: "next image", enters: ["next image"], prefix: [RECT, RECT, S("undo"), S("next", 0, 0)] },
+    { name: "next image while typing", enters: ["next image while typing"], prefix: [RECT, S("next", 0, 1, 0, AB)] },
   ], [MOVED_BACK_THEN_UNDO]),
   reached: reachedOf,
-  check: (_, trace, expected) => checkSteps("undo", trace, expected, (e) => e.effect === "undo", ["canUndo"]),
+  check: (_, trace, expected) => checkSteps("undo", trace, expected, (e) => e.effect === "undo" || e.effect === "reset", ["canUndo"]),
   calibrations: [
     {
       name: "⌘Z が見た目を変えない",
@@ -242,25 +276,39 @@ oracleProperty({
       history: { constructed: "undo with nothing to undo" },
       corrupt: (trace) => corruptStep(trace, 1, (l) => ({ ...l, canUndo: true })),
     },
+    {
+      name: "打っている途中に帯のボタンで取り消すと、打った文字が残る",
+      law: "undo",
+      history: { constructed: "undo button while typing" },
+      corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: [...l.view, { kind: "text", text: "ab" }] })),
+    },
+    {
+      name: "次の画像が届いても、前の注釈が残る",
+      law: "undo",
+      history: { constructed: "next image" },
+      corrupt: (trace) => corruptStep(trace, 4, (l) => ({ ...l, view: viewOf(trace, 3) })),
+    },
   ],
 });
 
-const REDO_STATES = ["redo", "redo via button", "nothing to redo", "redo discarded by a change"];
+const REDO_STATES = ["redo", "redo via button", "nothing to redo", "redo discarded by a change", "redo key while typing", "redo via button while typing"];
 oracleProperty({
   id: "redo",
   ...COMMON,
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "どんな操作の並びのあとでも、⇧⌘Z（帯のボタンも同じ）は、取り消した順の逆に見た目をたどって戻し、見た目を変える新しい操作は進み先を捨てる。やり直しのボタンは、進み先があるときだけ押せる。",
+      "どんな操作の並びのあとでも、⇧⌘Z（帯のボタンも同じ）は、取り消した順の逆に見た目をたどって戻し、見た目を変える新しい操作は進み先を捨てる。やり直しのボタンは、進み先があるときだけ押せる。打っている途中の ⇧⌘Z は入力欄に任せ、帯のボタンは打った文字を確定してから（確定で進み先が消えれば、それ以上は進まない）やり直す。次の画像が届いたら、進み先も捨てる。",
     authority: "editor.test.tsx「⌘Z で新しいものから取り消し、⇧⌘Z で取り消した順の逆にやり直す」「押しただけと、画面で 3px に満たない動きでは…（3px 動かせば動き、やり直せるものは捨てる）」",
-    limits: "取り消しの法則と同じ（図形がどこへ動くか、重なった図形、打っている途中、次の画像は見ない）。",
+    limits: "取り消しの法則と同じ（図形がどこへ動くか、重なった図形、打ち直しの途中は見ない。次の画像は同じ大きさのものだけ）。",
   },
   histories: generated(REDO_STATES, [
     { name: "redo of an undo", enters: ["redo"], prefix: [RECT, S("undo"), S("redo", 0, 0)] },
     { name: "redo by the button", enters: ["redo via button"], prefix: [RECT, S("undo"), S("redo", 0, 1)] },
     { name: "redo with nothing to redo", enters: ["nothing to redo"], prefix: [S("redo", 0, 0)] },
     { name: "a change discards redo", enters: ["redo discarded by a change"], prefix: [RECT, S("undo"), RECT] },
+    { name: "redo key while typing", enters: ["redo key while typing"], prefix: [RECT, S("undo"), S("typeUndo", 0, 1, 0, AB)] },
+    { name: "redo button while typing", enters: ["redo via button while typing"], prefix: [RECT, S("undo"), S("typeUndo", 0, 3, 0, AB)] },
   ], BACK_WHILE_REDO_PENDING),
   reached: reachedOf,
   check: (_, trace, expected) => checkSteps("redo", trace, expected, (e) => e.effect === "redo", ["canRedo"]),
@@ -270,6 +318,12 @@ oracleProperty({
       law: "redo",
       history: { constructed: "redo of an undo" },
       corrupt: (trace) => corruptStep(trace, 3, (l) => ({ ...l, view: viewOf(trace, 2) })),
+    },
+    {
+      name: "打っている途中に帯のボタンでやり直すと、打った文字を確定せずに、捨てた先へ進む",
+      law: "redo",
+      history: { constructed: "redo button while typing" },
+      corrupt: (trace) => corruptStep(trace, 3, (l) => ({ ...l, view: viewOf(trace, 1) })),
     },
     {
       name: "新しい変更のあともやり直しのボタンが押せる",

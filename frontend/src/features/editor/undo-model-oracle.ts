@@ -24,6 +24,8 @@ export const OPS = [
   "undo",
   "undo",
   "redo",
+  "typeUndo",
+  "next",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -45,13 +47,16 @@ export type Command =
   | { t: "key"; key: string; code: string; meta?: boolean; shift?: boolean }
   | { t: "press" | "move" | "release" | "dbl"; x: number; y: number }
   | { t: "click"; id: string }
-  | { t: "write"; text: string };
+  | { t: "write"; text: string }
+  | { t: "next" };
 
 // 1つの操作の結果。effect は見た目と取り消しの履歴に何が起きるべきか。
 // change: 見た目が変わり、取り消しの履歴に1段積まれる。noop: 見た目も履歴も変わらない。
 // undo / redo: 取り消し・やり直し（戻れる先・進める先がなければ、何も変わらない）。
-export type Effect = "change" | "noop" | "undo" | "redo";
-export type Planned = { commands: Command[]; effect: Effect; labels: string[] };
+// reset: 次の画像が届いて、注釈も戻り先も進み先も空になる。
+// commit は、取り消し・やり直しの前に、打っていた文字の確定（見た目を変える操作）が先に起きること。その見た目は、まだ画面に出ていない。
+export type Effect = "change" | "noop" | "undo" | "redo" | "reset";
+export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean };
 
 // ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
 
@@ -186,6 +191,28 @@ function plan(state: State, step: Step, zoom: number): Planned {
 
   // 対象がない操作は、描くか、押すだけに置き換える。
   const fallback = (): Planned => (cells.length ? plan(state, { ...step, op: "draw" }, zoom) : plan(state, { ...step, op: "nudge" }, zoom));
+  // 空いたマスに、テキストの道具で文字を打ち始める（まだ確定しない）。確定したときに入るテキストも返す。
+  const startTyping = (typed: string) => {
+    const cell = cells[p % cells.length];
+    const { cx, cy } = origin(cell);
+    const px = FONTS[state.size];
+    const point = { x: cx + 40 + (r % 21), y: cy + 100 };
+    const text = typed.replace(/\s+$/, "");
+    const label: Text | null = text.trim() ? { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px } : null;
+    return { label, commands: [key("t", "KeyT"), ...click(point), { t: "write", text: typed } as Command] };
+  };
+  const undoOnce = (labels: string[]) => {
+    if (!state.past.length) return void labels.push("nothing to undo");
+    state.future = [...state.future, state.shapes];
+    state.shapes = state.past[state.past.length - 1];
+    state.past = state.past.slice(0, -1);
+  };
+  const redoOnce = (labels: string[]) => {
+    if (!state.future.length) return void labels.push("nothing to redo");
+    state.past = [...state.past, state.shapes];
+    state.shapes = state.future[state.future.length - 1];
+    state.future = state.future.slice(0, -1);
+  };
 
   switch (step.op) {
     case "draw": {
@@ -356,23 +383,57 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const how = q % 3;
       const command: Command = how === 0 ? key("z", "KeyZ", { meta: true }) : how === 1 ? { t: "click", id: "undo" } : key("Backspace", "Backspace");
       const labels = [how === 0 ? "undo" : how === 1 ? "undo via button" : "undo via backspace"];
-      if (state.past.length) {
-        state.future = [...state.future, state.shapes];
-        state.shapes = state.past[state.past.length - 1];
-        state.past = state.past.slice(0, -1);
-      } else labels.push("nothing to undo");
+      undoOnce(labels);
       return result(labels, [command], "undo");
     }
     case "redo": {
       const button = q % 2 === 1;
       const command: Command = button ? { t: "click", id: "redo" } : key("z", "KeyZ", { meta: true, shift: true });
       const labels = [button ? "redo via button" : "redo"];
-      if (state.future.length) {
-        state.past = [...state.past, state.shapes];
-        state.shapes = state.future[state.future.length - 1];
-        state.future = state.future.slice(0, -1);
-      } else labels.push("nothing to redo");
+      redoOnce(labels);
       return result(labels, [command], "redo");
+    }
+    case "typeUndo": {
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const typing = startTyping(TEXTS[s % TEXTS.length]);
+      const how = q % 4;
+      if (how < 2) {
+        // 打っているあいだの ⌘Z・⇧⌘Z は入力欄に任せ、注釈と取り消しの履歴は変えない（editor.test.tsx「打っているあいだは、道具・色・
+        // 取り消し・コピーのキーを入力欄に任せる」）。そのあと ↵ で確定する。
+        if (typing.label) state.shapes = [...state.shapes, typing.label];
+        const press = key("z", "KeyZ", { meta: true, shift: how === 1 });
+        return result([how === 0 ? "undo key while typing" : "redo key while typing"], [...typing.commands, press, key("Enter", "Enter")]);
+      }
+      const undo = how === 2;
+      const labels = [undo ? "undo via button while typing" : "redo via button while typing"];
+      const button: Command = { t: "click", id: undo ? "undo" : "redo" };
+      if (!(undo ? state.past.length : state.future.length)) {
+        // 押せないボタンは何もしない。打ちかけは esc で捨てる。
+        labels.push(undo ? "nothing to undo" : "nothing to redo");
+        return result(labels, [...typing.commands, button, ESC], "noop");
+      }
+      // 押せるボタンは、打った文字を確定してから取り消す・やり直す（↵ やコピーのボタンと同じく、打ちかけを確定する）。
+      // 確定は見た目を変える操作なので、戻り先に積まれ、進み先を捨てる。
+      const commit = typing.label !== null;
+      if (typing.label) {
+        if (state.future.length) labels.push("redo discarded by a change");
+        state.past = [...state.past, state.shapes];
+        state.future = [];
+        state.shapes = [...state.shapes, typing.label];
+        labels.push("typing committed by the button");
+      }
+      if (undo) undoOnce(labels);
+      else redoOnce(labels);
+      return { commands: [...typing.commands, button], effect: undo ? "undo" : "redo", labels, commit };
+    }
+    case "next": {
+      // Go から次の画像が届く。注釈と取り消しの履歴を捨て、打ちかけも捨てる。道具・色・太さはそのまま（editor.test.tsx
+      // 「Go から次の画像が届いたら、それに替えて、注釈と取り消しの履歴を捨てる」「文字を打っている途中で次の画像が届いたら、打ちかけを捨てる」）。
+      const typing = q % 2 === 1 && cells.length ? startTyping(TEXTS[s % TEXTS.length]) : null;
+      state.shapes = [];
+      state.past = [];
+      state.future = [];
+      return result([typing ? "next image while typing" : "next image"], [...(typing?.commands ?? []), { t: "next" }], "reset");
     }
   }
 }
@@ -382,18 +443,34 @@ function plan(state: State, step: Step, zoom: number): Planned {
 // チェックポイントの番号。0 は開いた直後、k は k 番目の操作のあと。
 // equals は、そのチェックポイントの見た目が、どのチェックポイントの見た目と同じであるべきか（change の操作では null）。
 // differsFrom は、change の操作で、見た目が変わっているべき元のチェックポイント（ほかでは null）。
-export type Expected = { effect: Effect; equals: number | null; differsFrom: number | null; canUndo: boolean; canRedo: boolean };
+// adds は、ボタンで確定した文字の見た目が初めて出たとき、その見た目がどのチェックポイントの見た目にテキストを1つ足したものか。
+export type Expected = { effect: Effect; equals: number | null; differsFrom: number | null; adds: number | null; canUndo: boolean; canRedo: boolean };
 
 // 見た目そのものは予測しない。取り消しの法則が言うのは「どの時点の見た目に戻るか」と「ボタンが押せるか」なので、
 // 戻り先と進み先を、チェックポイントの番号の積み上げで持つ（本番の、図形の一覧の積み上げに当たる）。
+// 見た目には番号をつける。画面に出た見た目は、最初に出たチェックポイントの番号で呼ぶ。打っていた文字をボタンで確定した見た目は、
+// 画面に出ないまま積まれるので、仮の番号（-k）で持ち、あとでやり直して初めて出たときに、そのチェックポイントを覚える。
 export function expectations(planned: Planned[]): Expected[] {
   let current = 0;
   let past: number[] = [];
   let future: number[] = [];
+  const shown = new Map<number, number>([[0, 0]]);
+  // 仮の番号の見た目が、どのチェックポイントの見た目に、打った文字を足したものか。
+  const typedOn = new Map<number, number>();
   return planned.map((step, i) => {
     const k = i + 1;
     const from = current;
-    if (step.effect === "change") {
+    if (step.commit) {
+      typedOn.set(-k, k - 1);
+      past = [...past, current];
+      future = [];
+      current = -k;
+    }
+    if (step.effect === "reset") {
+      past = [];
+      future = [];
+      current = 0;
+    } else if (step.effect === "change") {
       past = [...past, from];
       future = [];
       current = k;
@@ -406,9 +483,15 @@ export function expectations(planned: Planned[]): Expected[] {
       current = future[future.length - 1];
       future = future.slice(0, -1);
     }
-    const changed = step.effect === "change";
-    // 取り消し・やり直しで戻った・進んだ先は、その状態が出ていたチェックポイント。何も起きなければ、ひとつ前のまま。
-    return { effect: step.effect, equals: changed ? null : current === from ? k - 1 : current, differsFrom: changed ? from : null, canUndo: past.length > 0, canRedo: future.length > 0 };
+    const flags = { canUndo: past.length > 0, canRedo: future.length > 0 };
+    // 何も起きなければ、ひとつ前のまま。取り消し・やり直し・次の画像で戻った先は、その見た目が出ていたチェックポイント。
+    // 見た目を変える操作と、初めて画面に出る見た目は、ひとつ前と違うべき。
+    if (step.effect === "change") shown.set(k, k);
+    if (current === from && step.effect !== "change") return { effect: step.effect, equals: k - 1, differsFrom: null, adds: null, ...flags };
+    const seenAt = shown.get(current);
+    if (step.effect !== "change" && seenAt !== undefined) return { effect: step.effect, equals: seenAt, differsFrom: null, adds: null, ...flags };
+    shown.set(current, k);
+    return { effect: step.effect, equals: null, differsFrom: k - 1, adds: typedOn.get(current) ?? null, ...flags };
   });
 }
 
@@ -445,6 +528,13 @@ export const LABELS = [
   "nothing to redo",
   "no-op while redo is pending",
   "redo discarded by a change",
+  "undo key while typing",
+  "redo key while typing",
+  "undo via button while typing",
+  "redo via button while typing",
+  "typing committed by the button",
+  "next image",
+  "next image while typing",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };
