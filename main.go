@@ -160,31 +160,37 @@ func main() {
 
 	// スクリーンショットに注釈を入れる画面。フォーカスが外れても閉じない（esc かコピーで閉じる）。
 	// ランチャーと同じく、元のアプリをアクティブにしたまま手前に出す。大きさは、出すたびに画像に合わせる。
-	editorWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:                       "editor",
-		Title:                      appName,
-		Width:                      editorMinWidth,
-		Height:                     editorMinHeight,
-		URL:                        "/?window=editor",
-		Hidden:                     true,
-		Frameless:                  true,
-		DisableResize:              true,
-		DefaultContextMenuDisabled: true,
-		BackgroundColour:           application.NewRGB(31, 32, 35),
-		Mac: application.MacWindow{
-			WindowClass:      application.MacWindowClassPanel,
-			PanelPreferences: application.MacPanelPreferences{NonActivating: true},
-			WindowLevel:      application.MacWindowLevelFloating,
-			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
-				application.MacWindowCollectionBehaviorFullScreenAuxiliary,
-			TitleBar: application.MacTitleBar{AppearsTransparent: true, Hide: true},
-		},
-	})
-	svc.editor.window = editorWindow
-	editorWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		e.Cancel()
-		app.Event.Emit("editor-close")
-	})
+	// 撮るたびに作り、閉じたら捨てる（editor を参照）。
+	svc.editor.newWindow = func() *application.WebviewWindow {
+		editorWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Name:                       "editor",
+			Title:                      appName,
+			Width:                      editorMinWidth,
+			Height:                     editorMinHeight,
+			URL:                        "/?window=editor",
+			Hidden:                     true,
+			Frameless:                  true,
+			DisableResize:              true,
+			DefaultContextMenuDisabled: true,
+			BackgroundColour:           application.NewRGB(31, 32, 35),
+			Mac: application.MacWindow{
+				WindowClass:      application.MacWindowClassPanel,
+				PanelPreferences: application.MacPanelPreferences{NonActivating: true},
+				WindowLevel:      application.MacWindowLevelFloating,
+				CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
+					application.MacWindowCollectionBehaviorFullScreenAuxiliary,
+				TitleBar: application.MacTitleBar{AppearsTransparent: true, Hide: true},
+			},
+		})
+		editorWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if !svc.editor.owns(editorWindow) {
+				return // 捨てるために閉じている
+			}
+			e.Cancel()
+			app.Event.Emit("editor-close")
+		})
+		return editorWindow
+	}
 
 	// 起動前の登録は、Wails がアプリの開始時にまとめて行う。
 	keys, err := hotkeys.New(config, app.GlobalShortcut, backend.Actions(host, defaultHotkeyLauncher, svc.toggle))
