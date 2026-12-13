@@ -505,7 +505,7 @@ FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run .     # 別のターミナ�
 
 `main` には直接 push できません（リポジトリのルールセット「main」）。変更はブランチに push して PR を作り、check が通ってからマージします。force push と `main` の削除もできません。
 
-- tagpr のリリース PR は GitHub Actions のトークンで作られるため、check が自動では動きません。マージするときは、PR の画面で workflow の実行を承認して check を通すか、リポジトリの管理者としてルールを迂回してマージします（管理者は PR でだけ迂回でき、直接の push はできません）。
+- tagpr のリリース PR は 自分用の GitHub App のトークンで作るので、ふつうの PR と同じく check が動き、通ればマージできます。
 
 ## リリース
 
@@ -514,6 +514,15 @@ FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run .     # 別のターミナ�
 1. `main` に push するたびに、tagpr が次のリリースの PR（`version.go` と `CHANGELOG.md` の更新）を作り直す。
 2. その PR をマージすると、tagpr がタグ（`v0.1.1` など）を打ち、リリースを下書きで作る。
 3. 続けて macOS のランナーで `RELEASE=1 ./build.sh` を実行し、自己署名した `.app` を zip にして、`checksums.txt` と一緒に下書きに付けてから公開する。
+
+tagpr は、このリポジトリにだけ入れた自分用の GitHub App のトークンで動かします。GitHub Actions のトークン（`GITHUB_TOKEN`）で作った PR では check が承認待ちで止まりますが、App のトークンならふつうに動きます。
+
+| 置き場所 | 名前 | 中身 |
+| --- | --- | --- |
+| Actions の variables | `TAGPR_APP_CLIENT_ID` | App の Client ID |
+| Actions の secrets | `TAGPR_APP_PRIVATE_KEY` | App の秘密鍵（`.pem` の中身） |
+
+App に与える権限は Contents（読み書き）、Pull requests（読み書き）、Issues（読み取り）だけです。秘密鍵は App の設定画面でいつでも作り直せます（作り直したら secret も入れ替え、古い鍵は消す）。
 
 上げる桁は、リリースの PR に `tagpr:minor` か `tagpr:major` のラベルを付けると変えられます（付けなければ一番下の桁）。PR の `version.go` を直接書き換えてもかまいません。途中で失敗したときは、Actions の「release」から「Run workflow」でタグを指定すると、ビルドと公開だけをやり直せます。
 
