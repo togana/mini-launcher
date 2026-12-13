@@ -461,6 +461,8 @@ build.sh             .app を作るスクリプト（RELEASE=1 でリリース�
 build/Info.plist     .app の情報
 .tagpr               tagpr の設定
 .github/workflows/release.yml  リリースの PR、タグ、ビルド、公開
+.github/workflows/check.yml    PR と main で、テストとビルドが通るか確かめる
+.github/dependabot.yml         依存の更新（Dependabot）
 ```
 
 ランチャーの画面は「ビュー（タブ）・行・プレビュー・設定項目」という共通の形だけを知っていて、どんなプラグインが入っているかは知りません。スクリーンショットの注釈だけは専用の画面（`src/features/editor/`）で、ランチャーとは別のウィンドウに同じ `frontend/` を `?window=editor` 付きで読み込んで出しています。図形は画像のピクセルの座標で持ち、画面に出すときとコピーするときに、同じ関数（`shapes.ts`）で canvas に描きます。macOS 固有の処理は `internal/native/native_darwin.m` の1ファイルにまとめてあります。クリップボードの変更は通知で受け取れないため、変更番号（`changeCount`）を一定間隔で見て検知しています。
@@ -486,6 +488,17 @@ FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run .     # 別のターミナ�
 
 - 先に、常駐している MiniLauncher を終了してください。同時に1つしか動かないので、残っていると `go run .` はそちらを開いて終わります。
 - 開発サーバーを使えるのは `go run .` などのデバッグ用ビルドだけです。`./build.sh` の .app（`production` タグ付き）は、いつも埋め込んだ `frontend/dist` を使います。
+
+## 依存の更新
+
+[Dependabot](https://docs.github.com/ja/code-security/dependabot) が週に1回、依存を上げる PR を作ります。PR では `.github/workflows/check.yml` がテストとビルドを確かめます。
+
+- Go と画面（npm）の依存は、1つの PR にまとまります。Go 側の Wails と画面の `@wailsio/runtime` は同じ版でないと動かないためです。check でも、2つの版がそろっているかを確かめます。
+- Wails が上がった PR は、マージの前に `assets/update-window.html` と、Wails の `pkg/updater/assets/window.html` を見比べてください。更新の窓は、Wails の窓を写して日本語にしたものなので、イベントの名前や流れが変わっていると動かなくなります。
+- GitHub Actions も、別の PR で上がります。
+- `mise.toml` の Go と Node は Dependabot の対象外なので、手で上げます（`mise latest go`、`mise latest node` で最新を確かめて書き換え、`mise install`）。
+
+マージした依存の更新は、次のリリース PR にまとまって出ます。
 
 ## リリース
 

@@ -1,0 +1,49 @@
+# PR と main への push で、テストとビルドが通るかを確かめる。
+# Dependabot の PR もこれで確かめてからマージする。ネイティブの部分（cgo と AppKit）があるので macOS で動かす。
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+
+      # Go 側の Wails と画面の @wailsio/runtime は、同じ版でないと動かない。
+      - name: Wails の Go 側と画面側の版がそろっているか確かめる
+        run: |
+          go_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          js_version="$(node -p "require('./frontend/package.json').dependencies['@wailsio/runtime']")"
+          if [[ "${go_version#v}" != "$js_version" ]]; then
+            echo "::error::Wails の版がそろっていません（go.mod: $go_version、frontend/package.json の @wailsio/runtime: $js_version）。"
+            exit 1
+          fi
+
+      - name: 画面とアプリをビルドする
+        run: ./build.sh
+
+      - name: 画面の型チェックとテスト
+        working-directory: frontend
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Go の vet とテスト
+        run: |
+          go vet ./...
+          go test ./...
