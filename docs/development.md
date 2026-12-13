@@ -182,11 +182,12 @@ build.sh             .app を作る（RELEASE=1 でリリース用の zip も作
 
 リリースは [tagpr](https://github.com/Songmu/tagpr) が出します。
 
-1. `main` に変更が入ると、tagpr が「Release for vX.Y.Z」という PR を作る。
+1. `main` に変更が入ると、tagpr が「Release for v2026.1213.0」のような PR を作る。
 2. その PR をマージすると、タグを打ち、macOS でビルドして署名し、Releases に公開する。
 3. 使っている人のアプリが、自動でその版に更新される。
 
-- 上げる桁は、リリースの PR に `tagpr:minor` か `tagpr:major` のラベルを付けると変わります。
+- バージョンは日付です（`年.月日.その日の何本目`。12 月 13 日の 2 本目なら `2026.1213.1`）。日付は、tagpr がリリースの PR を作り直した日（UTC）で、マージした日ではありません。`tagpr:minor` などのラベルは効きません。
+- バージョンのどの桁も 0 で始めてはいけません（`2026.01.0` など）。Wails の自動アップデートは SemVer として比べるので、そうした版からも、そうした版へも更新されなくなります。`version_test.go` が check で止めます。
 - 途中で失敗したら、Actions の「release」の「Run workflow」でタグを指定すると、ビルドと公開だけやり直せます。
 
 ### 使っている secrets

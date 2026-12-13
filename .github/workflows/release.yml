@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: ビルドし直すリリースのタグ（例 v0.1.0）
+        description: ビルドし直すリリースのタグ（例 v2026.1213.0）
         required: true
 
 permissions:
