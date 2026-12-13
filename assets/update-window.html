@@ -315,7 +315,8 @@ body {
   color: var(--accent-fg);
   border-color: transparent;
 }
-.u__btn--primary:hover:not(:disabled) { filter: brightness(1.08); }
+/* 背景を書き直さないと、詳細度の高い .u__btn:hover の薄いグレーに負けて白い文字が読めなくなる */
+.u__btn--primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 .u__btn--primary:active:not(:disabled) { filter: brightness(0.94); }
 
 /* === State-driven visibility ===
