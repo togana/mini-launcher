@@ -5,7 +5,7 @@ MiniLauncher の画面。Solid 2 + Panda CSS v2 + Vite で書き、`npm run buil
 ```bash
 npm ci
 npm run build       # dist/ を作る
-npm run dev         # 開発サーバー。FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run . と組み合わせる（ルートの README の「開発」）
+npm run dev         # 開発サーバー。FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run . と組み合わせる（docs/development.md の「テストと開発サーバー」）
 npm run typecheck   # 型チェック
 npm test            # テスト（vitest + happy-dom）
 ```
