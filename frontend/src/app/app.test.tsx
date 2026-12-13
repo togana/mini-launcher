@@ -219,7 +219,8 @@ describe("実行", () => {
     screen = await openScreen(backend);
 
     screen.key("Enter");
-    await screen.settle(() => expect(backend.argsOf("Run")).toEqual([["calc", "a", ""]]));
+    await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
+    expect(backend.argsOf("Run")).toEqual([["calc", "a", ""]]);
   });
 
   test("↵ は、進行中の検索の結果を待ってから実行する", async () => {
@@ -233,7 +234,8 @@ describe("実行", () => {
     expect(backend.argsOf("Run")).toEqual([]);
 
     slow.resolve([item("new")]);
-    await screen.settle(() => expect(backend.argsOf("Run")).toEqual([["calc", "new", ""]]));
+    await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
+    expect(backend.argsOf("Run")).toEqual([["calc", "new", ""]]);
   });
 
   test("行をクリックすると、その行を実行する", async () => {
@@ -241,7 +243,7 @@ describe("実行", () => {
     screen = await openScreen(backend);
 
     screen.click(screen.rows()[2]);
-    await screen.settle(() => expect(backend.argsOf("Hide")).toHaveLength(1));
+    await screen.settle(() => expect(backend.argsOf("Hide")).toEqual([[screen.token()]]));
     expect(backend.argsOf("Run")).toEqual([["calc", "c", ""]]);
   });
 
