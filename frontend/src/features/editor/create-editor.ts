@@ -185,11 +185,8 @@ export function createEditor() {
     redraw();
   }
 
-  // 選んでいる図形を消す。
-  function remove() {
-    const index = selected();
-    if (index !== null) change(shapes().filter((_, i) => i !== index));
-  }
+  // index の図形を消す。
+  const remove = (index: number) => change(shapes().filter((_, i) => i !== index));
 
   function undo() {
     commitText();
@@ -271,7 +268,7 @@ export function createEditor() {
       return;
     }
     // 文字を全部消して確定したら、そのテキストを消す。
-    if (!label) change(shapes().filter((_, i) => i !== at.index));
+    if (!label) remove(at.index);
     else replace(at.index, label);
   }
 
@@ -571,7 +568,7 @@ export function createEditor() {
     else if (plain && !event.shiftKey && event.key === "Enter") {
       if (!event.repeat) copy();
     } else if (plain && event.key === "Escape") draft || drag ? cancelDraft() : selected() !== null ? select(null) : close();
-    else if (plain && (event.key === "Backspace" || event.key === "Delete")) selected() !== null ? remove() : undo();
+    else if (plain && (event.key === "Backspace" || event.key === "Delete")) selected() !== null ? remove(selected()!) : undo();
     else if (plain && !event.shiftKey && picked) setTool(picked.id);
     else if (plain && !event.shiftKey && COLORS[digit]) pickColor(COLORS[digit].value);
     else return;
