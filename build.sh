@@ -2,7 +2,7 @@
 # MiniLauncher.app をビルドする（Mac 上で実行）。
 #
 #   ./build.sh                                        手元用。アドホック署名で、自動アップデートはしない
-#   CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh   手元用を、指定した証明書で署名する（README 参照）
+#   CODESIGN_IDENTITY="MiniLauncher Dev" ./build.sh   手元用を、指定した証明書で署名する（docs/development.md 参照）
 #   RELEASE=1 CODESIGN_IDENTITY="…" ./build.sh        リリース用。自動アップデートつきで、dist/ に zip と checksums.txt も作る
 #
 # CODESIGN_KEYCHAIN にキーチェーンのパスを入れると、そこにある証明書で署名する（CI で使う）。

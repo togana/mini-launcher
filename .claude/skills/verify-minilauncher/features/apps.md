@@ -8,7 +8,7 @@
 - `apps-match`: 先頭一致、単語の頭、頭文字（`vsc` → Visual Studio Code）、飛び飛びの文字で絞り込む。弱い一致は後ろに回る。
 - `apps-open`: ↵（または行のクリック）でアプリが起動し、`usage.json` の回数が増える。
 - `apps-rank`: 起動したアプリが、次からは上に並ぶ。
-- `apps-kana`: ひらがなで、カタカナや日本語の名前に当たる（README の「めも」）。下の Gotchas を見ること。
+- `apps-kana`: ひらがなで、カタカナや日本語の名前に当たる（docs/usage.md の「アプリ検索」）。下の Gotchas を見ること。
 
 ## How to get to it (user POV)
 

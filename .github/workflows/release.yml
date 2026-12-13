@@ -10,7 +10,7 @@
 # ビルドはタグで別の workflow を動かさず、この workflow の中で続けてする。
 # 失敗したリリースは、Actions の画面から「Run workflow」でタグを指定して作り直せる。
 #
-# 使う variables と secrets（README の「リリース」を参照）:
+# 使う variables と secrets（docs/development.md の「リリース」を参照）:
 #   TAGPR_APP_CLIENT_ID         tagpr 用の GitHub App の Client ID（variables）
 #   TAGPR_APP_PRIVATE_KEY       その App の秘密鍵（.pem の中身）
 #   MACOS_SIGNING_P12           署名用の証明書と秘密鍵（.p12 を base64 にしたもの）
