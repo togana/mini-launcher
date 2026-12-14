@@ -53,6 +53,8 @@
 - 帯で選ばれているもの: どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの（A・R・T か道具の
   ボタン、1〜6 か色のボタン、太さのボタン。はじめは矢印・赤・中）。図形を選んでも、取り消しても、次の画像が届いても変わらず、
   打っているあいだの A・R・T・1〜6 では替わらない（editor.test.tsx の帯のテスト）。
+- 打っている途中の入力欄: 新しく打つ・打ち直す・途中で帯の色や太さ、⌘+ / ⌘− を使うどの途中でも、入力欄は確定したときの文字と
+  同じ場所（左端と1行目の上端）・画面での大きさ・色に出ている（editor.test.tsx の打ち直しと縮めた画像のテスト）。
 - 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
   やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
   取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
@@ -150,6 +152,19 @@ function run(screen: EditorScreen, command: Command, zoom: number) {
 // 画像ごとに番号を替えて開く（Go の代わりは、閉じた番号の画像を二度と出さない）。
 let token = 1000;
 
+// 打っている途中の入力欄の場所（left・top は画像に対する %、それを画像のピクセルに直す）・文字の大きさ（画面の px）・色。
+type Input = { x: number; top: number; px: number; color: string } | null;
+function inputOf(screen: EditorScreen): Input {
+  const style = screen.input().style;
+  if (!style.left) return null;
+  return {
+    x: (parseFloat(style.left) * SHOT.width) / 100,
+    top: (parseFloat(style.top) * SHOT.height) / 100,
+    px: Number(/(\d+(?:\.\d+)?)px/.exec(style.font)?.[1]),
+    color: hex(style.color),
+  };
+}
+
 // 画像の上のカーソル（テストと同じく、cursor のクラスで読む）。
 const CURSORS = ["crosshair", "text", "move", "grab", "nwse-resize", "nesw-resize"];
 const cursorOf = (canvas: HTMLElement) => CURSORS.filter((name) => canvas.classList.contains(css({ cursor: name }))).join(",");
@@ -191,7 +206,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
         try {
           // Go が次の画像を出す。番号を替えて送る（閉じるときは、いちばん新しい番号を添える）。
           if (command.t === "peek") {
-            observe(`peek ${i + 1}`, opened.hints());
+            observe(`peek ${i + 1}`, { hints: opened.hints(), input: inputOf(opened) });
           } else if (command.t === "next") {
             current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
             opened.shot(current);
@@ -677,7 +692,7 @@ oracleProperty({
   driver: mouseDriver,
   timeout: 300_000,
   model: () => null,
-  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
       "どんな操作の並びのあとでも、帯の案内の「ドラッグ 動かす / 端を動かす / 大きさを変える」「ダブルクリック 打ち直す」と、動かす・つかむ・大きさを変えるカーソルは、そのときマウスの下にある図形やつまみのことだけを言う。マウスを動かさずに、消す・取り消す・やり直す・確定するなどで図形が変わっても、もうマウスの下にないもののことは言わない。",
@@ -752,7 +767,7 @@ oracleProperty({
   driver: endingDriver,
   timeout: 300_000,
   model: closing,
-  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
       "どんな操作の並びでも、注釈画面は途中で閉じず、何も送らない。並びのあとに ↵・⌘C（メニューのコピーとして届いても）・帯のコピーのボタンを押すと、注釈を入れた画像を元の解像度で1回だけ送り、いまの画像を1回だけ閉じる。esc はコピーせずに、いまの画像を1回だけ閉じる。押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のものだけをやめる: 引いている・動かしている・形を変えている途中ならそれを（元のままにして）、打っている途中なら打ちかけを（打ち直しなら元の文字のまま）、選んでいれば選ぶのを。どれもないときだけ閉じる。",
@@ -816,7 +831,7 @@ oracleProperty({
   driver,
   timeout: 300_000,
   model: pickedModel,
-  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
       "どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの。道具は A・R・T か道具のボタン、色は 1〜6 か色のボタン、太さは太さのボタンで選ぶ（打っている途中の帯のボタンも選んだことになる）。はじめは矢印・赤・中。図形を選んだり、動かしたり、取り消したりしても、次の画像が届いても変わらない。文字を打っているあいだの A・R・T・1〜6 は入力欄のもので、帯は替わらない。",
@@ -881,7 +896,7 @@ oracleProperty({
   driver,
   timeout: 300_000,
   model: hintsModel,
-  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
       "どんな操作の並びの、どの時点でも、帯の案内は、いまできることを言う。打っている途中は「↵ 確定」「⇧↵ 改行」「⌘+ ⌘− 大きさ」「esc 入力をやめる」。図形を選んでいるときは「↵ コピーして閉じる」、テキストなら「⌘+ ⌘− 大きさ」・ほかの図形なら「1〜6 色を変える」、「⌫ 消す」「esc 選ぶのをやめる」。どちらでもないときは「↵ コピーして閉じる」、取り消せるときだけ「⌘Z 取り消す」、「esc 閉じる」。マウスの下のものについての案内は、マウスの下のものの法則が受け持つ。",
@@ -905,7 +920,8 @@ oracleProperty({
     }
     for (const [at, want] of Object.entries(expected.peeks)) {
       const got = valueAt(trace, at);
-      const verdict = differs(at, "hints", typeof got === "string" ? withoutPointer(got) : got, want, "操作の途中の帯の案内が、いまできることと違う");
+      const hints = (got as { hints?: unknown } | undefined)?.hints;
+      const verdict = differs(at, "hints", typeof hints === "string" ? withoutPointer(hints) : got, want, "操作の途中の帯の案内が、いまできることと違う");
       if (verdict) return verdict;
     }
     return pass;
@@ -915,13 +931,64 @@ oracleProperty({
       name: "テキストを選んでいるのに、色を変える案内が出る",
       law: "hints",
       history: { constructed: "a selected text" },
-      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる" } : o)),
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as object), hints: "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる" } } : o)),
     },
     {
       name: "取り消せないのに、取り消す案内が出る",
       law: "hints",
       history: { constructed: "undo to nothing" },
       corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" })),
+    },
+  ],
+});
+
+// 打っている途中の入力欄は、確定したときの文字と同じ場所・大きさ・色に出る。
+const boxesOf = (plan: Plan) => Object.fromEntries(simulate(plan.history).flatMap((s, i) => (s.peek?.box ? [[`peek ${i + 1}`, s.peek.box]] : [])));
+oracleProperty({
+  id: "typing box",
+  resolve,
+  driver,
+  timeout: 300_000,
+  model: boxesOf,
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
+  law: {
+    statement:
+      "どんな操作の並びの中で文字を打っている途中でも（新しく打つ・打ち直す・途中で帯の色や太さ、⌘+ / ⌘− を使う）、入力欄は、確定したときに置かれる文字と同じ場所（左端と1行目の上端）・同じ画面での大きさ・同じ色に出ている。",
+    authority:
+      "editor.test.tsx「打ち直している途中で色や大きさを替えると、そのテキストの色と大きさが変わる」（入力欄の色と大きさ）、「縮めて出している画像でも、置いたときの大きさのまま打ち直せる」（画面では 24px に見える）、「打っている途中に押すと、打っている文字が1段ずつ大きく・小さくなる」; 確定したときの文字は、操作の結果の法則と同じモデル",
+    limits: "入力欄の幅と高さ、縁取り（text-shadow）、点線の枠、複数行は見ない。",
+  },
+  histories: generated(["add text", "retype", "color while typing", "size while retyping", "text step while typing"], [
+    { name: "typing", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
+    { name: "retyping", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
+    { name: "a color while typing", enters: ["color while typing"], prefix: [S("typeStyle", 0, 0, 4, AB)] },
+    { name: "a size while retyping", enters: ["size while retyping"], prefix: [S("textAdd", 0, AB), S("typeStyle", 0, 3, 2, XY)] },
+    { name: "a step while typing", enters: ["text step while typing"], prefix: [S("typeStyle", 0, 4, 0, AB)] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => {
+    const palette = valueAt(trace, "palette") as string[];
+    for (const [at, want] of Object.entries(expected)) {
+      const got = (valueAt(trace, at) as { input?: Input } | undefined)?.input;
+      if (!got) return violation(at, "打っている途中なのに、入力欄が出ていない", "typing box");
+      if (!near(got.x, want.x) || !near(got.top, want.top)) return violation(at, `入力欄の場所が ${JSON.stringify([got.x, got.top])}（${JSON.stringify([want.x, want.top])} であるべき）`, "typing box");
+      if (!near(got.px, want.px)) return violation(at, `入力欄の文字の大きさが ${got.px}px（${want.px}px であるべき）`, "typing box");
+      if (got.color !== palette[want.color]) return violation(at, `入力欄の文字の色が ${got.color}（${palette[want.color]} であるべき）`, "typing box");
+    }
+    return pass;
+  },
+  calibrations: [
+    {
+      name: "打ち直しで大きさを替えても、入力欄の文字が前の大きさのまま",
+      law: "typing box",
+      history: { constructed: "a size while retyping" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as object), input: { ...((o.value as { input: object }).input), px: 24 } } } : o)),
+    },
+    {
+      name: "入力欄が、押した場所から 1px ずれて出る",
+      law: "typing box",
+      history: { constructed: "typing" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 1" ? { ...o, value: { ...(o.value as object), input: { ...((o.value as { input: { x: number } }).input), x: (o.value as { input: { x: number } }).input.x + 1 } } } : o)),
     },
   ],
 });
