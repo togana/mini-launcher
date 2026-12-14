@@ -53,6 +53,9 @@
 - 帯で選ばれているもの: どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの（A・R・T か道具の
   ボタン、1〜6 か色のボタン、太さのボタン。はじめは矢印・赤・中）。図形を選んでも、取り消しても、次の画像が届いても変わらず、
   打っているあいだの A・R・T・1〜6 では替わらない（editor.test.tsx の帯のテスト）。
+- 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
+  やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
+  取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
 
 操作の結果の法則では、並びの組み立てが、操作ごとに図形の一覧（種類・画像のピクセルでの位置・色の番号・太さの番号・文字）を
 手で持ち、チェックは画面に描かれた図形と1つずつ比べる。色は、帯の左から n 番目のボタンに見えている色と比べ、囲いの線の
@@ -78,7 +81,7 @@ import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
-import { ENDS, FIRST_PICKED, TOOL_IDS, expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
+import { ENDS, FIRST_PICKED, TOOL_IDS, expectations, type Peek, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
 
 // ── 並び ─────────────────────────────────────────────────
 
@@ -122,9 +125,9 @@ const split = (states: readonly string[]) => ({ states, measured: LABELS.filter(
 // ── ドライバー ─────────────────────────────────────────────
 
 // 画面に見えている注釈。テストと同じく、座標の端数を落とす。
-type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean; picked: { tool: string; color: string; size: string } };
+type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean; picked: { tool: string; color: string; size: string }; hints: string };
 const round = <T,>(value: T): T => JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
-const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), picked: screen.picked() });
+const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), picked: screen.picked(), hints: screen.hints() });
 
 // rgb(…) で返ってきた色も、#rrggbb にそろえる。
 function hex(color: string) {
@@ -187,7 +190,9 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
       for (const command of commands) {
         try {
           // Go が次の画像を出す。番号を替えて送る（閉じるときは、いちばん新しい番号を添える）。
-          if (command.t === "next") {
+          if (command.t === "peek") {
+            observe(`peek ${i + 1}`, opened.hints());
+          } else if (command.t === "next") {
             current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
             opened.shot(current);
           } else {
@@ -848,6 +853,75 @@ oracleProperty({
       law: "picked",
       history: { constructed: "keys while typing" },
       corrupt: (trace) => corruptStep(trace, 1, (l) => ({ ...l, picked: { ...l.picked, tool: "矢印" } })),
+    },
+  ],
+});
+
+// 帯の案内のうち、マウスの下のもの（マウスの下のものの法則が受け持つ）を除いた、いまできることの案内。
+// 打っている途中は確定・改行・大きさ・入力をやめる。選んでいるときは、テキストなら大きさ、ほかは色、それと消す・選ぶのをやめる。
+// どちらでもないときは、コピーして閉じる・取り消せるなら取り消す・閉じる。
+const withoutPointer = (hints: string) => GRAB_HINTS.reduce((h, g) => h.split(g).join(""), hints);
+function hintsFor(p: Peek): string {
+  if (p.editing) return "↵確定⇧↵改行⌘+ ⌘−大きさesc入力をやめる";
+  if (p.selected) return `↵コピーして閉じる${p.selected === "text" ? "⌘+ ⌘−大きさ" : "1〜6色を変える"}⌫消すesc選ぶのをやめる`;
+  return `↵コピーして閉じる${p.canUndo ? "⌘Z取り消す" : ""}esc閉じる`;
+}
+type HintsExpected = { steps: string[]; peeks: Record<string, string> };
+const hintsModel = (plan: Plan): HintsExpected => {
+  const planned = simulate(plan.history);
+  const flags = expectations(planned);
+  return {
+    steps: [hintsFor({ editing: false, selected: null, canUndo: false }), ...flags.map((f) => hintsFor({ editing: false, selected: null, canUndo: f.canUndo }))],
+    peeks: Object.fromEntries(planned.flatMap((s, i) => (s.peek ? [[`peek ${i + 1}`, hintsFor(s.peek)]] : []))),
+  };
+};
+oracleProperty({
+  id: "hints",
+  resolve,
+  driver,
+  timeout: 300_000,
+  model: hintsModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びの、どの時点でも、帯の案内は、いまできることを言う。打っている途中は「↵ 確定」「⇧↵ 改行」「⌘+ ⌘− 大きさ」「esc 入力をやめる」。図形を選んでいるときは「↵ コピーして閉じる」、テキストなら「⌘+ ⌘− 大きさ」・ほかの図形なら「1〜6 色を変える」、「⌫ 消す」「esc 選ぶのをやめる」。どちらでもないときは「↵ コピーして閉じる」、取り消せるときだけ「⌘Z 取り消す」、「esc 閉じる」。マウスの下のものについての案内は、マウスの下のものの法則が受け持つ。",
+    authority:
+      "editor.test.tsx の案内の決まった文（PLAIN・DRAWN・SELECTED など）と「テキストを選んでいるときは、色の代わりに大きさの案内を出す」、打っている途中の案内のテスト; 取り消せるかどうかは、取り消しの法則と同じモデルで決める",
+    limits: "送っている最中と、コピーに失敗した理由を出している間の帯は見ない。案内の並び順は、いまの画面の順を約束にした（委ねられた判断）。",
+  },
+  histories: generated(["select a shape", "select a text", "add text", "retype", "undo", "draw"], [
+    { name: "a selected rectangle", enters: ["select a shape"], prefix: [RECT, S("select")] },
+    { name: "a selected text", enters: ["select a text"], prefix: [S("textAdd", 0, AB), S("select")] },
+    { name: "typing", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
+    { name: "retyping", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
+    { name: "undo to nothing", enters: ["undo", "draw"], prefix: [RECT, S("undo")] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => {
+    const seen = looks(trace);
+    for (let k = 0; k < seen.length; k++) {
+      const verdict = differs(`step ${k}`, "hints", withoutPointer(seen[k].hints), expected.steps[k], "帯の案内が、いまできることと違う");
+      if (verdict) return verdict;
+    }
+    for (const [at, want] of Object.entries(expected.peeks)) {
+      const got = valueAt(trace, at);
+      const verdict = differs(at, "hints", typeof got === "string" ? withoutPointer(got) : got, want, "操作の途中の帯の案内が、いまできることと違う");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [
+    {
+      name: "テキストを選んでいるのに、色を変える案内が出る",
+      law: "hints",
+      history: { constructed: "a selected text" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる" } : o)),
+    },
+    {
+      name: "取り消せないのに、取り消す案内が出る",
+      law: "hints",
+      history: { constructed: "undo to nothing" },
+      corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" })),
     },
   ],
 });

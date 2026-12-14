@@ -33,6 +33,7 @@ export const OPS = [
   "escRetype",
   "pick",
   "typeKeys",
+  "select",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -60,7 +61,9 @@ export type Command =
   | { t: "press" | "move" | "release" | "dbl"; x: number; y: number }
   | { t: "click"; id: string }
   | { t: "write"; text: string }
-  | { t: "next" };
+  | { t: "next" }
+  // その場で帯の案内を読む（操作の途中の様子を見る。画面には何もしない）。
+  | { t: "peek" };
 
 // 1つの操作の結果。effect は見た目と取り消しの履歴に何が起きるべきか。
 // change: 見た目が変わり、取り消しの履歴に1段積まれる。noop: 見た目も履歴も変わらない。
@@ -71,7 +74,9 @@ export type Effect = "change" | "noop" | "undo" | "redo" | "reset";
 // shapes は、その操作のあとにあるべき図形の一覧（simulate が入れる）。
 // picked は、その操作のあとに帯で押されているべき道具・色・太さ（simulate が入れる）。
 export type Picked = { tool: ToolId; color: number; size: number };
-export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[]; picked?: Picked };
+// peek は、操作の途中で帯の案内を読んだときの様子: 打っている途中か、選んでいる図形（テキストか、ほかか）、取り消せるか。
+export type Peek = { editing: boolean; selected: "text" | "shape" | null; canUndo: boolean };
+export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[]; picked?: Picked; peek?: Peek };
 
 // ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
 
@@ -382,7 +387,11 @@ function plan(state: State, step: Step, zoom: number): Planned {
       state.tool = "text";
       // 押した場所が1行目の縦の中央。末尾の空白は落ち、空白だけなら何も入らない（editor.test.tsx:558, :631）。
       if (text.trim()) state.shapes = [...state.shapes, { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px }];
-      return result([text.trim() ? "add text" : "add blank text"], [key("t", "KeyT"), ...click(point), { t: "write", text: typed }, key("Enter", "Enter")]);
+      const typingPeek: Peek = { editing: true, selected: null, canUndo: state.past.length > 0 };
+      return {
+        ...result([text.trim() ? "add text" : "add blank text"], [key("t", "KeyT"), ...click(point), { t: "write", text: typed }, { t: "peek" }, key("Enter", "Enter")]),
+        peek: typingPeek,
+      };
     }
     case "retype": {
       const texts = state.shapes.filter((x): x is Text => x.kind === "text");
@@ -394,7 +403,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       if (!text.trim()) state.shapes = state.shapes.filter((x) => x !== shape);
       else set(indexOf(shape), { ...shape, text });
       const label = !text.trim() ? "retype to blank" : text === shape.text ? "retype unchanged" : "retype";
-      return result([label], [at("dbl", grabOf(shape)), { t: "write", text: typed }, key("Enter", "Enter")]);
+      return { ...result([label], [at("dbl", grabOf(shape)), { t: "write", text: typed }, { t: "peek" }, key("Enter", "Enter")]), peek: { editing: true, selected: null, canUndo: state.past.length > 0 } };
     }
     case "textStep": {
       const texts = state.shapes.filter((x): x is Text => x.kind === "text");
@@ -550,6 +559,16 @@ function plan(state: State, step: Step, zoom: number): Planned {
       }
       state.size = r % 3;
       return result(["size button"], [{ t: "click", id: `size-${state.size + 1}` }], "noop");
+    }
+    case "select": {
+      // 図形をクリックして選び、帯の案内を読んでから、esc で選ぶのをやめる。注釈は変わらない。
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      const selected = shape.kind === "text" ? "text" : "shape";
+      return {
+        ...result([selected === "text" ? "select a text" : "select a shape"], [...click(grabOf(shape)), { t: "peek" }, ESC], "noop"),
+        peek: { editing: false, selected, canUndo: state.past.length > 0 },
+      };
     }
     case "typeKeys": {
       // 打っている途中に、道具のキー（A・R・T）と色のキー（1〜6）を押してから ↵ で確定する。キーは入力欄のもので、帯は替わらない
@@ -713,6 +732,8 @@ export const LABELS = [
   "color button",
   "size button",
   "tool and color keys while typing",
+  "select a shape",
+  "select a text",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };
