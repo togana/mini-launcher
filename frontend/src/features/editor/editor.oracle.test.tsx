@@ -42,6 +42,10 @@
   青・黒・白）、太さと文字の大きさは帯の小・中・大。選んだ図形はドラッグした分だけ動き、つまみはその端・角だけを動かし、
   ⌫ は選んだ図形だけを消し、色・太さ・⌘+ / ⌘− は選んだ図形だけを変える（文字は1行目の上端を動かさない）。位置は画像の
   ピクセルで、画面での動きを表示の倍率で割ったもの（docs/usage.md の道具と操作の表、editor.test.tsx の囲い・文字のテスト）。
+- マウスの下のもの: どんな操作の並びのあとでも、帯の案内の「ドラッグ …」「ダブルクリック 打ち直す」と、動かす・つかむ・大きさを
+  変えるカーソルは、マウスの下にある図形やつまみのことだけを言う。マウスを動かさずに図形が消えたり替わったりしても、もうない
+  もののことは言わない（editor.test.tsx「つかめる図形の上にマウスを置くと…外れると消える」「…次の画像が届いたり、閉じたり
+  したら、案内とカーソルを戻す」）。チェックは、案内とカーソルを読んでから、マウスを外へ出して同じ場所へ戻し、読み直したものと比べる。
 
 操作の結果の法則では、並びの組み立てが、操作ごとに図形の一覧（種類・画像のピクセルでの位置・色の番号・太さの番号・文字）を
 手で持ち、チェックは画面に描かれた図形と1つずつ比べる。色は、帯の左から n 番目のボタンに見えている色と比べ、囲いの線の
@@ -63,6 +67,7 @@ import fc from "fast-check";
 import { flush } from "solid-js";
 import { vi } from "vitest";
 import { differs, oracleProperty, pass, violation, type Observation, type Verdict } from "@tanstack/oracles";
+import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
@@ -129,7 +134,17 @@ function run(screen: EditorScreen, command: Command, zoom: number) {
 // 画像ごとに番号を替えて開く（Go の代わりは、閉じた番号の画像を二度と出さない）。
 let token = 1000;
 
-async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) => void) {
+// 画像の上のカーソル（テストと同じく、cursor のクラスで読む）。
+const CURSORS = ["crosshair", "text", "move", "grab", "nwse-resize", "nesw-resize"];
+const cursorOf = (canvas: HTMLElement) => CURSORS.filter((name) => canvas.classList.contains(css({ cursor: name }))).join(",");
+const pointing = (screen: EditorScreen) => ({ hints: screen.hints(), cursor: cursorOf(screen.canvas) });
+
+const driver = (plan: Plan, observe: (checkpoint: string, value: unknown) => void) => drive(plan, observe, false);
+// 本物のマウスと同じく、押す前・ダブルクリックの前に、ボタンを押さずにその場所へ動かす。操作のあとごとに、帯の案内とカーソルを読み、
+// マウスをいったん外へ出してから同じ場所へ戻して、もう一度読む（戻したときに、マウスの下にあるものを読み直す）。
+const mouseDriver = (plan: Plan, observe: (checkpoint: string, value: unknown) => void) => drive(plan, observe, true);
+
+async function drive(plan: Plan, observe: (checkpoint: string, value: unknown) => void, mouse: boolean) {
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
   let current = shot;
   const errors: string[] = [];
@@ -145,6 +160,8 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     // 帯の色ボタン（左から 1〜6）に見えている色。
     observe("palette", [1, 2, 3, 4, 5, 6].map((i) => hex(screen!.$("#color-" + i)?.style.backgroundColor ?? "")));
     observe("step 0", look(screen));
+    // マウスがいまある場所（画面の px）。
+    let pointer: [number, number] | null = null;
     plan.steps.forEach((commands, i) => {
       for (const command of commands) {
         try {
@@ -152,12 +169,31 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
           if (command.t === "next") {
             current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
             opened.shot(current);
-          } else run(opened, command, plan.zoom);
+          } else {
+            let left = false;
+            if (command.t === "press" || command.t === "move" || command.t === "release" || command.t === "dbl") {
+              pointer = [command.x * plan.zoom, command.y * plan.zoom];
+              if (mouse && (command.t === "press" || command.t === "dbl")) opened.moveTo(...pointer);
+              // 画像の外で離すと、本物のブラウザは、つかまえていたポインタを放したあとに、canvas から出たと知らせる。
+              left = command.t === "release" && (command.x < 0 || command.y < 0 || command.x > shot.width || command.y > shot.height);
+            }
+            run(opened, command, plan.zoom);
+            if (mouse && left) opened.leave();
+          }
         } catch (error) {
           errors.push(String(error));
         }
       }
       observe(`step ${i + 1}`, look(opened));
+      if (mouse && pointer) {
+        const shown = pointing(opened);
+        // 動きごとに反映させる（本物のマウスの動きは、1つずつ別のイベントとして届く）。
+        opened.moveTo(-40, -40);
+        flush();
+        opened.moveTo(...pointer);
+        flush();
+        observe(`pointer ${i + 1}`, { shown, fresh: pointing(opened) });
+      }
     });
     // ↵ でコピーして閉じる。コピーの画像は、閉じる前に作られる。
     const shown = round(screen.drawn());
@@ -564,6 +600,77 @@ oracleProperty({
       history: { constructed: "every size" },
       corrupt: (trace) =>
         corruptStep(trace, 6, (l) => ({ ...l, view: l.view.map((d, i) => (i === 0 ? { ...(d as object), width: (l.view[1] as { width: number }).width } : d)) })),
+    },
+  ],
+});
+
+// 帯の案内のうち、マウスの下のものについての案内と、それを示すカーソル。
+const GRAB_HINTS = ["ドラッグ動かす", "ドラッグ端を動かす", "ドラッグ大きさを変える", "ダブルクリック打ち直す"];
+const GRAB_CURSORS = ["move", "grab", "nwse-resize", "nesw-resize"];
+type Pointing = { hints: string; cursor: string };
+function checkPointer(trace: ReadonlyArray<Observation>): Verdict {
+  for (const o of trace) {
+    if (!o.checkpoint.startsWith("pointer ")) continue;
+    const { shown, fresh } = o.value as { shown: Pointing; fresh: Pointing };
+    const stale = GRAB_HINTS.find((h) => shown.hints.includes(h) && !fresh.hints.includes(h));
+    if (stale) return violation(o.checkpoint, `帯の案内が「${stale}」と出ているが、マウスの下にそれはない（マウスを動かし直すと「${fresh.hints}」）`, "pointer");
+    if (GRAB_CURSORS.includes(shown.cursor) && shown.cursor !== fresh.cursor) {
+      return violation(o.checkpoint, `カーソルが ${shown.cursor} だが、マウスの下にそれはない（マウスを動かし直すと ${fresh.cursor}）`, "pointer");
+    }
+  }
+  return pass;
+}
+
+// 見つけた欠陥の、いちばん小さい並び（マウスの下の図形が消えたのに、案内とカーソルがそれを示し続けた）。
+const POINTER_FIXED: Fixed[] = [
+  { name: "the grabbed one of two deleted", history: { zoom: 1, steps: [RECT, RECT, S("delete")] } },
+  { name: "a held corner undone away", history: { zoom: 0.5, steps: [RECT, S("reshapeBack", 0, 3), S("undo")] } },
+];
+oracleProperty({
+  id: "pointer",
+  resolve,
+  driver: mouseDriver,
+  timeout: 300_000,
+  model: () => null,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びのあとでも、帯の案内の「ドラッグ 動かす / 端を動かす / 大きさを変える」「ダブルクリック 打ち直す」と、動かす・つかむ・大きさを変えるカーソルは、そのときマウスの下にある図形やつまみのことだけを言う。マウスを動かさずに、消す・取り消す・やり直す・確定するなどで図形が変わっても、もうマウスの下にないもののことは言わない。",
+    authority:
+      "editor.test.tsx「つかめる図形の上にマウスを置くと、動かせることを案内とカーソルで示す。外れると消える」「図形の上にマウスを置いたまま次の画像が届いたり、閉じたりしたら、案内とカーソルを戻す」; 片側だけ（出ていないものを出せとは言わない）にしたのは、委ねられた判断",
+    limits:
+      "マウスの下に図形が来たのに案内やカーソルがまだ出ていない場合（描き終えた直後に、離した場所が新しい囲いの角にある、など）は問わない。マウスを動かし直したときの読みを正しいものとする（マウスの下の判定そのものは、つかめる図形のテストが受け持つ）。マウスは、押す前とダブルクリックの前に、ボタンを押さずにその場所へ動く。",
+  },
+  histories: generated(["delete", "undo", "redo", "retype"], [
+    { name: "a deleted shape", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
+    { name: "an undo", enters: ["undo"], prefix: [RECT, S("reshapeBack", 0, 3), S("undo")] },
+    { name: "a redo", enters: ["redo"], prefix: [RECT, S("undo"), S("redo")] },
+    { name: "a retype", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
+  ], POINTER_FIXED),
+  reached: reachedOf,
+  check: (_, trace) => checkPointer(trace),
+  calibrations: [
+    {
+      name: "マウスの下に何もないのに、「ドラッグ 動かす」と出ている",
+      law: "pointer",
+      history: { constructed: "a redo" },
+      corrupt: (trace) =>
+        trace.map((o) => {
+          if (!o.checkpoint.startsWith("pointer ")) return o;
+          const v = o.value as { shown: Pointing; fresh: Pointing };
+          return v.fresh.hints.includes("ドラッグ動かす") ? o : { ...o, value: { ...v, shown: { ...v.shown, hints: v.shown.hints + "ドラッグ動かす" } } };
+        }),
+    },
+    {
+      name: "マウスの下に何もないのに、カーソルが動かす形",
+      law: "pointer",
+      history: { constructed: "a redo" },
+      corrupt: (trace) =>
+        trace.map((o) => {
+          if (!o.checkpoint.startsWith("pointer ")) return o;
+          const v = o.value as { shown: Pointing; fresh: Pointing };
+          return v.fresh.cursor === "move" ? o : { ...o, value: { ...v, shown: { ...v.shown, cursor: "move" } } };
+        }),
     },
   ],
 });
