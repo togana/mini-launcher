@@ -50,6 +50,9 @@
   コピーのボタンは、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じ、esc は送らずに1回だけ閉じる。
   押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のもの（引いている・動かしている・形を変えている途中のもの、
   打ちかけ、選んでいる図形）だけをやめ、どれもないときだけ閉じる（docs/usage.md の操作表、editor.test.tsx の esc のテスト）。
+- 帯で選ばれているもの: どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの（A・R・T か道具の
+  ボタン、1〜6 か色のボタン、太さのボタン。はじめは矢印・赤・中）。図形を選んでも、取り消しても、次の画像が届いても変わらず、
+  打っているあいだの A・R・T・1〜6 では替わらない（editor.test.tsx の帯のテスト）。
 
 操作の結果の法則では、並びの組み立てが、操作ごとに図形の一覧（種類・画像のピクセルでの位置・色の番号・太さの番号・文字）を
 手で持ち、チェックは画面に描かれた図形と1つずつ比べる。色は、帯の左から n 番目のボタンに見えている色と比べ、囲いの線の
@@ -75,7 +78,7 @@ import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
-import { ENDS, expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
+import { ENDS, FIRST_PICKED, TOOL_IDS, expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
 
 // ── 並び ─────────────────────────────────────────────────
 
@@ -119,9 +122,9 @@ const split = (states: readonly string[]) => ({ states, measured: LABELS.filter(
 // ── ドライバー ─────────────────────────────────────────────
 
 // 画面に見えている注釈。テストと同じく、座標の端数を落とす。
-type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean };
+type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean; picked: { tool: string; color: string; size: string } };
 const round = <T,>(value: T): T => JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
-const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo() });
+const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), picked: screen.picked() });
 
 // rgb(…) で返ってきた色も、#rrggbb にそろえる。
 function hex(color: string) {
@@ -792,6 +795,59 @@ oracleProperty({
       law: "closing",
       history: { constructed: "esc while retyping" },
       corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: l.view.map((d) => ({ ...(d as object), text: "x y" })) })),
+    },
+  ],
+});
+
+// 帯の道具・色・太さの名前（docs/usage.md の道具の表と「色を変える（赤・黄・緑・青・黒・白）」、帯の小・中・大）。
+const TOOL_NAMES: Record<(typeof TOOL_IDS)[number], string> = { arrow: "矢印", rect: "囲い", text: "テキスト" };
+const COLOR_NAMES = ["赤", "黄", "緑", "青", "黒", "白"];
+const SIZE_NAMES = ["小", "中", "大"];
+const pickedModel = (plan: Plan) =>
+  [FIRST_PICKED, ...simulate(plan.history).map((s) => s.picked!)].map((p) => ({ tool: TOOL_NAMES[p.tool], color: COLOR_NAMES[p.color], size: SIZE_NAMES[p.size] }));
+oracleProperty({
+  id: "picked",
+  resolve,
+  driver,
+  timeout: 300_000,
+  model: pickedModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの。道具は A・R・T か道具のボタン、色は 1〜6 か色のボタン、太さは太さのボタンで選ぶ（打っている途中の帯のボタンも選んだことになる）。はじめは矢印・赤・中。図形を選んだり、動かしたり、取り消したりしても、次の画像が届いても変わらない。文字を打っているあいだの A・R・T・1〜6 は入力欄のもので、帯は替わらない。",
+    authority:
+      "docs/usage.md「スクリーンショット」の道具と操作の表; editor.test.tsx「帯には、道具・色・太さ・やり直し・コピーが並ぶ。はじめは矢印・赤・中」「ボタンを押すと、道具・色・太さが替わる」「A・R・T で道具を、1〜6 で色を替える」「打っているあいだは、道具・色・取り消し・コピーのキーを入力欄に任せる」; 図形を選んでも帯が替わらないことは、いまの画面の動き（委ねられた判断で約束にした）",
+    limits: "修飾キーつきのキーと、かな入力のキーは並びにない（editor.test.tsx が受け持つ）。",
+  },
+  histories: generated(["tool button", "color button", "size button", "tool and color keys while typing", "recolor", "next image"], [
+    { name: "a tool button", enters: ["tool button"], prefix: [S("pick", 0, 0, 2)] },
+    { name: "a color button", enters: ["color button"], prefix: [S("pick", 0, 1, 4)] },
+    { name: "a size button", enters: ["size button"], prefix: [S("pick", 0, 2, 0)] },
+    { name: "keys while typing", enters: ["tool and color keys while typing"], prefix: [S("typeKeys", 0, 3, 0, AB)] },
+    { name: "a color key on a shape", enters: ["recolor"], prefix: [RECT, S("recolor", 0, 0, 3)] },
+    { name: "picks kept across the next image", enters: ["next image"], prefix: [S("pick", 0, 1, 2), S("pick", 0, 2, 2), S("next")] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => {
+    const seen = looks(trace);
+    for (let k = 0; k < seen.length; k++) {
+      const verdict = differs(`step ${k}`, "picked", seen[k].picked, expected[k], "帯で押されているものが、最後に選んだものと違う");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [
+    {
+      name: "色のボタンを押しても、帯の色が替わらない",
+      law: "picked",
+      history: { constructed: "a color button" },
+      corrupt: (trace) => corruptStep(trace, 1, (l) => ({ ...l, picked: { ...l.picked, color: "赤" } })),
+    },
+    {
+      name: "打っている途中の道具のキーで、帯の道具が替わる",
+      law: "picked",
+      history: { constructed: "keys while typing" },
+      corrupt: (trace) => corruptStep(trace, 1, (l) => ({ ...l, picked: { ...l.picked, tool: "矢印" } })),
     },
   ],
 });
