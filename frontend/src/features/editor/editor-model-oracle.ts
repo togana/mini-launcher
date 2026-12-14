@@ -75,7 +75,10 @@ export type Effect = "change" | "noop" | "undo" | "redo" | "reset";
 // picked は、その操作のあとに帯で押されているべき道具・色・太さ（simulate が入れる）。
 export type Picked = { tool: ToolId; color: number; size: number };
 // peek は、操作の途中で帯の案内を読んだときの様子: 打っている途中か、選んでいる図形（テキストか、ほかか）、取り消せるか。
-export type Peek = { editing: boolean; selected: "text" | "shape" | null; canUndo: boolean };
+// box は、打っている途中なら、入力欄が出ているべき場所・大きさ・色: 確定したときの文字と同じ（x と 1行目の上端 top は画像のピクセル、
+// px は画面での文字の大きさ、color は COLORS の番号）。
+export type Box = { x: number; top: number; px: number; color: number };
+export type Peek = { editing: boolean; selected: "text" | "shape" | null; canUndo: boolean; box?: Box };
 export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[]; picked?: Picked; peek?: Peek };
 
 // ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
@@ -387,7 +390,12 @@ function plan(state: State, step: Step, zoom: number): Planned {
       state.tool = "text";
       // 押した場所が1行目の縦の中央。末尾の空白は落ち、空白だけなら何も入らない（editor.test.tsx:558, :631）。
       if (text.trim()) state.shapes = [...state.shapes, { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px }];
-      const typingPeek: Peek = { editing: true, selected: null, canUndo: state.past.length > 0 };
+      const typingPeek: Peek = {
+        editing: true,
+        selected: null,
+        canUndo: state.past.length > 0,
+        box: { x: point.x, top: point.y - (px * LINE) / 2 / zoom, px, color: state.color },
+      };
       return {
         ...result([text.trim() ? "add text" : "add blank text"], [key("t", "KeyT"), ...click(point), { t: "write", text: typed }, { t: "peek" }, key("Enter", "Enter")]),
         peek: typingPeek,
@@ -403,7 +411,9 @@ function plan(state: State, step: Step, zoom: number): Planned {
       if (!text.trim()) state.shapes = state.shapes.filter((x) => x !== shape);
       else set(indexOf(shape), { ...shape, text });
       const label = !text.trim() ? "retype to blank" : text === shape.text ? "retype unchanged" : "retype";
-      return { ...result([label], [at("dbl", grabOf(shape)), { t: "write", text: typed }, { t: "peek" }, key("Enter", "Enter")]), peek: { editing: true, selected: null, canUndo: state.past.length > 0 } };
+      return { ...result([label], [at("dbl", grabOf(shape)), { t: "write", text: typed }, { t: "peek" }, key("Enter", "Enter")]),
+        peek: { editing: true, selected: null, canUndo: state.past.length > 0, box: { x: shape.x, top: shape.y, px: shape.px, color: shape.color } },
+      };
     }
     case "textStep": {
       const texts = state.shapes.filter((x): x is Text => x.kind === "text");
@@ -501,17 +511,21 @@ function plan(state: State, step: Step, zoom: number): Planned {
         press = grow ? key("=", "Equal", { meta: true }) : key("-", "Minus", { meta: true });
       }
       const what = how === 0 ? "color" : how === 1 ? "size" : "text step";
+      const canUndo = state.past.length > 0;
       const labels = [`${what} while ${retyping ? "retyping" : "typing"}`];
       if (target) {
         // 打ち直しは、1行目の上端を動かさない。全部消して確定すると消える。
         if (!text.trim()) state.shapes = state.shapes.filter((x) => x !== target);
         else set(indexOf(target), { ...target, text, color, px });
-        return result(labels, [at("dbl", grabOf(target)), { t: "write", text: typed }, press, key("Enter", "Enter")]);
+        const box = { x: target.x, top: target.y, px, color };
+        return { ...result(labels, [at("dbl", grabOf(target)), { t: "write", text: typed }, press, { t: "peek" }, key("Enter", "Enter")]), peek: { editing: true, selected: null, canUndo, box } };
       }
       // 新しく打つ文字は、押した場所が1行目の縦の中央のまま。
       const label = typing!.label;
-      if (label) state.shapes = [...state.shapes, { ...label, color, px, y: typing!.point.y - (px * LINE) / 2 / zoom }];
-      return result(labels, [...typing!.commands, press, key("Enter", "Enter")]);
+      const top = typing!.point.y - (px * LINE) / 2 / zoom;
+      if (label) state.shapes = [...state.shapes, { ...label, color, px, y: top }];
+      const box = { x: typing!.point.x, top, px, color };
+      return { ...result(labels, [...typing!.commands, press, { t: "peek" }, key("Enter", "Enter")]), peek: { editing: true, selected: null, canUndo, box } };
     }
     case "escDraw": {
       // 矢印か囲いを引いている途中で esc を押してから離す。引くのをやめるだけで、何も描かず、閉じない（editor.test.tsx「引いている途中の
