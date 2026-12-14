@@ -106,6 +106,8 @@ export function createEditor() {
   let draft: Shape | null = null;
   let draftZoom = 1;
   let drag: Drag | null = null;
+  // マウスが最後にあった場所（画像の座標）。canvas から出たら null。
+  let mouseAt: { x: number; y: number; zoom: number } | null = null;
   let frame = 0;
   let openSeq = 0;
   // Go に閉じてもらった（閉じてもらう途中の）画像の番号。
@@ -168,6 +170,8 @@ export function createEditor() {
     setPast(before);
     setFuture(after);
     flush();
+    // マウスを動かさずに図形が変わったら、マウスの下にあるものを読み直す（もうないものを、案内やカーソルで示し続けない）。
+    if (hover()) hoverOn(mouseAt && grabAt(mouseAt));
     redraw();
   }
 
@@ -346,8 +350,8 @@ export function createEditor() {
 
   function pointerdown(event: PointerEvent) {
     if (event.button !== 0 || !shot() || busy) return;
+    const point = (mouseAt = toImage(event));
     commitText();
-    const point = toImage(event);
     // 図形のない所を押したら、選ぶのをやめる（そこから新しく描く）。
     const grabbed = grabAt(point);
     if (!grabbed && selected() !== null) select(null);
@@ -402,7 +406,7 @@ export function createEditor() {
   }
 
   function pointermove(event: PointerEvent) {
-    const point = toImage(event);
+    const point = (mouseAt = toImage(event));
     if (!drag && !draft) {
       hoverOn(event.buttons === 0 && !busy ? grabAt(point) : null);
       return;
@@ -412,7 +416,7 @@ export function createEditor() {
 
   function pointerup(event: PointerEvent) {
     // 離した場所は、最後に動いたと知らされた場所と違うことがある。離した場所までを図形にする。
-    follow(toImage(event));
+    follow((mouseAt = toImage(event)));
     if (drag) {
       const { index, to, zoom, handle } = drag;
       drag = null;
@@ -644,7 +648,10 @@ export function createEditor() {
     canUndo: () => past().length > 0,
     canRedo: () => future().length > 0,
     pointer,
-    leave: () => hoverOn(null),
+    leave: () => {
+      mouseAt = null;
+      hoverOn(null);
+    },
     editing,
     typed,
     flashText,
