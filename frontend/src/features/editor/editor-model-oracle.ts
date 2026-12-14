@@ -45,7 +45,8 @@ export type History = { zoom: number; steps: Step[]; end?: End };
 // ↵・⌘C・メニューのコピー（⌘C がメニューの「コピー」として届く）・帯のコピーのボタンはコピーして閉じ、esc はコピーせずに閉じる。
 // held enter は、押しっぱなしの ↵ の繰り返しを先に送ってから（何も起きない）、↵ を押す。
 export const ENDS = ["enter", "command C", "menu copy", "copy button", "esc", "held enter"] as const;
-export type End = (typeof ENDS)[number];
+// failed copy は、↵ のコピーが一度失敗してから（Go が理由を返す）、もう一度 ↵ を押す（コピーの失敗の法則だけが使う）。
+export type End = (typeof ENDS)[number] | "failed copy";
 export const ZOOMS = [1, 0.5];
 export const MAX_STEPS = 14;
 export const PARAM = 9999;
@@ -745,6 +746,7 @@ export const LABELS = [
   "closed by copy button",
   "closed by esc",
   "closed by held enter",
+  "closed by failed copy",
   "tool button",
   "color button",
   "size button",
