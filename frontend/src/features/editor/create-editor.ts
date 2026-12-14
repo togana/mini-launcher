@@ -170,9 +170,14 @@ export function createEditor() {
     setPast(before);
     setFuture(after);
     flush();
-    // マウスを動かさずに図形が変わったら、マウスの下にあるものを読み直す（もうないものを、案内やカーソルで示し続けない）。
-    if (hover()) hoverOn(mouseAt && grabAt(mouseAt));
+    rehover();
     redraw();
+  }
+
+  // マウスを動かさずに図形が変わったり元の場所へ戻ったりしたら、マウスの下にあるものを読み直す
+  // （もうないものを、案内やカーソルで示し続けない）。何も示していなければ、そのまま。
+  function rehover() {
+    if (hover()) hoverOn(mouseAt && grabAt(mouseAt));
   }
 
   const reset = () => setAll([], [], []);
@@ -453,6 +458,7 @@ export function createEditor() {
     draft = null;
     drag = null;
     cancelAnimationFrame(frame);
+    rehover();
     redraw();
   }
 

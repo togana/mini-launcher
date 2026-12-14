@@ -27,13 +27,22 @@ export const OPS = [
   "typeUndo",
   "typeStyle",
   "next",
+  "escDraw",
+  "escDrag",
+  "escType",
+  "escRetype",
 ] as const;
 export type Op = (typeof OPS)[number];
 
 // 操作と、その中身を決める4つの数（どの図形・どの向き・どの色などを、それぞれの操作が自分で読む）。
 export type Step = { op: Op; p: number; q: number; r: number; s: number };
 // zoom は表示の倍率（画面の px ÷ 画像のピクセル）。縮めて出している大きな画像では 0.5。
-export type History = { zoom: number; steps: Step[] };
+// end は、並びのあとの閉じ方（閉じ方とコピーの法則だけが使う。ほかの法則は ↵ で閉じる）。
+export type History = { zoom: number; steps: Step[]; end?: End };
+// ↵・⌘C・メニューのコピー（⌘C がメニューの「コピー」として届く）・帯のコピーのボタンはコピーして閉じ、esc はコピーせずに閉じる。
+// held enter は、押しっぱなしの ↵ の繰り返しを先に送ってから（何も起きない）、↵ を押す。
+export const ENDS = ["enter", "command C", "menu copy", "copy button", "esc", "held enter"] as const;
+export type End = (typeof ENDS)[number];
 export const ZOOMS = [1, 0.5];
 export const MAX_STEPS = 14;
 export const PARAM = 9999;
@@ -482,6 +491,38 @@ function plan(state: State, step: Step, zoom: number): Planned {
       if (label) state.shapes = [...state.shapes, { ...label, color, px, y: typing!.point.y - (px * LINE) / 2 / zoom }];
       return result(labels, [...typing!.commands, press, key("Enter", "Enter")]);
     }
+    case "escDraw": {
+      // 矢印か囲いを引いている途中で esc を押してから離す。引くのをやめるだけで、何も描かず、閉じない（editor.test.tsx「引いている途中の
+      // esc は、引くのをやめるだけで、閉じない」）。
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const { cx, cy } = origin(cells[p % cells.length]);
+      const tool = q % 2 ? key("r", "KeyR") : key("a", "KeyA");
+      const a = { x: cx + 50, y: cy + 50 };
+      const b = { x: cx + 150, y: cy + 140 };
+      return result(["esc while drawing"], [tool, at("press", a), at("move", b), ESC, at("release", b)], "noop");
+    }
+    case "escDrag": {
+      // 図形かつまみを動かしている途中で esc を押してから離す。元の場所・形に戻すだけで、閉じない（editor.test.tsx「動かしている途中の
+      // esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」）。
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      const handled = q % 2 === 1 && shape.kind !== "text";
+      const from = handled ? (shape.kind === "arrow" ? { x: shape.x2, y: shape.y2 } : { x: shape.x + shape.w, y: shape.y + shape.h }) : grabOf(shape);
+      const to = { x: from.x + sign(r) * (10 + (s % 30)), y: from.y + sign(s) * (r % 30) };
+      return result([handled ? "esc while reshaping" : "esc while dragging"], [at("press", from), at("move", to), ESC, at("release", to)], "noop");
+    }
+    case "escType": {
+      // 打っている途中で esc を押す。打ちかけを捨てるだけで、閉じない（editor.test.tsx「esc は入力をやめるだけで、閉じない。打った文字は残さない」）。
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      return result(["esc while typing"], [...startTyping(TEXTS[s % TEXTS.length]).commands, ESC], "noop");
+    }
+    case "escRetype": {
+      // 打ち直している途中で esc を押す。元の文字に戻すだけで、閉じない（editor.test.tsx「esc は打ち直すのをやめて、元の文字に戻す」）。
+      const texts = state.shapes.filter((x): x is Text => x.kind === "text");
+      if (!texts.length) return plan(state, { ...step, op: "escType" }, zoom);
+      const shape = pick(texts);
+      return result(["esc while retyping"], [at("dbl", grabOf(shape)), { t: "write", text: TEXTS[r % TEXTS.length] }, ESC], "noop");
+    }
     case "next": {
       // Go から次の画像が届く。注釈と取り消しの履歴を捨て、打ちかけも捨てる。道具・色・太さはそのまま（editor.test.tsx
       // 「Go から次の画像が届いたら、それに替えて、注釈と取り消しの履歴を捨てる」「文字を打っている途中で次の画像が届いたら、打ちかけを捨てる」）。
@@ -619,6 +660,17 @@ export const LABELS = [
   "color while retyping",
   "size while retyping",
   "text step while retyping",
+  "esc while drawing",
+  "esc while dragging",
+  "esc while reshaping",
+  "esc while typing",
+  "esc while retyping",
+  "closed by enter",
+  "closed by command C",
+  "closed by menu copy",
+  "closed by copy button",
+  "closed by esc",
+  "closed by held enter",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };

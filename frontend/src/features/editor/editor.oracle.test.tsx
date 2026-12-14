@@ -46,6 +46,10 @@
   変えるカーソルは、マウスの下にある図形やつまみのことだけを言う。マウスを動かさずに図形が消えたり替わったりしても、もうない
   もののことは言わない（editor.test.tsx「つかめる図形の上にマウスを置くと…外れると消える」「…次の画像が届いたり、閉じたり
   したら、案内とカーソルを戻す」）。チェックは、案内とカーソルを読んでから、マウスを外へ出して同じ場所へ戻し、読み直したものと比べる。
+- 閉じ方とコピー: どんな操作の並びでも、途中で閉じず、何も送らない。並びのあとの ↵・⌘C（メニューのコピーとしても）・帯の
+  コピーのボタンは、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じ、esc は送らずに1回だけ閉じる。
+  押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のもの（引いている・動かしている・形を変えている途中のもの、
+  打ちかけ、選んでいる図形）だけをやめ、どれもないときだけ閉じる（docs/usage.md の操作表、editor.test.tsx の esc のテスト）。
 
 操作の結果の法則では、並びの組み立てが、操作ごとに図形の一覧（種類・画像のピクセルでの位置・色の番号・太さの番号・文字）を
 手で持ち、チェックは画面に描かれた図形と1つずつ比べる。色は、帯の左から n 番目のボタンに見えている色と比べ、囲いの線の
@@ -71,7 +75,7 @@ import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
-import { expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type History, type Step, type View } from "./editor-model-oracle";
+import { ENDS, expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
 
 // ── 並び ─────────────────────────────────────────────────
 
@@ -89,7 +93,13 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 
 const S = (op: Step["op"], p = 0, q = 0, r = 0, s = 0): Step => ({ op, p, q, r, s });
 // 決まった始まりのあとに、生成された並びを続ける（長さの上限を超えた分は落とす）。
-const after = (prefix: Step[]) => (g: History): History => ({ zoom: g.zoom, steps: [...prefix, ...g.steps].slice(0, MAX_STEPS) });
+const after = (prefix: Step[]) => (g: History): History => ({ ...g, steps: [...prefix, ...g.steps].slice(0, MAX_STEPS) });
+// 閉じ方も選ぶ並び（閉じ方とコピーの法則）。
+const endedArb: fc.Arbitrary<History> = fc.record({
+  zoom: fc.constantFrom(...ZOOMS),
+  steps: fc.array(stepArb, { minLength: 1, maxLength: MAX_STEPS }),
+  end: fc.constantFrom(...ENDS),
+});
 const AB = TEXTS.indexOf("ab");
 const BLANK = TEXTS.indexOf(" ");
 // 囲いを描く（q = 1）。最初の空いたマスに置く。
@@ -103,7 +113,7 @@ const model = (plan: Plan) => expectations(simulate(plan.history));
 type Expected = ReturnType<typeof model>;
 
 // 並びに現れた場面。properties ごとに、要る場面（states）と数えるだけの場面（measured）に分ける。
-const reachedOf = (plan: Plan) => new Set(simulate(plan.history).flatMap((s) => s.labels));
+const reachedOf = (plan: Plan) => new Set([...simulate(plan.history).flatMap((s) => s.labels), ...(plan.history.end ? [`closed by ${plan.history.end}`] : [])]);
 const split = (states: readonly string[]) => ({ states, measured: LABELS.filter((l) => !states.includes(l)) });
 
 // ── ドライバー ─────────────────────────────────────────────
@@ -139,15 +149,23 @@ const CURSORS = ["crosshair", "text", "move", "grab", "nwse-resize", "nesw-resiz
 const cursorOf = (canvas: HTMLElement) => CURSORS.filter((name) => canvas.classList.contains(css({ cursor: name }))).join(",");
 const pointing = (screen: EditorScreen) => ({ hints: screen.hints(), cursor: cursorOf(screen.canvas) });
 
-const driver = (plan: Plan, observe: (checkpoint: string, value: unknown) => void) => drive(plan, observe, false);
+type Observe = (checkpoint: string, value: unknown) => void;
+const driver = (plan: Plan, observe: Observe) => drive(plan, observe, {});
 // 本物のマウスと同じく、押す前・ダブルクリックの前に、ボタンを押さずにその場所へ動かす。操作のあとごとに、帯の案内とカーソルを読み、
 // マウスをいったん外へ出してから同じ場所へ戻して、もう一度読む（戻したときに、マウスの下にあるものを読み直す）。
-const mouseDriver = (plan: Plan, observe: (checkpoint: string, value: unknown) => void) => drive(plan, observe, true);
+const mouseDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { mouse: true });
+// 並びの閉じ方（plan.history.end）で閉じる。操作のあとごとに、閉じた回数と送った回数を読む。
+const endingDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { ending: true });
 
-async function drive(plan: Plan, observe: (checkpoint: string, value: unknown) => void, mouse: boolean) {
+async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false }: { mouse?: boolean; ending?: boolean }) {
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
   let current = shot;
   const errors: string[] = [];
+  // この画面が閉じた画像の番号（番号は画面ごとに新しいので、前の画面のものは混ざらない）と、送ったもの。
+  // 番号は走らせるたびに変わるので、最初の画像からいくつ目かで持つ。
+  const closed = () => backend.argsOf("EditorClose").map(([t]) => (t as number) - shot.token).filter((t) => t >= 0);
+  const sentFrom = backend.posts.length;
+  const sent = () => backend.posts.slice(sentFrom).map((p) => `${p.method} ${p.url}`);
   const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(" ")));
   const onError = (event: ErrorEvent) => void errors.push(String(event.message));
   window.addEventListener("error", onError);
@@ -185,6 +203,7 @@ async function drive(plan: Plan, observe: (checkpoint: string, value: unknown) =
         }
       }
       observe(`step ${i + 1}`, look(opened));
+      if (ending) observe(`sent ${i + 1}`, { closed: closed(), sent: sent() });
       if (mouse && pointer) {
         const shown = pointing(opened);
         // 動きごとに反映させる（本物のマウスの動きは、1つずつ別のイベントとして届く）。
@@ -197,12 +216,27 @@ async function drive(plan: Plan, observe: (checkpoint: string, value: unknown) =
     });
     // ↵ でコピーして閉じる。コピーの画像は、閉じる前に作られる。
     const shown = round(screen.drawn());
-    screen.key("Enter", { code: "Enter" });
+    const end: End = (ending && plan.history.end) || "enter";
+    if (end === "held enter") {
+      // 押しっぱなしの ↵ の繰り返しでは、何も起きない。
+      screen.key("Enter", { code: "Enter", repeat: true });
+      await screen.idle();
+      observe("held", { closed: closed(), sent: sent() });
+    }
+    if (end === "esc") screen.key("Escape", { code: "Escape" });
+    else if (end === "command C") screen.key("c", { code: "KeyC", metaKey: true });
+    else if (end === "menu copy") document.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    else if (end === "copy button") screen.click(screen.$("#copy")!);
+    else screen.key("Enter", { code: "Enter" });
     await vi.waitFor(() => {
       if (!backend.argsOf("EditorClose").some(([t]) => t === current.token)) throw new Error("まだ閉じていない");
     }, { timeout: 2000, interval: 2 });
     const output = screen.output();
     observe("copy", { shown, copied: output ? round(output.drawn.slice(1)) : null });
+    if (ending) {
+      await screen.idle();
+      observe("end", { closed: closed(), sent: sent(), latest: current.token - shot.token, size: output && { width: output.width, height: output.height } });
+    }
   } catch (error) {
     errors.push(String(error));
   } finally {
@@ -264,13 +298,14 @@ const viewOf = (trace: ReadonlyArray<Observation>, k: number) => (valueAt(trace,
 
 const COMMON = { resolve, model, driver, timeout: 300_000 };
 type Fixed = { name: string; history: History };
-const generated = (states: readonly string[], constructed: { name: string; enters: string[]; prefix: Step[] }[], fixed: Fixed[] = []) => ({
-  arbitrary: historyArb,
+type Constructed = { name: string; enters: string[]; prefix: Step[]; end?: End };
+const generated = (states: readonly string[], constructed: Constructed[], fixed: Fixed[] = [], arbitrary = historyArb) => ({
+  arbitrary,
   ...split(states),
   runs: 20,
   fixedSeeds: [1],
   bases: 1,
-  constructed: constructed.map((c) => ({ name: c.name, enters: c.enters, build: after(c.prefix) })),
+  constructed: constructed.map((c) => ({ name: c.name, enters: c.enters, build: (g: History): History => ({ ...after(c.prefix)(g), ...(c.end ? { end: c.end } : {}) }) })),
   fixed,
 });
 
@@ -625,6 +660,8 @@ function checkPointer(trace: ReadonlyArray<Observation>): Verdict {
 const POINTER_FIXED: Fixed[] = [
   { name: "the grabbed one of two deleted", history: { zoom: 1, steps: [RECT, RECT, S("delete")] } },
   { name: "a held corner undone away", history: { zoom: 0.5, steps: [RECT, S("reshapeBack", 0, 3), S("undo")] } },
+  // 動かしている途中の esc で、図形が元の場所へ戻った（マウスはそのまま）。
+  { name: "esc while dragging an arrow", history: { zoom: 1, steps: [S("draw"), S("escDrag", 0, 0, 0, 8932)] } },
 ];
 oracleProperty({
   id: "pointer",
@@ -671,6 +708,90 @@ oracleProperty({
           const v = o.value as { shown: Pointing; fresh: Pointing };
           return v.fresh.cursor === "move" ? o : { ...o, value: { ...v, shown: { ...v.shown, cursor: "move" } } };
         }),
+    },
+  ],
+});
+
+// 閉じ方とコピーの法則のモデル: どの閉じ方か（コピーするか）と、esc で何かをやめた操作の番号。
+const ESC_LABELS = ["esc while drawing", "esc while dragging", "esc while reshaping", "esc while typing", "esc while retyping"];
+type Closing = { copies: boolean; escapes: number[] };
+const closing = (plan: Plan): Closing => ({
+  copies: (plan.history.end ?? "enter") !== "esc",
+  escapes: simulate(plan.history).flatMap((s, i) => (s.labels.some((l) => ESC_LABELS.includes(l)) ? [i + 1] : [])),
+});
+type Sent = { closed: number[]; sent: string[] };
+const COPY_POST = "POST /plugin/screenshot/copy";
+function checkClosing(trace: ReadonlyArray<Observation>, expected: Closing): Verdict {
+  for (const o of trace) {
+    if (!o.checkpoint.startsWith("sent ") && o.checkpoint !== "held") continue;
+    const v = o.value as Sent;
+    if (v.closed.length || v.sent.length) return violation(o.checkpoint, `並びの途中で閉じた・送った（閉じた ${JSON.stringify(v.closed)}、送った ${JSON.stringify(v.sent)}）`, "closing");
+  }
+  const seen = looks(trace);
+  for (const k of expected.escapes) {
+    const verdict = differs(`step ${k}`, "closing", seen[k]?.view, seen[k - 1]?.view, "esc で途中のものをやめたのに、見た目が変わった");
+    if (verdict) return verdict;
+  }
+  const end = valueAt(trace, "end") as (Sent & { latest: number; size: { width: number; height: number } | null }) | undefined;
+  if (!end) return violation("end", "閉じなかった", "closing");
+  const want = { closed: [end.latest], sent: expected.copies ? [COPY_POST] : [], size: expected.copies ? { width: SHOT.width, height: SHOT.height } : null };
+  return differs("end", "closing", { closed: end.closed, sent: end.sent, size: end.size }, want, expected.copies ? "コピーを1回送ってから、いまの画像を1回閉じるべき" : "送らずに、いまの画像を1回閉じるべき") ?? pass;
+}
+
+oracleProperty({
+  id: "closing",
+  resolve,
+  driver: endingDriver,
+  timeout: 300_000,
+  model: closing,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びでも、注釈画面は途中で閉じず、何も送らない。並びのあとに ↵・⌘C（メニューのコピーとして届いても）・帯のコピーのボタンを押すと、注釈を入れた画像を元の解像度で1回だけ送り、いまの画像を1回だけ閉じる。esc はコピーせずに、いまの画像を1回だけ閉じる。押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のものだけをやめる: 引いている・動かしている・形を変えている途中ならそれを（元のままにして）、打っている途中なら打ちかけを（打ち直しなら元の文字のまま）、選んでいれば選ぶのを。どれもないときだけ閉じる。",
+    authority:
+      "docs/usage.md「スクリーンショット」の操作表「コピーして閉じる ↵ か ⌘C」「コピーせずに閉じる esc」、「コピーするのは元の解像度の画像です」; editor.test.tsx「押しっぱなしの ↵ と…ではコピーしない」「引いている途中の esc は、引くのをやめるだけで、閉じない」「動かしている途中の esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」「esc は入力をやめるだけで、閉じない。打った文字は残さない」「esc は打ち直すのをやめて、元の文字に戻す」「esc は選ぶのをやめるだけで、閉じない。もう一度押すと閉じる」",
+    limits:
+      "送るのに失敗した場合と、送っている最中の操作（Go への呼び出しは、テストの Go の代わりでは、いつも成功する）、画像を受け取れていないときの esc、Go からの「閉じる」は並びにない。コピーされる注釈の中身は、コピーの法則が受け持つ。",
+  },
+  histories: generated(
+    ["esc while drawing", "esc while dragging", "esc while reshaping", "esc while typing", "esc while retyping", ...ENDS.map((e) => `closed by ${e}`)],
+    [
+      { name: "esc while drawing", enters: ["esc while drawing"], prefix: [S("escDraw")] },
+      { name: "esc while dragging", enters: ["esc while dragging"], prefix: [RECT, S("escDrag")] },
+      { name: "esc while reshaping", enters: ["esc while reshaping"], prefix: [RECT, S("escDrag", 0, 1, 5, 7)] },
+      { name: "esc while typing", enters: ["esc while typing"], prefix: [S("escType", 0, 0, 0, AB)] },
+      { name: "esc while retyping", enters: ["esc while retyping"], prefix: [S("textAdd", 0, AB), S("escRetype", 0, 0, XY)] },
+      ...ENDS.map((end) => ({ name: `ends: ${end}`, enters: [`closed by ${end}`], prefix: [RECT], end })),
+    ],
+    ENDS.map((end) => ({ name: `closed by ${end}`, history: { zoom: 0.5, steps: [RECT, S("textAdd", 0, AB)], end } })),
+    endedArb,
+  ),
+  reached: reachedOf,
+  check: (_, trace, expected) => checkClosing(trace, expected),
+  calibrations: [
+    {
+      name: "esc で閉じたのに、コピーを送った",
+      law: "closing",
+      history: { fixed: "closed by esc" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as Sent), sent: [COPY_POST] } } : o)),
+    },
+    {
+      name: "↵ で、縮めて出しているままの大きさの画像を送った",
+      law: "closing",
+      history: { fixed: "closed by enter" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as object), size: { width: 400, height: 300 } } } : o)),
+    },
+    {
+      name: "引いている途中の esc で閉じた",
+      law: "closing",
+      history: { constructed: "esc while drawing" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "sent 1" ? { ...o, value: { ...(o.value as Sent), closed: [1] } } : o)),
+    },
+    {
+      name: "打ち直しの途中の esc で、打ちかけの文字が残る",
+      law: "closing",
+      history: { constructed: "esc while retyping" },
+      corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: l.view.map((d) => ({ ...(d as object), text: "x y" })) })),
     },
   ],
 });
