@@ -31,6 +31,8 @@ export const OPS = [
   "escDrag",
   "escType",
   "escRetype",
+  "pick",
+  "typeKeys",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -67,7 +69,9 @@ export type Command =
 // commit は、取り消し・やり直しの前に、打っていた文字の確定（見た目を変える操作）が先に起きること。その見た目は、まだ画面に出ていない。
 export type Effect = "change" | "noop" | "undo" | "redo" | "reset";
 // shapes は、その操作のあとにあるべき図形の一覧（simulate が入れる）。
-export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[] };
+// picked は、その操作のあとに帯で押されているべき道具・色・太さ（simulate が入れる）。
+export type Picked = { tool: ToolId; color: number; size: number };
+export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[]; picked?: Picked };
 
 // ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
 
@@ -100,7 +104,12 @@ type Rect = { kind: "rect"; cell: number; x: number; y: number; w: number; h: nu
 type Text = { kind: "text"; cell: number; x: number; y: number; text: string; color: number; px: number };
 type Shape = Arrow | Rect | Text;
 
-type State = { shapes: Shape[]; past: Shape[][]; future: Shape[][]; color: number; size: number };
+// 道具は、帯の左から矢印・囲い・テキスト（docs/usage.md の道具の表。ボタンの id は tool-<id>）。
+export const TOOL_IDS = ["arrow", "rect", "text"] as const;
+export type ToolId = (typeof TOOL_IDS)[number];
+// 開いた直後は、矢印・赤・中（editor.test.tsx「帯には、道具・色・太さ・やり直し・コピーが並ぶ。はじめは矢印・赤・中」）。
+export const FIRST_PICKED: Picked = { tool: "arrow", color: 0, size: 1 };
+type State = { shapes: Shape[]; past: Shape[][]; future: Shape[][]; color: number; size: number; tool: ToolId };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const origin = (cell: number) => ({ cx: (cell % COLS) * CELL, cy: Math.floor(cell / COLS) * CELL });
@@ -170,7 +179,7 @@ const click = (p: { x: number; y: number }) => [at("press", p), at("release", p)
 // 見た目を変える新しい操作はやり直し先を捨てる。見た目を変えない操作は、どちらも変えない。
 export function simulate(history: History): Planned[] {
   const zoom = history.zoom;
-  const state: State = { shapes: [], past: [], future: [], color: 0, size: 1 };
+  const state: State = { shapes: [], past: [], future: [], ...FIRST_PICKED };
   const out: Planned[] = [];
   for (const step of history.steps) {
     const before = state.shapes;
@@ -184,7 +193,7 @@ export function simulate(history: History): Planned[] {
         if (pending) planned.labels.push("redo discarded by a change");
       } else if (pending) planned.labels.push("no-op while redo is pending");
     }
-    out.push({ ...planned, shapes: state.shapes });
+    out.push({ ...planned, shapes: state.shapes, picked: { tool: state.tool, color: state.color, size: state.size } });
   }
   return out;
 }
@@ -210,6 +219,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
     const point = { x: cx + 40 + (r % 21), y: cy + 100 };
     const text = typed.replace(/\s+$/, "");
     const label: Text | null = text.trim() ? { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px } : null;
+    state.tool = "text";
     return { label, point, commands: [key("t", "KeyT"), ...click(point), { t: "write", text: typed } as Command] };
   };
   const undoOnce = (labels: string[]) => {
@@ -231,6 +241,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const cell = cells[p % cells.length];
       const { cx, cy } = origin(cell);
       const kind = q % 3 === 2 && cell % COLS === 0 ? "edge" : q % 3 === 0 ? "arrow" : "rect";
+      state.tool = kind === "arrow" ? "arrow" : "rect";
       if (kind === "arrow") {
         const a = { x: cx + 50 + (r % 11), y: cy + 50 + (s % 101) };
         const b = { x: cx + 130 + (s % 21), y: cy + 50 + (r % 101) };
@@ -247,6 +258,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       // 図形のない所を押してすぐ離す。描くには短すぎるので、何も起きない。
       if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
       const { cx, cy } = origin(cells[p % cells.length]);
+      state.tool = "arrow";
       return result(["click on empty"], [key("a", "KeyA"), ...click({ x: cx + 100, y: cy + 100 })], "noop");
     }
     case "nudge": {
@@ -367,6 +379,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const px = FONTS[state.size];
       const point = { x: cx + 40 + (r % 21), y: cy + 100 };
       const text = typed.replace(/\s+$/, "");
+      state.tool = "text";
       // 押した場所が1行目の縦の中央。末尾の空白は落ち、空白だけなら何も入らない（editor.test.tsx:558, :631）。
       if (text.trim()) state.shapes = [...state.shapes, { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px }];
       return result([text.trim() ? "add text" : "add blank text"], [key("t", "KeyT"), ...click(point), { t: "write", text: typed }, key("Enter", "Enter")]);
@@ -497,6 +510,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
       const { cx, cy } = origin(cells[p % cells.length]);
       const tool = q % 2 ? key("r", "KeyR") : key("a", "KeyA");
+      state.tool = q % 2 ? "rect" : "arrow";
       const a = { x: cx + 50, y: cy + 50 };
       const b = { x: cx + 150, y: cy + 140 };
       return result(["esc while drawing"], [tool, at("press", a), at("move", b), ESC, at("release", b)], "noop");
@@ -522,6 +536,30 @@ function plan(state: State, step: Step, zoom: number): Planned {
       if (!texts.length) return plan(state, { ...step, op: "escType" }, zoom);
       const shape = pick(texts);
       return result(["esc while retyping"], [at("dbl", grabOf(shape)), { t: "write", text: TEXTS[r % TEXTS.length] }, ESC], "noop");
+    }
+    case "pick": {
+      // 何も選んでいないときに、帯の道具・色・太さのボタンを押す。注釈は変わらない（editor.test.tsx「ボタンを押すと、道具・色・太さが替わる」）。
+      const how = q % 3;
+      if (how === 0) {
+        state.tool = TOOL_IDS[r % 3];
+        return result(["tool button"], [{ t: "click", id: `tool-${state.tool}` }], "noop");
+      }
+      if (how === 1) {
+        state.color = r % 6;
+        return result(["color button"], [{ t: "click", id: `color-${state.color + 1}` }], "noop");
+      }
+      state.size = r % 3;
+      return result(["size button"], [{ t: "click", id: `size-${state.size + 1}` }], "noop");
+    }
+    case "typeKeys": {
+      // 打っている途中に、道具のキー（A・R・T）と色のキー（1〜6）を押してから ↵ で確定する。キーは入力欄のもので、帯は替わらない
+      // （editor.test.tsx「打っているあいだは、道具・色・取り消し・コピーのキーを入力欄に任せる」）。
+      if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const typing = startTyping(TEXTS[s % TEXTS.length]);
+      const letter = TOOL_KEYS[r % 3];
+      const digit = String((q % 6) + 1);
+      if (typing.label) state.shapes = [...state.shapes, typing.label];
+      return result(["tool and color keys while typing"], [...typing.commands, key(letter.toLowerCase(), "Key" + letter), key(digit, "Digit" + digit), key("Enter", "Enter")]);
     }
     case "next": {
       // Go から次の画像が届く。注釈と取り消しの履歴を捨て、打ちかけも捨てる。道具・色・太さはそのまま（editor.test.tsx
@@ -671,6 +709,11 @@ export const LABELS = [
   "closed by copy button",
   "closed by esc",
   "closed by held enter",
+  "tool button",
+  "color button",
+  "size button",
+  "tool and color keys while typing",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };
+const TOOL_KEYS = ["A", "R", "T"];
