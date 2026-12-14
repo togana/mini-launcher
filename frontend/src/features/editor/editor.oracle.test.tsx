@@ -61,6 +61,8 @@
   1回だけ閉じる（editor.test.tsx のコピーの失敗のテスト）。
 - 描き終えた知らせ: 最後に届いた画像の番号で EditorReady をちょうど1回呼ぶ。呼ぶのは届いた番号だけで、届いた順（editor.test.tsx
   の EditorReady のテスト）。
+- 閉じたあと: キー・メニューのコピー・Go からの「閉じる」・ドラッグは効かず、何も送らない。次の画像が届くと前のものは
+  何も残っておらず、↵ で注釈のない画像を送って1回だけ閉じる（editor.test.tsx の閉じたあとのテスト）。
 - 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
   やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
   取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
@@ -301,6 +303,31 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     if (ending) {
       await screen.idle();
       observe("end", { closed: closed(), sent: sent(), latest: current.token - shot.token, size: output && { width: output.width, height: output.height } });
+      // 閉じたあとのキー・コピー・Go からの「閉じる」・ドラッグ。どれも効かない。
+      const events = [screen.key("Enter", { code: "Enter" }), screen.key("c", { code: "KeyC", metaKey: true }), screen.key("Backspace", { code: "Backspace" })];
+      const copyEvent = new Event("copy", { bubbles: true, cancelable: true });
+      document.dispatchEvent(copyEvent);
+      screen.key("Escape", { code: "Escape" });
+      backend.emit("editor-close", undefined);
+      screen.press(20, 20);
+      screen.moveTo(120, 90);
+      screen.release(120, 90);
+      await screen.idle();
+      observe("after close", { prevented: [...events, copyEvent].map((e) => e.defaultPrevented), closed: closed(), sent: sent(), canUndo: screen.canUndo() });
+      // 次の画像が届く。前の注釈・取り消し・打ちかけ・理由は残っていない。↵ でその画像をコピーして閉じる。
+      current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
+      screen.shot(current);
+      await vi.waitFor(() => {
+        if (!backend.argsOf("EditorReady").some(([t]) => t === current.token)) throw new Error("まだ開いていない");
+      }, { timeout: 2000, interval: 2 });
+      observe("reopened", { view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), hints: screen.hints(), typing: !screen.input().classList.contains(css({ display: "none" })) });
+      screen.key("Enter", { code: "Enter" });
+      await vi.waitFor(() => {
+        if (!backend.argsOf("EditorClose").some(([t]) => t === current.token)) throw new Error("まだ閉じていない");
+      }, { timeout: 2000, interval: 2 });
+      await screen.idle();
+      const again = screen.output();
+      observe("reclosed", { closed: closed(), sent: sent(), copied: again ? round(again.drawn.slice(1)) : null });
     }
   } catch (error) {
     errors.push(String(error));
@@ -1158,6 +1185,55 @@ oracleProperty({
       law: "ready",
       history: { constructed: "the next image" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "ready" ? { ...o, value: { ...(o.value as Ready), latestOnce: false } } : o)),
+    },
+  ],
+});
+
+// 閉じたあとと、次に開いたとき。
+type AfterClose = { prevented: boolean[]; closed: number[]; sent: string[]; canUndo: boolean };
+oracleProperty({
+  id: "after closing",
+  resolve,
+  driver: endingDriver,
+  timeout: 300_000,
+  model: () => null,
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
+  law: {
+    statement:
+      "どんな操作の並びと閉じ方のあとでも、閉じたあとは、キー（↵・⌘C・⌫・esc）もメニューのコピーも Go からの「閉じる」もドラッグも効かず、Go に何も送らず、閉じ直しもしない。そのあと次の画像が届くと、前の注釈・取り消し・やり直し・打ちかけ・コピーの失敗の理由は残っておらず、帯は何もしていないときの案内になる。その画像を ↵ でコピーすると、注釈のない画像を送って、その画像を1回だけ閉じる。",
+    authority:
+      "editor.test.tsx「閉じたあとは、キーも Go からの「閉じる」も効かない。EditorClose は 1 回だけ」「コピーの失敗の理由が出ていても、閉じると消える」「閉じてから次の画像を開くと、前の注釈は残っていない」",
+    limits: "閉じている最中（送っている最中）の操作と、閉じたあとの道具・色・太さは見ない。次の画像は、前と同じ大きさ。",
+  },
+  histories: generated(
+    ENDS.map((e) => `closed by ${e}`),
+    ENDS.map((end) => ({ name: `ends: ${end}`, enters: [`closed by ${end}`], prefix: [RECT, S("textAdd", 0, AB)], end })),
+    [{ name: "the next image while typing, then esc", history: { zoom: 1, steps: [S("draw"), S("next", 0, 1, 0, AB)], end: "esc" } }],
+    endedArb,
+  ),
+  reached: reachedOf,
+  check: (_, trace) => {
+    const end = valueAt(trace, "end") as (Sent & { latest: number }) | undefined;
+    const after = valueAt(trace, "after close") as AfterClose | undefined;
+    if (!end || !after) return violation("after close", "閉じたあとの様子が読めない", "after closing");
+    const quiet = differs("after close", "after closing", after, { prevented: [false, false, false, false], closed: end.closed, sent: end.sent, canUndo: false }, "閉じたあとのキーや Go からの「閉じる」が効いた");
+    if (quiet) return quiet;
+    const reopened = differs("reopened", "after closing", valueAt(trace, "reopened"), { view: [], canUndo: false, canRedo: false, hints: "↵コピーして閉じるesc閉じる", typing: false }, "次に開いた画像に、前のものが残っている");
+    if (reopened) return reopened;
+    return differs("reclosed", "after closing", valueAt(trace, "reclosed"), { closed: [...end.closed, end.latest + 1], sent: [...end.sent, COPY_POST], copied: [] }, "次の画像を ↵ でコピーして、1回だけ閉じるべき") ?? pass;
+  },
+  calibrations: [
+    {
+      name: "閉じたあとの ↵ で、もう一度コピーを送る",
+      law: "after closing",
+      history: { constructed: "ends: esc" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "after close" ? { ...o, value: { ...(o.value as AfterClose), sent: [...(o.value as AfterClose).sent, COPY_POST] } } : o)),
+    },
+    {
+      name: "次に開いた画像に、前の注釈が残っている",
+      law: "after closing",
+      history: { constructed: "ends: enter" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "reopened" ? { ...o, value: { ...(o.value as object), view: viewOf(trace, 1) } } : o)),
     },
   ],
 });
