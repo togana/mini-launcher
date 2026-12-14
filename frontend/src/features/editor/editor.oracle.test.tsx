@@ -57,6 +57,10 @@
   同じ場所（左端と1行目の上端）・画面での大きさ・色に出ている（editor.test.tsx の打ち直しと縮めた画像のテスト）。
 - ドラッグの途中: 矢印や囲いを引いている途中・動かしている途中・つまみで形を変えている途中に、描き直されたあとの注釈は、
   その場所で離したときの注釈と同じ（docs/usage.md の操作表）。
+- コピーの失敗: ↵ のコピーを Go が受け取れなかったら、理由を帯に出し、閉じずに注釈を残す。もう一度 ↵ で、ふつうにコピーして
+  1回だけ閉じる（editor.test.tsx のコピーの失敗のテスト）。
+- 描き終えた知らせ: 最後に届いた画像の番号で EditorReady をちょうど1回呼ぶ。呼ぶのは届いた番号だけで、届いた順（editor.test.tsx
+  の EditorReady のテスト）。
 - 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
   やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
   取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
@@ -173,6 +177,8 @@ const cursorOf = (canvas: HTMLElement) => CURSORS.filter((name) => canvas.classL
 const pointing = (screen: EditorScreen) => ({ hints: screen.hints(), cursor: cursorOf(screen.canvas) });
 
 type Observe = (checkpoint: string, value: unknown) => void;
+// Go が返す、コピーできなかった理由。
+const FAILURE = "コピーできません。";
 const driver = (plan: Plan, observe: Observe) => drive(plan, observe, {});
 // 本物のマウスと同じく、押す前・ダブルクリックの前に、ボタンを押さずにその場所へ動かす。操作のあとごとに、帯の案内とカーソルを読み、
 // マウスをいったん外へ出してから同じ場所へ戻して、もう一度読む（戻したときに、マウスの下にあるものを読み直す）。
@@ -246,7 +252,36 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     }
     // ↵ でコピーして閉じる。コピーの画像は、閉じる前に作られる。
     const shown = round(screen.drawn());
+    // Go に「描き終えた」と知らせた画像の番号（最初の画像からいくつ目か）。最後に届いた画像は、知らせ終えるまで待つ。
+    const latest = current.token - shot.token;
+    const readied = () => backend.argsOf("EditorReady").map(([t]) => (t as number) - shot.token).filter((t) => t >= 0);
+    await vi.waitFor(() => {
+      if (!readied().includes(latest)) throw new Error("まだ知らせていない");
+    }, { timeout: 2000, interval: 2 }).catch(() => {});
+    const ready = readied();
+    observe("ready", {
+      latestOnce: ready.filter((t) => t === latest).length === 1,
+      onlySent: ready.every((t) => t >= 0 && t <= latest),
+      inOrder: ready.every((t, j) => j === 0 || t > ready[j - 1]),
+    });
     const end: End = (ending && plan.history.end) || "enter";
+    if (end === "failed copy") {
+      // Go がコピーできなかった理由を返す。理由が帯に出るまで待つ。
+      const respond = backend.respond;
+      backend.respond = () => new Response(FAILURE + "\n", { status: 500 });
+      screen.key("Enter", { code: "Enter" });
+      try {
+        await vi.waitFor(() => {
+          if (!screen!.hints().includes(FAILURE)) throw new Error("理由が出ていない");
+        }, { timeout: 2000, interval: 2 });
+      } catch (error) {
+        errors.push(String(error));
+      } finally {
+        backend.respond = respond;
+      }
+      await screen.idle();
+      observe("failed", { closed: closed(), sent: sent(), hints: screen.hints(), view: round(screen.drawn()), shown });
+    }
     if (end === "held enter") {
       // 押しっぱなしの ↵ の繰り返しでは、何も起きない。
       screen.key("Enter", { code: "Enter", repeat: true });
@@ -1043,6 +1078,86 @@ oracleProperty({
       law: "dragging",
       history: { constructed: "drawing" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "drag 1" ? { ...o, value: [] } : o)),
+    },
+  ],
+});
+
+// コピーの失敗の並び: 閉じ方はいつも failed copy。
+const failingArb: fc.Arbitrary<History> = fc.record({
+  zoom: fc.constantFrom(...ZOOMS),
+  steps: fc.array(stepArb, { minLength: 1, maxLength: MAX_STEPS }),
+  end: fc.constant("failed copy" as const),
+});
+oracleProperty({
+  id: "failed copy",
+  resolve,
+  driver: endingDriver,
+  timeout: 300_000,
+  model: () => null,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びのあとでも、↵ のコピーを Go が受け取れなかったら、その理由を帯に出し、閉じずに、注釈もそのまま残す。そのあともう一度 ↵ を押すと、ふつうにコピーして、いまの画像を1回だけ閉じる。",
+    authority: "editor.test.tsx「コピーできなかったら、理由を出して開いたままにする。理由は 4 秒で消え、もう一度コピーできる」",
+    limits: "理由が 4 秒で消えること、理由が出ている間にもう一度失敗した場合、送っている最中の操作は見ない。",
+  },
+  histories: generated(["draw", "add text"], [
+    { name: "a rectangle", enters: ["draw"], prefix: [RECT], end: "failed copy" },
+    { name: "a text", enters: ["add text"], prefix: [S("textAdd", 0, AB)], end: "failed copy" },
+  ], [], failingArb),
+  reached: reachedOf,
+  check: (_, trace) => {
+    const failed = valueAt(trace, "failed") as (Sent & { hints: string; view: unknown; shown: unknown }) | undefined;
+    if (!failed) return violation("failed", "失敗のあとの様子が読めない", "failed copy");
+    const atFailure = differs("failed", "failed copy", { closed: failed.closed, sent: failed.sent, hints: failed.hints, view: failed.view }, { closed: [], sent: [COPY_POST], hints: FAILURE, view: failed.shown }, "失敗したら、理由を出して、閉じずに注釈を残すべき");
+    if (atFailure) return atFailure;
+    const end = valueAt(trace, "end") as (Sent & { latest: number }) | undefined;
+    if (!end) return violation("end", "もう一度の ↵ で閉じなかった", "failed copy");
+    return differs("end", "failed copy", { closed: end.closed, sent: end.sent }, { closed: [end.latest], sent: [COPY_POST, COPY_POST] }, "もう一度の ↵ で、コピーしてから1回だけ閉じるべき") ?? pass;
+  },
+  calibrations: [
+    {
+      name: "コピーに失敗したら、閉じてしまう",
+      law: "failed copy",
+      history: { constructed: "a rectangle" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "failed" ? { ...o, value: { ...(o.value as object), closed: [0] } } : o)),
+    },
+    {
+      name: "コピーに失敗したら、注釈が消える",
+      law: "failed copy",
+      history: { constructed: "a text" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "failed" ? { ...o, value: { ...(o.value as object), view: [] } } : o)),
+    },
+  ],
+});
+
+// Go に「描き終えた」と知らせる。
+type Ready = { latestOnce: boolean; onlySent: boolean; inOrder: boolean };
+oracleProperty({
+  id: "ready",
+  ...COMMON,
+  model: () => ({ latestOnce: true, onlySent: true, inOrder: true }),
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びでも、Go から届いた画像のうち最後に届いたものについては、その番号で EditorReady（描き終えた知らせ）をちょうど1回呼ぶ。呼ぶのは届いた画像の番号だけで、届いた順に、同じ番号では二度呼ばない（読み込みを待つあいだに次の画像が届いたら、古い番号では呼ばなくてよい）。",
+    authority:
+      "editor.test.tsx「開くと Go に出すべき画像を聞き、画像を出してから、その番号で EditorReady を呼ぶ」「画像の読み込みを待ってから EditorReady を呼ぶ。待つあいだに次の画像が来たら、古い番号では呼ばない」",
+    limits: "画像を出してから呼ぶこと（呼んだ時点の画面）と、読み込めない・終わらない場合は見ない。次の画像は、いまの画像と同じ大きさ。",
+  },
+  histories: generated(["next image", "next image while typing"], [
+    { name: "the next image", enters: ["next image"], prefix: [RECT, S("next")] },
+    { name: "two images in a row", enters: ["next image"], prefix: [S("next"), S("next")] },
+    { name: "the next image while typing", enters: ["next image while typing"], prefix: [S("next", 0, 1, 0, AB)] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => differs("ready", "ready", valueAt(trace, "ready"), expected, "EditorReady の呼び方が違う") ?? pass,
+  calibrations: [
+    {
+      name: "最後に届いた画像で、EditorReady を呼ばない",
+      law: "ready",
+      history: { constructed: "the next image" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "ready" ? { ...o, value: { ...(o.value as Ready), latestOnce: false } } : o)),
     },
   ],
 });
