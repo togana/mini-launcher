@@ -1,5 +1,5 @@
 /*
-この oracle は、スクリーンショットの注釈画面の取り消し・やり直しの約束を受け持つ。約束は、注釈を入れたあと ⌘Z・⇧⌘Z で
+この oracle は、スクリーンショットの注釈画面の約束を受け持つ。操作が作る図形の一覧と、注釈を入れたあと ⌘Z・⇧⌘Z で
 見た目がどこへ戻るかと、帯の取り消し・やり直しのボタンが押せるかで、本番の画面にキーとポインタで操作して確かめる。
 受け持つコードは src/features/editor/create-editor.ts#createEditor。
 
@@ -37,11 +37,20 @@
 - コピー: どんな操作の並びのあとでも、↵ でコピーされる画像に焼き込まれる注釈は、そのとき画面に見えている注釈と同じ
   （docs/usage.md「注釈を入れた画像をコピーして閉じます」）。
 - 例外を出さない: どんな操作の並びでも、画面は例外もコンソールのエラーも出さない。
+- 操作の結果: どんな操作の並びのあとでも、画面の注釈は、操作が作ったとおりになる。A・R・T の道具で、押した点から離した点
+  までの矢印、押した点と離した点を角にした囲い、押した点を1行目の縦の中央にした文字を作り、色は 1〜6（帯の赤・黄・緑・
+  青・黒・白）、太さと文字の大きさは帯の小・中・大。選んだ図形はドラッグした分だけ動き、つまみはその端・角だけを動かし、
+  ⌫ は選んだ図形だけを消し、色・太さ・⌘+ / ⌘− は選んだ図形だけを変える（文字は1行目の上端を動かさない）。位置は画像の
+  ピクセルで、画面での動きを表示の倍率で割ったもの（docs/usage.md の道具と操作の表、editor.test.tsx の囲い・文字のテスト）。
 
-モデルは見た目そのものを計算しない。法則が言うのは「どの時点の見た目に戻るか」なので、戻り先と進み先をチェックポイントの番号で
+操作の結果の法則では、並びの組み立てが、操作ごとに図形の一覧（種類・画像のピクセルでの位置・色の番号・太さの番号・文字）を
+手で持ち、チェックは画面に描かれた図形と1つずつ比べる。色は、帯の左から n 番目のボタンに見えている色と比べ、囲いの線の
+太さは数値を予測せず、同じ太さどうしで同じ・小 < 中 < 大・画面で同じに見えることを見る。
+
+取り消しの法則のモデルは見た目そのものを計算しない。法則が言うのは「どの時点の見た目に戻るか」なので、戻り先と進み先をチェックポイントの番号で
 積み（ボタンで確定した文字の見た目は、まだ画面に出ていないので仮の番号で積み、初めて出たときの番号を覚える）、
 操作ごとに、画面の見た目がどの番号の見た目と同じであるべきか（変える操作なら、ひとつ前と違うべきか）と、2つのボタンが
-押せるべきかを予測する。どの操作が見た目を変えるかは、並びの組み立て（undo-model-oracle.ts）が操作の中身から決める。画像を
+押せるべきかを予測する。どの操作が見た目を変えるかは、並びの組み立て（editor-model-oracle.ts）が操作の中身から決める。画像を
 横 4・縦 3 のマスに分けて1マスに1つずつ図形を置き、マスの内側でだけ動かすので、つかむ場所が別の図形に当たらず、画像の端で
 止まる動きも、端の囲いを外へ引く並びでしか起きない。ドライバーは、テストと同じ偽の canvas が描いた図形を見た目として読み、
 ボタンの押せる・押せないを読む。チェックは操作ごとに比べる。表示の倍率は 1 と 0.5 を混ぜる（3px の判定は画面の px で決まる）。
@@ -57,7 +66,7 @@ import { differs, oracleProperty, pass, violation, type Observation, type Verdic
 import { SHOT } from "../../test/backend";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
-import { expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, ZOOMS, type Command, type History, type Step } from "./undo-model-oracle";
+import { expectations, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type History, type Step, type View } from "./editor-model-oracle";
 
 // ── 並び ─────────────────────────────────────────────────
 
@@ -99,6 +108,12 @@ type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean };
 const round = <T,>(value: T): T => JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
 const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo() });
 
+// rgb(…) で返ってきた色も、#rrggbb にそろえる。
+function hex(color: string) {
+  const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(color);
+  return m ? "#" + m.slice(1).map((n) => Number(n).toString(16).padStart(2, "0")).join("") : color.toLowerCase();
+}
+
 function run(screen: EditorScreen, command: Command, zoom: number) {
   if (command.t === "key") screen.key(command.key, { code: command.code, metaKey: !!command.meta, shiftKey: !!command.shift });
   else if (command.t === "press") screen.press(command.x * zoom, command.y * zoom);
@@ -127,6 +142,8 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     screen = await openEditor(backend, shot);
     const opened = screen;
     screen.display.zoom = plan.zoom;
+    // 帯の色ボタン（左から 1〜6）に見えている色。
+    observe("palette", [1, 2, 3, 4, 5, 6].map((i) => hex(screen!.$("#color-" + i)?.style.backgroundColor ?? "")));
     observe("step 0", look(screen));
     plan.steps.forEach((commands, i) => {
       for (const command of commands) {
@@ -390,6 +407,163 @@ oracleProperty({
       law: "no-op",
       history: { constructed: "nudge" },
       corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: [] })),
+    },
+  ],
+});
+
+// ── 操作の結果 ─────────────────────────────────────────────
+
+// 見えている図形と、見えるべき図形を比べる。座標と文字の大きさは端数の丸めのぶんだけ許す。
+// 囲いの線の太さは数値を予測せず、同じ太さの番号どうしで同じ・小 < 中 < 大・画面で同じに見える（倍率を掛けると同じ）ことを見る。
+const near = (a: unknown, b: number) => typeof a === "number" && Math.abs(a - b) < 0.002;
+function sameShape(seen: Record<string, unknown>, want: View, palette: string[]): string | null {
+  if (seen.kind !== want.kind) return `種類が ${String(seen.kind)}（${want.kind} であるべき）`;
+  if (seen.color !== palette[want.color]) return `色が ${String(seen.color)}（帯の ${want.color + 1} 番目の ${palette[want.color]} であるべき）`;
+  if (want.kind === "path") {
+    const [tail, tip] = [seen.tail as number[], seen.tip as number[]];
+    if (!near(tail?.[0], want.tail[0]) || !near(tail?.[1], want.tail[1]) || !near(tip?.[0], want.tip[0]) || !near(tip?.[1], want.tip[1])) {
+      return `矢印が ${JSON.stringify([tail, tip])}（${JSON.stringify([want.tail, want.tip])} であるべき）`;
+    }
+  } else if (want.kind === "rect") {
+    if (!near(seen.x, want.x) || !near(seen.y, want.y) || !near(seen.w, want.w) || !near(seen.h, want.h)) {
+      return `囲いが ${JSON.stringify([seen.x, seen.y, seen.w, seen.h])}（${JSON.stringify([want.x, want.y, want.w, want.h])} であるべき）`;
+    }
+  } else {
+    if (seen.text !== want.text) return `文字が ${JSON.stringify(seen.text)}（${JSON.stringify(want.text)} であるべき）`;
+    if (!near(seen.x, want.x) || !near(seen.y, want.y)) return `文字の位置が ${JSON.stringify([seen.x, seen.y])}（${JSON.stringify([want.x, want.y])} であるべき）`;
+    if (!near(seen.size, want.size)) return `文字の大きさが ${String(seen.size)}（${want.size} であるべき）`;
+  }
+  return null;
+}
+
+type Result = { zoom: number; views: View[][] };
+function checkResult(trace: ReadonlyArray<Observation>, expected: Result): Verdict {
+  const palette = valueAt(trace, "palette") as string[] | undefined;
+  if (!palette) return violation("palette", "帯の色の観測がない", "result");
+  const strokes = new Map<number, number>();
+  const seen = looks(trace);
+  for (let k = 0; k < seen.length; k++) {
+    const at = `step ${k}`;
+    const view = seen[k].view as Record<string, unknown>[];
+    const want = expected.views[k];
+    if (view.length !== want.length) return violation(at, `図形が ${view.length} 個（${want.length} 個であるべき）`, "result");
+    for (let i = 0; i < want.length; i++) {
+      const wrong = sameShape(view[i], want[i], palette);
+      if (wrong) return violation(at, `${i + 1} 番目の図形の${wrong}`, "result");
+      const w = want[i];
+      if (w.kind === "rect") {
+        const onScreen = (view[i].width as number) * expected.zoom;
+        const before = strokes.get(w.size);
+        if (before !== undefined && !near(onScreen, before)) return violation(at, `同じ太さの囲いで、線の太さが ${before} と ${onScreen}（画面の px）`, "result");
+        strokes.set(w.size, onScreen);
+      }
+    }
+  }
+  const order = [...strokes].sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < order.length; i++) {
+    if (!(order[i][1] > order[i - 1][1])) return violation("strokes", `太さ ${order[i - 1][0] + 1} 番目の線（${order[i - 1][1]}）が、${order[i][0] + 1} 番目（${order[i][1]}）より細くない`, "result");
+  }
+  return pass;
+}
+
+const RESULT_STATES = [
+  "draw",
+  "move",
+  "nudge by 3px",
+  "reshape",
+  "reshape by 3px",
+  "recolor",
+  "resize",
+  "add text",
+  "retype",
+  "retype to blank",
+  "text step",
+  "text step at the end",
+  "delete",
+  "color while typing",
+  "size while typing",
+  "text step while typing",
+  "color while retyping",
+  "size while retyping",
+];
+const XY = TEXTS.indexOf("x y");
+// 6つの囲いを描き、i 番目を i 番目の色にする（帯のどの色も、図形に使われる）。
+const EVERY_COLOR = [0, 1, 2, 3, 4, 5].flatMap((i) => [RECT, S("recolor", i, 0, i)]);
+// 3つの囲いを描き、i 番目を i 番目の太さにする。
+const EVERY_SIZE = [0, 1, 2].flatMap((i) => [RECT, S("resize", i, 0, i)]);
+oracleProperty({
+  id: "result",
+  resolve,
+  driver,
+  timeout: 300_000,
+  model: (plan: Plan): Result => ({ zoom: plan.zoom, views: viewsOf(simulate(plan.history), plan.zoom) }),
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びのあとでも、画面の注釈は、操作が作ったとおりになる。A・R・T の道具で、押した点から離した点までの矢印、押した点と離した点を角にした囲い、押した点を1行目の縦の中央にした文字を作る。色は 1〜6（帯の赤・黄・緑・青・黒・白）、太さと文字の大きさは帯の小・中・大で選んだもの。文字を打っている途中（打ち直しを含む）に帯の色・太さや ⌘+ / ⌘− を使うと、その文字の色・大きさになる。選んだ図形はドラッグした分だけ動き、つまみをドラッグするとその端・角だけが動く。⌫ は選んだ図形だけを消し、打ち直しはその文字だけを替え、色・太さ・⌘+ / ⌘− は選んだ図形だけを変える（文字は1行目の上端を動かさずに大きさを変える）。位置は画像のピクセルで、画面での動きを表示の倍率で割ったもの。",
+    authority:
+      "docs/usage.md「スクリーンショット」の道具と操作の表、「図形を選んでいる間に色や太さを変えると、その図形も変わります」; editor.test.tsx「囲い: 押した所と離した所を角にした四角を描く」「打ち直している途中で色や大きさを替えると…（1行目の上端はそのままで、文字が大きくなる）」「打っている途中に押すと、打っている文字が1段ずつ大きく・小さくなる」、太さの小・中・大で文字は 16・24・36px（editor.test.tsx:729）",
+    limits:
+      "矢印の線の太さ（矢じりの大きさで決まる）と、文字の縁取りの色は見ない。囲いの線の太さは数値を見ず、同じ太さどうしで同じ・小 < 中 < 大・画面で同じに見えることだけを見る。重なった図形、マスの外への動き、画像の端で止まる動き（端の囲いを外へ引く場合を除く）、複数行の文字は並びにない。",
+  },
+  histories: generated(RESULT_STATES, [
+    { name: "an arrow", enters: ["draw"], prefix: [S("draw", 0, 0, 3, 7)] },
+    { name: "a moved rectangle", enters: ["move"], prefix: [RECT, S("move", 0, 0, 3, 5)] },
+    { name: "a reshaped rectangle", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1, 3, 5)] },
+    { name: "a recolored rectangle", enters: ["recolor"], prefix: [RECT, S("recolor", 0, 0, 3)] },
+    { name: "a resized rectangle", enters: ["resize"], prefix: [RECT, S("resize", 0, 0, 2)] },
+    { name: "a text", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
+    { name: "a retyped text", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
+    { name: "a text retyped to blank", enters: ["retype to blank"], prefix: [RECT, S("textAdd", 0, AB), S("retype", 0, 0, BLANK)] },
+    { name: "a grown text", enters: ["text step"], prefix: [S("textAdd", 0, AB), S("textStep", 0, 1)] },
+    { name: "one of two deleted", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
+    { name: "a rectangle moved by 3px", enters: ["nudge by 3px"], prefix: [RECT, S("nudge", 0, 1)] },
+    { name: "a corner moved by 3px", enters: ["reshape by 3px"], prefix: [RECT, S("reshape", 0, 1, 0, 3)] },
+    { name: "every color", enters: ["recolor"], prefix: EVERY_COLOR },
+    { name: "every size", enters: ["resize"], prefix: EVERY_SIZE },
+    { name: "a text shrunk past the smallest", enters: ["text step at the end"], prefix: [S("textAdd", 0, AB), ...Array.from({ length: 6 }, () => S("textStep"))] },
+    { name: "a text colored while typing", enters: ["color while typing"], prefix: [S("typeStyle", 0, 0, 4, AB)] },
+    { name: "a text sized while typing", enters: ["size while typing"], prefix: [S("typeStyle", 0, 2, 2, AB)] },
+    { name: "a text stepped while typing", enters: ["text step while typing"], prefix: [S("typeStyle", 0, 6, 0, AB)] },
+    { name: "a text colored while retyping", enters: ["color while retyping"], prefix: [S("textAdd", 0, AB), S("typeStyle", 0, 1, 1, XY)] },
+    { name: "a text sized while retyping", enters: ["size while retyping"], prefix: [S("textAdd", 0, AB), S("typeStyle", 0, 3, 2, XY)] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => checkResult(trace, expected),
+  calibrations: [
+    {
+      name: "動かした囲いが 1px ずれる",
+      law: "result",
+      history: { constructed: "a moved rectangle" },
+      corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: l.view.map((d, i) => (i === 0 ? { ...(d as object), x: ((d as { x: number }).x) + 1 } : d)) })),
+    },
+    {
+      name: "色を替えた囲いが、前の色のまま",
+      law: "result",
+      history: { constructed: "a recolored rectangle" },
+      corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: viewOf(trace, 1) })),
+    },
+    {
+      name: "2つのうち1つを消すと、両方消える",
+      law: "result",
+      history: { constructed: "one of two deleted" },
+      corrupt: (trace) => corruptStep(trace, 3, (l) => ({ ...l, view: [] })),
+    },
+    {
+      name: "打っている途中に替えた色が、確定した文字に付かない",
+      law: "result",
+      history: { constructed: "a text colored while typing" },
+      corrupt: (trace) => {
+        const red = (valueAt(trace, "palette") as string[])[0];
+        return corruptStep(trace, 1, (l) => ({ ...l, view: l.view.map((d) => ({ ...(d as object), color: red })) }));
+      },
+    },
+    {
+      name: "小の囲いが、中と同じ太さで描かれる",
+      law: "result",
+      history: { constructed: "every size" },
+      corrupt: (trace) =>
+        corruptStep(trace, 6, (l) => ({ ...l, view: l.view.map((d, i) => (i === 0 ? { ...(d as object), width: (l.view[1] as { width: number }).width } : d)) })),
     },
   ],
 });

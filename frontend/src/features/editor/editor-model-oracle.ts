@@ -1,4 +1,4 @@
-// 注釈画面の取り消し・やり直しの oracle（undo.oracle.test.tsx）が使う、操作の並びの組み立てと、手で持つ取り消しの規則。
+// 注釈画面の oracle（editor.oracle.test.tsx）が使う、操作の並びの組み立てと、手で持つ取り消しの規則・図形の一覧。
 // テストを登録しないので、oracle ファイルの解決（resolve）とモデルの両方から読める。
 // 本番のコードは読まない。使う数値は、ドキュメントとテストに書かれたもの（下の出どころ）を写している。
 
@@ -25,6 +25,7 @@ export const OPS = [
   "undo",
   "redo",
   "typeUndo",
+  "typeStyle",
   "next",
 ] as const;
 export type Op = (typeof OPS)[number];
@@ -56,7 +57,8 @@ export type Command =
 // reset: 次の画像が届いて、注釈も戻り先も進み先も空になる。
 // commit は、取り消し・やり直しの前に、打っていた文字の確定（見た目を変える操作）が先に起きること。その見た目は、まだ画面に出ていない。
 export type Effect = "change" | "noop" | "undo" | "redo" | "reset";
-export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean };
+// shapes は、その操作のあとにあるべき図形の一覧（simulate が入れる）。
+export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[] };
 
 // ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
 
@@ -173,7 +175,7 @@ export function simulate(history: History): Planned[] {
         if (pending) planned.labels.push("redo discarded by a change");
       } else if (pending) planned.labels.push("no-op while redo is pending");
     }
-    out.push(planned);
+    out.push({ ...planned, shapes: state.shapes });
   }
   return out;
 }
@@ -199,7 +201,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
     const point = { x: cx + 40 + (r % 21), y: cy + 100 };
     const text = typed.replace(/\s+$/, "");
     const label: Text | null = text.trim() ? { kind: "text", cell, x: point.x, y: point.y - (px * LINE) / 2 / zoom, text, color: state.color, px } : null;
-    return { label, commands: [key("t", "KeyT"), ...click(point), { t: "write", text: typed } as Command] };
+    return { label, point, commands: [key("t", "KeyT"), ...click(point), { t: "write", text: typed } as Command] };
   };
   const undoOnce = (labels: string[]) => {
     if (!state.past.length) return void labels.push("nothing to undo");
@@ -240,10 +242,18 @@ function plan(state: State, step: Step, zoom: number): Planned {
     }
     case "nudge": {
       // 図形をつかんで、画面で 2px だけ動かして離す。動かしたことにならない。
+      // q が奇数なら、ちょうど 3px 動かす。3px からは動かしたことになる（editor.test.tsx「3px 動かせば動き…」）。
       if (!n) return fallback();
-      const g = grabOf(pick(state.shapes));
-      const to = { x: g.x + 2 / zoom, y: g.y };
-      return result(["nudge"], [at("press", g), at("move", to), at("release", to), ESC], "noop");
+      const shape = pick(state.shapes);
+      const g = grabOf(shape);
+      const exact = q % 2 === 1 ? [3 / zoom, -3 / zoom].find((d) => fits(movedBy(shape, d, 0), zoom)) : undefined;
+      if (exact === undefined) {
+        const to = { x: g.x + 2 / zoom, y: g.y };
+        return result(["nudge"], [at("press", g), at("move", to), at("release", to), ESC], "noop");
+      }
+      set(indexOf(shape), movedBy(shape, exact, 0));
+      const to = { x: g.x + exact, y: g.y };
+      return result(["nudge by 3px"], [at("press", g), at("move", to), at("release", to), ESC]);
     }
     case "move":
     case "moveBack": {
@@ -290,14 +300,16 @@ function plan(state: State, step: Step, zoom: number): Planned {
           h: ccy ? shape.h + dy : shape.h - dy,
         });
       }
-      const dx = fitDelta((d) => make(d, 0), sign(r) * (10 + (s % 16)), zoom);
-      const dy = fitDelta((d) => make(dx, d), sign(s) * (r % 26), zoom);
+      // s を 4 で割った余りが 3 なら、つまみを横にちょうど画面の 3px だけ動かす（動かしたことになる、いちばん小さい動き）。
+      const exact = s % 4 === 3 && step.op === "reshape";
+      const dx = exact ? ([3 / zoom, -3 / zoom].find((d) => fits(make(d, 0), zoom)) ?? 0) : fitDelta((d) => make(d, 0), sign(r) * (10 + (s % 16)), zoom);
+      const dy = exact ? 0 : fitDelta((d) => make(dx, d), sign(s) * (r % 26), zoom);
       const to = { x: point.x + dx, y: point.y + dy };
       if (step.op === "reshapeBack") {
         return result(["handle moved back"], [at("press", point), at("move", to), at("move", point), at("release", point), ESC], "noop");
       }
       if (moves(dx, dy, zoom)) set(i, make(dx, dy));
-      return result(["reshape"], [at("press", point), at("move", to), at("release", to), ESC]);
+      return result([exact && dx !== 0 ? "reshape by 3px" : "reshape"], [at("press", point), at("move", to), at("release", to), ESC]);
     }
     case "edgePull": {
       // 画像の左端にある囲いを、外へ引く。端より外へは出ないので、形も場所も変わらない。
@@ -426,6 +438,50 @@ function plan(state: State, step: Step, zoom: number): Planned {
       else redoOnce(labels);
       return { commands: [...typing.commands, button], effect: undo ? "undo" : "redo", labels, commit };
     }
+    case "typeStyle": {
+      // 打っている途中（q が偶数なら新しく打つ、奇数なら置いたテキストを打ち直す）に、帯の色のボタン・太さのボタン・⌘+・⌘− の
+      // どれか（q / 2 を 4 で割った余り）で、打っている文字の色や大きさを替えてから、↵ で確定する。
+      // 色と太さのボタンは、次に描く色・太さも替える。打っているあいだは、選んでいる図形はない（editor.test.tsx「打ち直している途中で
+      // 色や大きさを替えると、そのテキストの色と大きさが変わる」「打っている途中に押すと、打っている文字が1段ずつ大きく・小さくなる」）。
+      const texts = state.shapes.filter((x): x is Text => x.kind === "text");
+      const retyping = q % 2 === 1 && texts.length > 0;
+      if (!retyping && !cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
+      const how = Math.floor(q / 2) % 4;
+      const typed = TEXTS[s % TEXTS.length];
+      const text = typed.replace(/\s+$/, "");
+      const target = retyping ? pick(texts) : null;
+      const typing = retyping ? null : startTyping(typed);
+      const before = target ? target.px : FONTS[state.size];
+      let px = before;
+      let color = target ? target.color : state.color;
+      let press: Command;
+      if (how === 0) {
+        color = r % 6;
+        state.color = color;
+        press = { t: "click", id: `color-${color + 1}` };
+      } else if (how === 1) {
+        state.size = r % 3;
+        px = FONTS[state.size];
+        press = { t: "click", id: `size-${state.size + 1}` };
+      } else {
+        // ⌘+ は、マスに収まる大きさまで。いちばん大きいときは ⌘− にする。
+        const grow = how === 2 && before < TEXT_MAX_PX;
+        px = stepped(before, grow ? 1 : -1);
+        press = grow ? key("=", "Equal", { meta: true }) : key("-", "Minus", { meta: true });
+      }
+      const what = how === 0 ? "color" : how === 1 ? "size" : "text step";
+      const labels = [`${what} while ${retyping ? "retyping" : "typing"}`];
+      if (target) {
+        // 打ち直しは、1行目の上端を動かさない。全部消して確定すると消える。
+        if (!text.trim()) state.shapes = state.shapes.filter((x) => x !== target);
+        else set(indexOf(target), { ...target, text, color, px });
+        return result(labels, [at("dbl", grabOf(target)), { t: "write", text: typed }, press, key("Enter", "Enter")]);
+      }
+      // 新しく打つ文字は、押した場所が1行目の縦の中央のまま。
+      const label = typing!.label;
+      if (label) state.shapes = [...state.shapes, { ...label, color, px, y: typing!.point.y - (px * LINE) / 2 / zoom }];
+      return result(labels, [...typing!.commands, press, key("Enter", "Enter")]);
+    }
     case "next": {
       // Go から次の画像が届く。注釈と取り消しの履歴を捨て、打ちかけも捨てる。道具・色・太さはそのまま（editor.test.tsx
       // 「Go から次の画像が届いたら、それに替えて、注釈と取り消しの履歴を捨てる」「文字を打っている途中で次の画像が届いたら、打ちかけを捨てる」）。
@@ -495,6 +551,26 @@ export function expectations(planned: Planned[]): Expected[] {
   });
 }
 
+// ── 図形の一覧のモデル（操作の結果の法則） ───────────────────────────
+
+// 画面に見えるべき図形。座標は画像のピクセル。色は COLORS の番号、size は帯の太さの番号（囲いだけ）。
+// 文字の size は画像のピクセルでの大きさ（画面の大きさ ÷ 表示の倍率）。y はベースラインで、1行目の上端から大きさの
+// 1.3 / 2 + 0.4 倍下（テストの canvas の代わりは、文字の上端をベースラインから大きさの 0.9 倍としている。editor.test.tsx:551, :1700）。
+export type View =
+  | { kind: "path"; tail: [number, number]; tip: [number, number]; color: number }
+  | { kind: "rect"; x: number; y: number; w: number; h: number; color: number; size: number }
+  | { kind: "text"; text: string; x: number; y: number; color: number; size: number };
+
+export function viewOf(shape: Shape, zoom: number): View {
+  if (shape.kind === "arrow") return { kind: "path", tail: [shape.x1, shape.y1], tip: [shape.x2, shape.y2], color: shape.color };
+  if (shape.kind === "rect") return { kind: "rect", x: shape.x, y: shape.y, w: shape.w, h: shape.h, color: shape.color, size: shape.size };
+  const size = shape.px / zoom;
+  return { kind: "text", text: shape.text, x: shape.x, y: shape.y + size * (LINE / 2 + 0.4), color: shape.color, size };
+}
+
+// チェックポイントごとの、見えるべき図形（0 は開いた直後で、何もない）。
+export const viewsOf = (planned: Planned[], zoom: number): View[][] => [[], ...planned.map((p) => (p.shapes ?? []).map((s) => viewOf(s, zoom)))];
+
 // 並びに現れる場面の名前（到達の数を数える）。
 export const LABELS = [
   "draw",
@@ -535,6 +611,14 @@ export const LABELS = [
   "typing committed by the button",
   "next image",
   "next image while typing",
+  "nudge by 3px",
+  "reshape by 3px",
+  "color while typing",
+  "size while typing",
+  "text step while typing",
+  "color while retyping",
+  "size while retyping",
+  "text step while retyping",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };
