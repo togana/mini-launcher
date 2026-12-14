@@ -63,7 +63,9 @@ export type Command =
   | { t: "write"; text: string }
   | { t: "next" }
   // その場で帯の案内を読む（操作の途中の様子を見る。画面には何もしない）。
-  | { t: "peek" };
+  | { t: "peek" }
+  // 描き直しを待ってから、いま見えている注釈を読む（ドラッグの途中の見た目を見る）。
+  | { t: "frame" };
 
 // 1つの操作の結果。effect は見た目と取り消しの履歴に何が起きるべきか。
 // change: 見た目が変わり、取り消しの履歴に1段積まれる。noop: 見た目も履歴も変わらない。
@@ -177,6 +179,7 @@ function stepped(px: number, step: 1 | -1) {
 
 const key = (k: string, code: string, extra: { meta?: boolean; shift?: boolean } = {}): Command => ({ t: "key", key: k, code, ...extra });
 const ESC = key("Escape", "Escape");
+const FRAME: Command = { t: "frame" };
 const at = (t: "press" | "move" | "release" | "dbl", p: { x: number; y: number }): Command => ({ t, x: p.x, y: p.y });
 const click = (p: { x: number; y: number }) => [at("press", p), at("release", p)];
 
@@ -254,13 +257,13 @@ function plan(state: State, step: Step, zoom: number): Planned {
         const a = { x: cx + 50 + (r % 11), y: cy + 50 + (s % 101) };
         const b = { x: cx + 130 + (s % 21), y: cy + 50 + (r % 101) };
         state.shapes = [...state.shapes, { kind: "arrow", cell, x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: state.color, size: state.size }];
-        return result(["draw"], [key("a", "KeyA"), at("press", a), at("move", b), at("release", b)]);
+        return result(["draw"], [key("a", "KeyA"), at("press", a), at("move", b), FRAME, at("release", b)]);
       }
       const edge = kind === "edge";
       const a = { x: edge ? 0 : cx + 40 + (r % 21), y: cy + 40 + (s % 21) };
       const b = { x: a.x + (edge ? 100 : 80) + (s % 21), y: a.y + 80 + (r % 21) };
       state.shapes = [...state.shapes, { kind: "rect", cell, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, color: state.color, size: state.size, edge }];
-      return result([edge ? "draw at the edge" : "draw"], [key("r", "KeyR"), at("press", a), at("move", b), at("release", b)]);
+      return result([edge ? "draw at the edge" : "draw"], [key("r", "KeyR"), at("press", a), at("move", b), FRAME, at("release", b)]);
     }
     case "tiny": {
       // 図形のない所を押してすぐ離す。描くには短すぎるので、何も起きない。
@@ -278,11 +281,11 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const exact = q % 2 === 1 ? [3 / zoom, -3 / zoom].find((d) => fits(movedBy(shape, d, 0), zoom)) : undefined;
       if (exact === undefined) {
         const to = { x: g.x + 2 / zoom, y: g.y };
-        return result(["nudge"], [at("press", g), at("move", to), at("release", to), ESC], "noop");
+        return result(["nudge"], [at("press", g), at("move", to), FRAME, at("release", to), ESC], "noop");
       }
       set(indexOf(shape), movedBy(shape, exact, 0));
       const to = { x: g.x + exact, y: g.y };
-      return result(["nudge by 3px"], [at("press", g), at("move", to), at("release", to), ESC]);
+      return result(["nudge by 3px"], [at("press", g), at("move", to), FRAME, at("release", to), ESC]);
     }
     case "move":
     case "moveBack": {
@@ -301,7 +304,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
         return result(["moved back"], [at("press", g), at("move", to), at("move", g), at("release", g), ESC], "noop");
       }
       if (moves(dx, dy, zoom)) set(i, movedBy(shape, dx, dy));
-      return result(["move"], [at("press", g), at("move", to), at("release", to), ESC]);
+      return result(["move"], [at("press", g), at("move", to), FRAME, at("release", to), ESC]);
     }
     case "reshape":
     case "reshapeBack": {
@@ -338,7 +341,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
         return result(["handle moved back"], [at("press", point), at("move", to), at("move", point), at("release", point), ESC], "noop");
       }
       if (moves(dx, dy, zoom)) set(i, make(dx, dy));
-      return result([exact && dx !== 0 ? "reshape by 3px" : "reshape"], [at("press", point), at("move", to), at("release", to), ESC]);
+      return result([exact && dx !== 0 ? "reshape by 3px" : "reshape"], [at("press", point), at("move", to), FRAME, at("release", to), ESC]);
     }
     case "edgePull": {
       // 画像の左端にある囲いを、外へ引く。端より外へは出ないので、形も場所も変わらない。

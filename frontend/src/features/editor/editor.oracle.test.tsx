@@ -55,6 +55,8 @@
   打っているあいだの A・R・T・1〜6 では替わらない（editor.test.tsx の帯のテスト）。
 - 打っている途中の入力欄: 新しく打つ・打ち直す・途中で帯の色や太さ、⌘+ / ⌘− を使うどの途中でも、入力欄は確定したときの文字と
   同じ場所（左端と1行目の上端）・画面での大きさ・色に出ている（editor.test.tsx の打ち直しと縮めた画像のテスト）。
+- ドラッグの途中: 矢印や囲いを引いている途中・動かしている途中・つまみで形を変えている途中に、描き直されたあとの注釈は、
+  その場所で離したときの注釈と同じ（docs/usage.md の操作表）。
 - 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
   やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
   取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
@@ -201,11 +203,16 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     observe("step 0", look(screen));
     // マウスがいまある場所（画面の px）。
     let pointer: [number, number] | null = null;
-    plan.steps.forEach((commands, i) => {
+    for (const [i, commands] of plan.steps.entries()) {
       for (const command of commands) {
         try {
           // Go が次の画像を出す。番号を替えて送る（閉じるときは、いちばん新しい番号を添える）。
-          if (command.t === "peek") {
+          if (command.t === "frame") {
+            // 描き直しは次のフレームで行われる。
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            flush();
+            observe(`drag ${i + 1}`, round(opened.drawn()));
+          } else if (command.t === "peek") {
             observe(`peek ${i + 1}`, { hints: opened.hints(), input: inputOf(opened) });
           } else if (command.t === "next") {
             current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
@@ -236,7 +243,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
         flush();
         observe(`pointer ${i + 1}`, { shown, fresh: pointing(opened) });
       }
-    });
+    }
     // ↵ でコピーして閉じる。コピーの画像は、閉じる前に作られる。
     const shown = round(screen.drawn());
     const end: End = (ending && plan.history.end) || "enter";
@@ -989,6 +996,53 @@ oracleProperty({
       law: "typing box",
       history: { constructed: "typing" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 1" ? { ...o, value: { ...(o.value as object), input: { ...((o.value as { input: { x: number } }).input), x: (o.value as { input: { x: number } }).input.x + 1 } } } : o)),
+    },
+  ],
+});
+
+// ドラッグの途中で描き直されたあとの見た目は、そこで離したときの見た目と同じ（離す前の最後の動きと、離す場所が同じ操作だけ）。
+oracleProperty({
+  id: "dragging",
+  resolve,
+  driver,
+  timeout: 300_000,
+  model: (plan: Plan) => simulate(plan.history).flatMap((s, i) => (s.commands.some((c) => c.t === "frame") ? [i + 1] : [])),
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びの中でも、矢印や囲いを引いている途中・図形を動かしている途中・つまみで形を変えている途中に、描き直されたあとの画面の注釈は、その場所で離したときにできる注釈と同じ。",
+    authority:
+      "docs/usage.md の操作表（根元から先へドラッグ、角から角へドラッグ、ドラッグで動かす、丸をドラッグして形を直す）: ドラッグの途中の見た目が、離したときの結果を先に見せていること; どこで同じとみなすかは委ねられた判断",
+    limits:
+      "描き直しは次のフレームまで待つ（その前の見た目は問わない）。つまみの丸、選んだ印、マウスの下の印は見ない。途中で元の場所へ戻す並びは、戻した場所で離すので、離す前の最後の動きの場所が同じものとして見る。",
+  },
+  histories: generated(["draw", "move", "reshape", "nudge by 3px"], [
+    { name: "drawing", enters: ["draw"], prefix: [RECT] },
+    { name: "moving", enters: ["move"], prefix: [RECT, S("move", 0, 0, 3, 5)] },
+    { name: "reshaping", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1, 3, 5)] },
+    { name: "moving by 3px", enters: ["nudge by 3px"], prefix: [RECT, S("nudge", 0, 1)] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => {
+    const seen = looks(trace);
+    for (const k of expected) {
+      const verdict = differs(`drag ${k}`, "dragging", valueAt(trace, `drag ${k}`), seen[k]?.view, "ドラッグの途中の見た目が、そこで離したときの見た目と違う");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [
+    {
+      name: "動かしている途中の囲いが、元の場所に描かれたまま",
+      law: "dragging",
+      history: { constructed: "moving" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "drag 2" ? { ...o, value: viewOf(trace, 1) } : o)),
+    },
+    {
+      name: "引いている途中の囲いが、描かれない",
+      law: "dragging",
+      history: { constructed: "drawing" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "drag 1" ? { ...o, value: [] } : o)),
     },
   ],
 });
