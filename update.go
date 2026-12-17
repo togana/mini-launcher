@@ -52,14 +52,11 @@ func startUpdater(app *application.App, menu *application.Menu) {
 		}()
 	})
 
-	// 定期の確認は、新しい版が見つかったときだけ窓を出す（Wails の CheckInterval は、
-	// 新しい版がなくても毎回「最新です」の窓を出してしまうので使わない）。
+	// 自動で確かめるのは起動したときの1回だけで、新しい版が見つかったときだけ窓を出す。
+	// あとは手で確かめたときだけ（Wails の CheckInterval は定期の確認なので使わない）。
 	go func() {
 		time.Sleep(updateFirstCheck)
-		for {
-			checkForUpdate(app.Updater)
-			time.Sleep(updateCheckInterval)
-		}
+		checkForUpdate(app.Updater)
 	}()
 }
 
