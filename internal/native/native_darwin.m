@@ -3,6 +3,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -272,6 +273,20 @@ void ml_disable_app_nap(void) {
                                   reason:@"watching the clipboard"];
         }
     }
+}
+
+// 公開 API ではキー入力を送らずに画面をロックできないので、login.framework の非公開関数を使う。
+int ml_lock_screen(void) {
+    void *login = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY);
+    if (login == NULL) {
+        return 0;
+    }
+    int (*lock)(void) = (int (*)(void))dlsym(login, "SACLockScreenImmediate");
+    if (lock == NULL) {
+        return 0;
+    }
+    lock();
+    return 1;
 }
 
 #pragma mark - window

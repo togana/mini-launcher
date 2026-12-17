@@ -33,6 +33,8 @@ void *ml_icon_png(const char *path, int pixels, size_t *out_len);
 
 // ---- プロセス ----
 void ml_disable_app_nap(void);
+// 画面をロックする関数が見つからなければ 0。戻り値の意味が公開されていないので、呼べたら 1。
+int ml_lock_screen(void);
 
 // ---- ウィンドウまわり（メインスレッドから呼ぶこと） ----
 uint32_t ml_mouse_display_id(void);

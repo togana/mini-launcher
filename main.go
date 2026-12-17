@@ -2,8 +2,10 @@ package main
 
 import (
 	"embed"
+	"errors"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -22,6 +24,7 @@ import (
 	"minilauncher/plugins/convert"
 	"minilauncher/plugins/ids"
 	"minilauncher/plugins/screenshot"
+	"minilauncher/plugins/system"
 )
 
 // 画面は frontend/（Solid + Panda CSS）を npm run build したもの。./build.sh が先に作る。
@@ -86,6 +89,15 @@ func main() {
 			IconPNG:     native.IconPNG,
 			MaxResults:  maxResults,
 			IconPixels:  iconPixels,
+		}),
+		system.New(system.Config{
+			Sleep: func() error {
+				if exec.Command("/usr/bin/pmset", "sleepnow").Run() != nil {
+					return errors.New("スリープできませんでした。")
+				}
+				return nil
+			},
+			Lock: native.LockScreen,
 		}),
 		convert.New(history.ReadText, history.CopyText),
 		ids.New(history.CopyText),
