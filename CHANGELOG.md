@@ -1,5 +1,22 @@
 # Changelog
 
+## [v2026.1217.0](https://github.com/togana/mini-launcher/compare/v2026.1213.0...v2026.1217.0) - 2026-12-17
+
+- fix: アップデート画面の青いボタンがホバーで白くなり文字が読めなくなるのを直す by @togana in https://github.com/togana/mini-launcher/pull/12
+- ci: bump actions/cache from 5.1.0 to 6.1.0 in the actions group by @dependabot[bot] in https://github.com/togana/mini-launcher/pull/15
+- deps: Bump the "app" group with 1 update across multiple ecosystems by @dependabot[bot] in https://github.com/togana/mini-launcher/pull/16
+- fix: 注釈の図形を動かして元の場所で離すと、取り消しが1段積まれる不具合を直し、取り消しの oracle を足す by @togana in https://github.com/togana/mini-launcher/pull/14
+- test: 取り消しの oracle に、次の画像が届いたときと、文字を打っている途中の取り消し・やり直しを足す by @togana in https://github.com/togana/mini-launcher/pull/17
+- test: 注釈画面の oracle に、操作の結果の法則を足す by @togana in https://github.com/togana/mini-launcher/pull/18
+- fix: マウスを動かさずに図形が消えると、帯の案内とカーソルがもうない図形を示し続ける不具合を直す by @togana in https://github.com/togana/mini-launcher/pull/19
+- fix: 動かしている途中の esc のあと、帯の案内がもうない図形を示す不具合を直し、閉じ方とコピーの法則を足す by @togana in https://github.com/togana/mini-launcher/pull/20
+- test: 注釈画面の oracle に、帯で選ばれている道具・色・太さの法則を足す by @togana in https://github.com/togana/mini-launcher/pull/21
+- test: 注釈画面の oracle に、帯の案内がいまできることを言う法則を足す by @togana in https://github.com/togana/mini-launcher/pull/22
+- test: 注釈画面の oracle に、打っている途中の入力欄が確定する文字と同じ場所・大きさ・色に出る法則を足す by @togana in https://github.com/togana/mini-launcher/pull/23
+- test: 注釈画面の oracle に、ドラッグの途中の見た目がそこで離したときと同じになる法則を足す by @togana in https://github.com/togana/mini-launcher/pull/24
+- test: 注釈画面の oracle に、コピーの失敗と描き終えた知らせの法則を足す by @togana in https://github.com/togana/mini-launcher/pull/25
+- test: 注釈画面の oracle に、閉じたあとは何も効かず、次の画像はまっさらに開く法則を足す by @togana in https://github.com/togana/mini-launcher/pull/26
+
 ## [v2026.1213.0](https://github.com/togana/mini-launcher/compare/v0.1.3...v2026.1213.0) - 2026-12-13
 
 - test: ↵ やクリックで実行するテストは隠すまで待ち、遅れた Hide が次のテストに紛れないようにする by @togana in https://github.com/togana/mini-launcher/pull/5
