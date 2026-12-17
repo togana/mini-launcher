@@ -9,6 +9,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
+
+	"minilauncher/internal/native"
 )
 
 // 更新の窓。Wails の標準の窓を写して、文言を日本語にしたもの。
@@ -42,6 +44,16 @@ func startUpdater(app *application.App, menu *application.Menu) {
 		log.Printf("自動アップデートを始められませんでした: %v", err)
 		return
 	}
+
+	// このアプリは Dock に出ず、ふだんは別のアプリがアクティブなので、更新の窓は非アクティブのまま出る。
+	// そのままでは、ボタンへの1回目のクリックは macOS がアプリをアクティブにするのに使ってしまい、
+	// ボタンに届かない（「再起動して更新」が2回目でやっと効く）。窓が読み込みを終えたら、その WebView が
+	// 最初のクリックも受けるようにする。アプリをアクティブにして手前を奪うことはしない。
+	app.Event.On(updater.EventWindowReady, func(e *application.CustomEvent) {
+		if window, ok := app.Window.GetByName(e.Sender); ok {
+			application.InvokeSync(func() { native.AcceptFirstMouse(window.NativeWindow()) })
+		}
+	})
 
 	// 手で確かめたときは、新しい版がなくても Wails の更新の窓を出して「最新です」と見せる。
 	menu.Add("アップデートを確認…").OnClick(func(*application.Context) {
