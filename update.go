@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
@@ -52,31 +53,38 @@ func startUpdater(app *application.App, menu *application.Menu) {
 		}()
 	})
 
-	// 自動で確かめるのは起動したときの1回だけで、新しい版が見つかったときだけ窓を出す。
-	// あとは手で確かめたときだけ（Wails の CheckInterval は定期の確認なので使わない）。
-	go func() {
-		time.Sleep(updateFirstCheck)
-		checkForUpdate(app.Updater)
-	}()
+	// 自動で確かめるのは起動したときだけで、新しい版が見つかったときだけ窓を出す。あとは手で確かめたときだけ
+	// （Wails の CheckInterval は定期の確認なので使わない）。確かめられなかったとき（ネットにつながる前など）は、
+	// 少し待ってから一度だけ確かめ直す。
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go func() {
+			if !checkForUpdate(app.Updater) {
+				time.Sleep(updateRetryDelay)
+				checkForUpdate(app.Updater)
+			}
+		}()
+	})
 }
 
 // checkForUpdate は、新しい版があれば更新の窓を出して取ってくる。なければ何も出さない。
-func checkForUpdate(u *updater.Updater) {
+// 新しい版があるかを確かめられなかったときだけ false を返す。
+func checkForUpdate(u *updater.Updater) bool {
 	switch u.State() {
 	case updater.StateIdle, updater.StateUpToDate, updater.StateAvailable, updater.StateError:
 	default:
-		return // 取ってきている途中か、取ってきて再起動を待っている
+		return true // 取ってきている途中か、取ってきて再起動を待っている
 	}
 	ctx := context.Background()
 	release, err := u.Check(ctx)
 	if err != nil {
 		log.Printf("アップデートを確認できませんでした: %v", err)
-		return
+		return false
 	}
 	if release == nil {
-		return
+		return true
 	}
 	if err := u.CheckAndInstall(ctx); err != nil {
-		log.Printf("アップデートを取ってこられませんでした: %v", err)
+		log.Printf("アップデートを取ってこられませんでした: %v", err) // 更新の窓にもエラーが出ている
 	}
+	return true
 }
