@@ -18,3 +18,4 @@ func DisableAppNap()                       {}
 func LockScreen() error                    { return errLock }
 func MouseDisplayID() uint32               { return 0 }
 func FocusWebview(nsWindow unsafe.Pointer) {}
+func AcceptFirstMouse(unsafe.Pointer)      {}

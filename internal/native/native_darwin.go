@@ -124,3 +124,6 @@ func LockScreen() error {
 func MouseDisplayID() uint32 { return uint32(C.ml_mouse_display_id()) }
 
 func FocusWebview(nsWindow unsafe.Pointer) { C.ml_focus_webview(nsWindow) }
+
+// AcceptFirstMouse は、窓の WebView が、窓を手前にするための最初のクリックも受けるようにする。
+func AcceptFirstMouse(nsWindow unsafe.Pointer) { C.ml_accept_first_mouse(nsWindow) }

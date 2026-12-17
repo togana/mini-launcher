@@ -2,6 +2,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -338,5 +339,49 @@ void ml_focus_webview(void *ns_window) {
             return;
         }
         [window makeFirstResponder:webview];
+    }
+}
+
+// 非アクティブなアプリの窓や、キーでない窓への最初のクリックは、ふつう窓を手前にするのに使われ、
+// WKWebView の中には届かない（acceptsFirstMouse: が NO を返すため）。この WKWebView だけを、
+// acceptsFirstMouse: が YES を返す派生クラスに差し替えて、最初のクリックから中のボタンが効くようにする。
+static BOOL ml_accepts_first_mouse(id self, SEL _cmd, NSEvent *event) {
+    return YES;
+}
+
+void ml_accept_first_mouse(void *ns_window) {
+    if (ns_window == NULL) {
+        return;
+    }
+    @autoreleasepool {
+        Class wk = NSClassFromString(@"WKWebView");
+        if (wk == Nil) {
+            return;
+        }
+        NSWindow *window = (__bridge NSWindow *)ns_window;
+        NSView *webview = ml_find_view(window.contentView, wk);
+        if (webview == nil) {
+            return;
+        }
+        SEL sel = @selector(acceptsFirstMouse:);
+        Class cls = object_getClass(webview);
+        if (method_getImplementation(class_getInstanceMethod(cls, sel)) == (IMP)ml_accepts_first_mouse) {
+            return; // 差し替え済み
+        }
+        if (cls != [webview class]) {
+            return; // KVO などがすでにクラスを差し替えているときは、重ねて差し替えない
+        }
+        NSString *name = [NSStringFromClass(cls) stringByAppendingString:@"_MLAcceptsFirstMouse"];
+        Class sub = NSClassFromString(name);
+        if (sub == Nil) {
+            sub = objc_allocateClassPair(cls, name.UTF8String, 0);
+            if (sub == Nil) {
+                return;
+            }
+            const char *types = method_getTypeEncoding(class_getInstanceMethod(cls, sel));
+            class_addMethod(sub, sel, (IMP)ml_accepts_first_mouse, types);
+            objc_registerClassPair(sub);
+        }
+        object_setClass(webview, sub);
     }
 }

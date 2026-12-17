@@ -39,5 +39,6 @@ int ml_lock_screen(void);
 // ---- ウィンドウまわり（メインスレッドから呼ぶこと） ----
 uint32_t ml_mouse_display_id(void);
 void ml_focus_webview(void *ns_window);
+void ml_accept_first_mouse(void *ns_window);
 
 #endif
