@@ -26,9 +26,9 @@ const (
 	pollInterval   = 500 * time.Millisecond
 	expireInterval = time.Minute
 
-	// 自動アップデートの確認。起動直後はネットにつながっていないことがあるので、少し待ってから始める。
-	updateFirstCheck    = time.Minute
-	updateCheckInterval = 6 * time.Hour
+	// 起動時のアップデートの確認に失敗したとき、もう一度確かめるまでの間。
+	// ログイン直後は、まだネットにつながっていないことがある。
+	updateRetryDelay = time.Minute
 
 	maxResults = 60
 	iconPixels = 64
