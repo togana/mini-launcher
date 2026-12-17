@@ -114,6 +114,13 @@ func IconPNG(path string, pixels int) []byte {
 
 func DisableAppNap() { C.ml_disable_app_nap() }
 
+func LockScreen() error {
+	if C.ml_lock_screen() == 0 {
+		return errLock
+	}
+	return nil
+}
+
 func MouseDisplayID() uint32 { return uint32(C.ml_mouse_display_id()) }
 
 func FocusWebview(nsWindow unsafe.Pointer) { C.ml_focus_webview(nsWindow) }

@@ -15,5 +15,6 @@ func FrontmostAppName() string             { return "" }
 func DisplayName(string) string            { return "" }
 func IconPNG(string, int) []byte           { return nil }
 func DisableAppNap()                       {}
+func LockScreen() error                    { return errLock }
 func MouseDisplayID() uint32               { return 0 }
 func FocusWebview(nsWindow unsafe.Pointer) {}
