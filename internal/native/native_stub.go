@@ -17,3 +17,4 @@ func IconPNG(string, int) []byte           { return nil }
 func DisableAppNap()                       {}
 func MouseDisplayID() uint32               { return 0 }
 func FocusWebview(nsWindow unsafe.Pointer) {}
+func AcceptFirstMouse(unsafe.Pointer)      {}
