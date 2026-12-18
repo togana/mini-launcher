@@ -1,5 +1,13 @@
 # Changelog
 
+## [v2026.1218.0](https://github.com/togana/mini-launcher/compare/v2026.1217.0...v2026.1218.0) - 2026-12-18
+
+- fix: oracles:gaps で create-editor.ts と editor.tsx の両方を調べる by @togana in https://github.com/togana/mini-launcher/pull/27
+- fix: 更新の窓のボタンが、アプリが非アクティブなときも1回のクリックで効くようにする by @togana in https://github.com/togana/mini-launcher/pull/31
+- feat: アップデートの自動確認を、6時間おきから起動時だけにする by @togana in https://github.com/togana/mini-launcher/pull/32
+- feat: 計算に UNIX 時刻の変換を足し、単位・日付・進数の仕様書を消す by @togana in https://github.com/togana/mini-launcher/pull/29
+- feat: システムコマンドに画面のロックとスリープを足し、システムコマンドの仕様書を消す by @togana in https://github.com/togana/mini-launcher/pull/30
+
 ## [v2026.1217.0](https://github.com/togana/mini-launcher/compare/v2026.1213.0...v2026.1217.0) - 2026-12-17
 
 - fix: アップデート画面の青いボタンがホバーで白くなり文字が読めなくなるのを直す by @togana in https://github.com/togana/mini-launcher/pull/12
