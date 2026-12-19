@@ -56,7 +56,27 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
+      # main の先頭が公開済みのリリースのコミットなら、tagpr にすることはない。
+      # tagpr はリリース PR のマージコミットの上だとタグとリリースを作り直そうとし、
+      # リリースが下書きでない（release = draft と合わない）と失敗する。リリースのあと main に
+      # 何も入らないうちに定期実行が動くと、こうなる。下書きのまま残っているとき
+      # （公開する前に失敗したとき）は、これまでどおり tagpr を動かす。
+      - id: released
+        name: main の先頭が公開済みのリリースか確かめる
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          tags="$(git ls-remote --tags origin | awk -v head="$head" '$1 == head { sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | sort -u)"
+          for tag in $tags; do
+            if [[ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+              echo "$tag は公開済みなので、tagpr は動かしません。"
+              echo "published=true" >>"$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - id: tagpr
+        if: steps.released.outputs.published != 'true'
         uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
