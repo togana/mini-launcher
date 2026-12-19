@@ -1,5 +1,9 @@
 # Changelog
 
+## [v2026.1219.1](https://github.com/togana/mini-launcher/compare/v2026.1219.0...v2026.1219.1) - 2026-12-19
+
+- test: 注釈画面の oracle に、修飾キーつきのキーは何もせず、効くキーはふつうの働きを止める法則を足す by @togana in https://github.com/togana/mini-launcher/pull/35
+
 ## [v2026.1219.0](https://github.com/togana/mini-launcher/compare/v2026.1218.0...v2026.1219.0) - 2026-12-19
 
 - fix: main の先頭が公開済みのリリースなら tagpr を動かさない by @togana in https://github.com/togana/mini-launcher/pull/33
