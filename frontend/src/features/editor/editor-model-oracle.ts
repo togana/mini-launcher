@@ -34,6 +34,7 @@ export const OPS = [
   "pick",
   "typeKeys",
   "select",
+  "modKey",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -58,7 +59,8 @@ export const TEXTS = ["", " ", "あ", "ab", "ab ", "x y"];
 
 // 座標は画像のピクセル。ドライバーが表示の倍率を掛けて画面の位置にする。
 export type Command =
-  | { t: "key"; key: string; code: string; meta?: boolean; shift?: boolean }
+  // free は効かないはずのキー、acts は効くキー（ドライバーは、そのキーのふつうの働きを止めたかどうかを読む）。
+  | { t: "key"; key: string; code: string; meta?: boolean; shift?: boolean; ctrl?: boolean; alt?: boolean; free?: boolean; acts?: boolean }
   | { t: "press" | "move" | "release" | "dbl"; x: number; y: number }
   | { t: "click"; id: string }
   | { t: "write"; text: string }
@@ -178,8 +180,40 @@ function stepped(px: number, step: 1 | -1) {
   return FONT_STEPS[clamp(i + step, 0, FONT_STEPS.length - 1)];
 }
 
-const key = (k: string, code: string, extra: { meta?: boolean; shift?: boolean } = {}): Command => ({ t: "key", key: k, code, ...extra });
-const ESC = key("Escape", "Escape");
+const key = (k: string, code: string, extra: { meta?: boolean; shift?: boolean; ctrl?: boolean; alt?: boolean; free?: boolean; acts?: boolean } = {}): Command => ({ t: "key", key: k, code, ...extra });
+// ⌘+ と ⌘−。US の ⌘=、JIS の ⌘; と ⌘⇧;（+）、テンキーの ⌘+ / ⌘−。どれも効き、WebView の拡大・縮小にはさせない。
+const GROW_KEYS: [string, string, boolean][] = [["=", "Equal", false], [";", "Semicolon", false], ["+", "Semicolon", true], ["+", "NumpadAdd", false]];
+const SHRINK_KEYS: [string, string, boolean][] = [["-", "Minus", false], ["-", "NumpadSubtract", false]];
+const stepKey = (grow: boolean, s: number): Command => {
+  const [k, code, shift] = (grow ? GROW_KEYS : SHRINK_KEYS)[s % (grow ? GROW_KEYS.length : SHRINK_KEYS.length)];
+  return key(k, code, { meta: true, shift, acts: true });
+};
+
+// 修飾キーの組み合わせ。
+type Mods = { meta?: boolean; shift?: boolean; ctrl?: boolean; alt?: boolean };
+const M = (names: string): Mods => ({ meta: names.includes("⌘"), shift: names.includes("⇧"), ctrl: names.includes("⌃"), alt: names.includes("⌥") });
+// 効く組み合わせのほかの、修飾キーの組み合わせ。帯のキー（A・R・T・1〜6）と ↵ は修飾キーなしでだけ効く。esc と ⌫・Delete は、
+// 修飾キーなしか ⇧ だけで効く。C と Z は ⌘ か ⌘⇧ で効く（コピー・取り消し・やり直し）。⌘+ / ⌘− は ⌘ か ⌘⇧ で効く。
+const NOT_PLAIN = ["⇧", "⌘", "⌃", "⌥", "⌘⇧", "⌘⌃", "⌘⌥", "⌃⇧", "⌥⇧"].map(M);
+const NOT_SHIFTED = ["⌘", "⌃", "⌥", "⌘⌃", "⌘⌥", "⌃⇧", "⌥⇧"].map(M);
+const NOT_COMMAND = ["", "⇧", "⌃", "⌥", "⌘⌃", "⌘⌥", "⌃⇧"].map(M);
+const SHIFTED_DIGITS = "!@#$%^";
+// 効かないはずのキーと、その組み合わせ（[キー, コード, ⇧ を押したときのキー, 組み合わせ]）。
+export const FREE_KEYS: [string, string, string, Mods[]][] = [
+  ["a", "KeyA", "A", NOT_PLAIN],
+  ["r", "KeyR", "R", NOT_PLAIN],
+  ["t", "KeyT", "T", NOT_PLAIN],
+  ...[1, 2, 3, 4, 5, 6].map((n): [string, string, string, Mods[]] => [String(n), "Digit" + n, SHIFTED_DIGITS[n - 1], NOT_PLAIN]),
+  ["Enter", "Enter", "Enter", NOT_PLAIN],
+  ["Escape", "Escape", "Escape", NOT_SHIFTED],
+  ["Backspace", "Backspace", "Backspace", NOT_SHIFTED],
+  ["Delete", "Delete", "Delete", NOT_SHIFTED],
+  ["c", "KeyC", "C", NOT_COMMAND],
+  ["z", "KeyZ", "Z", NOT_COMMAND],
+  ["=", "Equal", "+", NOT_COMMAND],
+  ["-", "Minus", "_", NOT_COMMAND],
+];
+const ESC = key("Escape", "Escape", { acts: true });
 const FRAME: Command = { t: "frame" };
 const at = (t: "press" | "move" | "release" | "dbl", p: { x: number; y: number }): Command => ({ t, x: p.x, y: p.y });
 const click = (p: { x: number; y: number }) => [at("press", p), at("release", p)];
@@ -372,7 +406,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       state.color = color;
       set(indexOf(shape), { ...shape, color });
       const digit = String(color + 1);
-      return result([shape.color === color ? "same color" : "recolor"], [...click(grabOf(shape)), key(digit, "Digit" + digit), ESC]);
+      return result([shape.color === color ? "same color" : "recolor"], [...click(grabOf(shape)), key(digit, "Digit" + digit, { acts: true }), ESC]);
     }
     case "resize": {
       if (!n) return fallback();
@@ -426,14 +460,14 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const grow = q % 2 === 1 && shape.px < TEXT_MAX_PX;
       const px = stepped(shape.px, grow ? 1 : -1);
       set(indexOf(shape), { ...shape, px });
-      const press = grow ? key("=", "Equal", { meta: true }) : key("-", "Minus", { meta: true });
+      const press = stepKey(grow, s);
       return result([px === shape.px ? "text step at the end" : "text step"], [...click(grabOf(shape)), press, ESC]);
     }
     case "delete": {
       if (!n) return fallback();
       const shape = pick(state.shapes);
       state.shapes = state.shapes.filter((x) => x !== shape);
-      return result(["delete"], [...click(grabOf(shape)), key("Backspace", "Backspace")]);
+      return result(["delete"], [...click(grabOf(shape)), key("Backspace", "Backspace", { acts: true })]);
     }
     case "undo": {
       // ⌘Z、帯のボタン、何も選んでいないときの ⌫（editor.test.tsx:1571）。どれも同じ取り消し。
@@ -512,7 +546,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
         // ⌘+ は、マスに収まる大きさまで。いちばん大きいときは ⌘− にする。
         const grow = how === 2 && before < TEXT_MAX_PX;
         px = stepped(before, grow ? 1 : -1);
-        press = grow ? key("=", "Equal", { meta: true }) : key("-", "Minus", { meta: true });
+        press = stepKey(grow, s);
       }
       const what = how === 0 ? "color" : how === 1 ? "size" : "text step";
       const canUndo = state.past.length > 0;
@@ -587,6 +621,23 @@ function plan(state: State, step: Step, zoom: number): Planned {
         ...result([selected === "text" ? "select a text" : "select a shape"], [...click(grabOf(shape)), { t: "peek" }, ESC], "noop"),
         peek: { editing: false, selected, canUndo: state.past.length > 0 },
       };
+    }
+    case "modKey": {
+      // 効く組み合わせのほかの修飾キーといっしょにキーを押す。何も起きない（図形を選んでいれば、選んだまま）。
+      // editor.test.tsx「修飾キーを押しているときと、色のない数字では替えない」「⌃Z や ⌥⌘Z、修飾キーつきの ⌫ では取り消さない」
+      // 「押しっぱなしの ↵ と、⇧ などの修飾キーつきの ↵・C ではコピーしない」。
+      const [plainKey, code, shiftedKey, combos] = FREE_KEYS[q % FREE_KEYS.length];
+      const mods = combos[r % combos.length];
+      const pressed = key(mods.shift ? shiftedKey : plainKey, code, { ...mods, free: true });
+      if (s % 2 === 1 && n) {
+        const shape = pick(state.shapes);
+        const selected = shape.kind === "text" ? "text" : "shape";
+        return {
+          ...result(["modifier key on a selection"], [...click(grabOf(shape)), pressed, { t: "peek" }, ESC], "noop"),
+          peek: { editing: false, selected, canUndo: state.past.length > 0 },
+        };
+      }
+      return result(["modifier key"], [pressed], "noop");
     }
     case "typeKeys": {
       // 打っている途中に、道具のキー（A・R・T）と色のキー（1〜6）を押してから ↵ で確定する。キーは入力欄のもので、帯は替わらない
@@ -753,6 +804,8 @@ export const LABELS = [
   "tool and color keys while typing",
   "select a shape",
   "select a text",
+  "modifier key",
+  "modifier key on a selection",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };

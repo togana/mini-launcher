@@ -63,6 +63,8 @@
   の EditorReady のテスト）。
 - 閉じたあと: キー・メニューのコピー・Go からの「閉じる」・ドラッグは効かず、何も送らない。次の画像が届くと前のものは
   何も残っておらず、↵ で注釈のない画像を送って1回だけ閉じる（editor.test.tsx の閉じたあとのテスト）。
+- 修飾キー: 効く組み合わせのほかの修飾キーといっしょのキーは何もせず、そのキーのふつうの働きも止めない。効くキーは、ふつうの
+  働きを止める（editor.test.tsx の修飾キーのテスト）。
 - 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
   やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
   取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
@@ -91,7 +93,7 @@ import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
-import { ENDS, FIRST_PICKED, TOOL_IDS, expectations, type Peek, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
+import { ENDS, FREE_KEYS, FIRST_PICKED, TOOL_IDS, expectations, type Peek, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
 
 // ── 並び ─────────────────────────────────────────────────
 
@@ -145,9 +147,9 @@ function hex(color: string) {
   return m ? "#" + m.slice(1).map((n) => Number(n).toString(16).padStart(2, "0")).join("") : color.toLowerCase();
 }
 
-function run(screen: EditorScreen, command: Command, zoom: number) {
-  if (command.t === "key") screen.key(command.key, { code: command.code, metaKey: !!command.meta, shiftKey: !!command.shift });
-  else if (command.t === "press") screen.press(command.x * zoom, command.y * zoom);
+function run(screen: EditorScreen, command: Command, zoom: number): KeyboardEvent | undefined {
+  if (command.t === "key") return screen.key(command.key, { code: command.code, metaKey: !!command.meta, shiftKey: !!command.shift, ctrlKey: !!command.ctrl, altKey: !!command.alt });
+  if (command.t === "press") screen.press(command.x * zoom, command.y * zoom);
   else if (command.t === "move") screen.moveTo(command.x * zoom, command.y * zoom);
   else if (command.t === "release") screen.release(command.x * zoom, command.y * zoom);
   else if (command.t === "dbl") screen.dblclick(command.x * zoom, command.y * zoom);
@@ -155,6 +157,7 @@ function run(screen: EditorScreen, command: Command, zoom: number) {
   else if (command.t === "write") screen.write(command.text);
   // Solid は書き込みをまとめて反映するので、次の入力の前に反映させる（道具や色を替えたあとなど）。
   flush();
+  return undefined;
 }
 
 // 画像ごとに番号を替えて開く（Go の代わりは、閉じた番号の画像を二度と出さない）。
@@ -212,6 +215,9 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     // マウスがいまある場所（画面の px）。
     let pointer: [number, number] | null = null;
     for (const [i, commands] of plan.steps.entries()) {
+      // 効かないはずのキーで、ふつうの働きを止めたかどうか。
+      const free: boolean[] = [];
+      const acts: boolean[] = [];
       for (const command of commands) {
         try {
           // Go が次の画像を出す。番号を替えて送る（閉じるときは、いちばん新しい番号を添える）。
@@ -233,14 +239,21 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
               // 画像の外で離すと、本物のブラウザは、つかまえていたポインタを放したあとに、canvas から出たと知らせる。
               left = command.t === "release" && (command.x < 0 || command.y < 0 || command.x > shot.width || command.y > shot.height);
             }
-            run(opened, command, plan.zoom);
+            const event = run(opened, command, plan.zoom);
+            if (command.t === "key") flush();
+            if (command.t === "key" && command.free) free.push(!!event?.defaultPrevented);
+            if (command.t === "key" && command.acts) acts.push(!!event?.defaultPrevented);
             if (mouse && left) opened.leave();
           }
         } catch (error) {
           errors.push(String(error));
         }
       }
+      // 効かないはずのキーのあとは、Go とのやりとりを待つ（コピーや閉じるは、あとから起きる）。
+      if (free.length) await opened.idle();
       observe(`step ${i + 1}`, look(opened));
+      if (free.length) observe(`free ${i + 1}`, free);
+      if (acts.length) observe(`acts ${i + 1}`, acts);
       if (ending) observe(`sent ${i + 1}`, { closed: closed(), sent: sent() });
       if (mouse && pointer) {
         const shown = pointing(opened);
@@ -1234,6 +1247,92 @@ oracleProperty({
       law: "after closing",
       history: { constructed: "ends: enter" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "reopened" ? { ...o, value: { ...(o.value as object), view: viewOf(trace, 1) } } : o)),
+    },
+  ],
+});
+
+// 効く組み合わせのほかの修飾キー。並びの半分ほどを、その操作にする（どのキーも、どの組み合わせも押されるように）。
+const modArb: fc.Arbitrary<History> = fc.record({
+  zoom: fc.constantFrom(...ZOOMS),
+  steps: fc.array(
+    fc.oneof(
+      stepArb,
+      fc.record({
+        op: fc.constant("modKey" as const),
+        p: fc.integer({ min: 0, max: PARAM }),
+        q: fc.integer({ min: 0, max: PARAM }),
+        r: fc.integer({ min: 0, max: PARAM }),
+        s: fc.integer({ min: 0, max: PARAM }),
+      }),
+    ),
+    { minLength: 1, maxLength: MAX_STEPS },
+  ),
+  end: fc.constantFrom(...ENDS),
+});
+const MOD_KEY = (q: number, r = 0, s = 0) => S("modKey", 0, q, r, s);
+const freeSteps = (plan: Plan) => {
+  const planned = simulate(plan.history);
+  return {
+    free: planned.flatMap((s, i) => (s.commands.some((c) => c.t === "key" && c.free) ? [i + 1] : [])),
+    acts: planned.flatMap((s, i) => (s.commands.some((c) => c.t === "key" && c.acts) ? [i + 1] : [])),
+  };
+};
+oracleProperty({
+  id: "modifier keys",
+  resolve,
+  driver: endingDriver,
+  timeout: 300_000,
+  model: freeSteps,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びの中でも（図形を選んでいるときも）、帯のキー（A・R・T・1〜6）と ↵ を修飾キー（⇧・⌘・⌃・⌥）といっしょに押す、esc・⌫・Delete を ⌘・⌃・⌥ といっしょに押す、C・Z・= ・− を ⌘ なしか ⌃・⌥ といっしょに押すと、何も起きない。注釈・取り消し・やり直し・道具・色・太さ・選んでいる図形は変わらず、Go に何も送らず、閉じず、そのキーのふつうの働きも止めない。効くキー（esc、選んだ図形の色の 1〜6 と ⌫、⌘+ / ⌘−。⌘+ は US の ⌘=、JIS の ⌘; と ⌘⇧;、テンキーの ⌘+ でも、⌘− はテンキーの ⌘− でも）は、そのキーのふつうの働きを止める（WebView の拡大・縮小などにさせない）。",
+    authority:
+      "editor.test.tsx「修飾キーを押しているときと、色のない数字では替えない」「⌃Z や ⌥⌘Z、修飾キーつきの ⌫ では取り消さない」「押しっぱなしの ↵ と、⇧ などの修飾キーつきの ↵・C ではコピーしない」「選んだテキストに効き、取り消せる。JIS の ⌘; でも大きくなる」; create-editor.ts の「ほかに効くものがなくても、WebView の拡大・縮小にはさせない」; esc・Delete の組み合わせとテンキーの ⌘+ / ⌘− は委ねられた判断",
+    limits: "⇧ だけといっしょの esc・⌫・Delete と、⌘⇧C・⌘⇧Z・⌘⇧= は、効くほうに入れる（この法則は見ない）。打っている途中のキーは見ない。",
+  },
+  histories: generated(["modifier key", "modifier key on a selection", "text step"], [
+    { name: "⌘⌃Z after a rectangle", enters: ["modifier key"], prefix: [RECT, MOD_KEY(FREE_KEYS.findIndex(([k]) => k === "z"), 4)], end: "esc" },
+    { name: "⌘2 on a selection", enters: ["modifier key on a selection"], prefix: [RECT, MOD_KEY(4, 1, 1)], end: "esc" },
+    { name: "⌘; on a text", enters: ["text step"], prefix: [S("textAdd", 0, AB), S("textStep", 0, 1, 0, 1)], end: "esc" },
+  ], [], modArb),
+  reached: reachedOf,
+  check: (_, trace, expected) => {
+    const seen = looks(trace);
+    for (const k of expected.acts) {
+      const prevented = valueAt(trace, `acts ${k}`) as boolean[] | undefined;
+      if (!prevented || !prevented.every(Boolean)) return violation(`acts ${k}`, `効くキーで、ふつうの働きを止めなかった（${JSON.stringify(prevented)}）`, "modifier keys");
+    }
+    for (const k of expected.free) {
+      const prevented = valueAt(trace, `free ${k}`) as boolean[] | undefined;
+      if (!prevented || prevented.some(Boolean)) return violation(`free ${k}`, `効かないはずのキーで、ふつうの働きを止めた（${JSON.stringify(prevented)}）`, "modifier keys");
+      const before = seen[k - 1];
+      const now = seen[k];
+      const verdict = differs(`step ${k}`, "modifier keys", now && { view: now.view, canUndo: now.canUndo, canRedo: now.canRedo, picked: now.picked }, before && { view: before.view, canUndo: before.canUndo, canRedo: before.canRedo, picked: before.picked }, "効かないはずのキーで、何かが変わった");
+      if (verdict) return verdict;
+      const sentNow = valueAt(trace, `sent ${k}`) as Sent | undefined;
+      if (sentNow && (sentNow.closed.length || sentNow.sent.length)) return violation(`sent ${k}`, "効かないはずのキーで、送った・閉じた", "modifier keys");
+    }
+    return pass;
+  },
+  calibrations: [
+    {
+      name: "⌘⌃Z で取り消してしまう",
+      law: "modifier keys",
+      history: { constructed: "⌘⌃Z after a rectangle" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "step 2" ? { ...o, value: { ...(o.value as Look), view: [], canUndo: false, canRedo: true } } : o)),
+    },
+    {
+      name: "⌘+ で、WebView を拡大させてしまう",
+      law: "modifier keys",
+      history: { constructed: "⌘; on a text" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "acts 2" ? { ...o, value: (o.value as boolean[]).map(() => false) } : o)),
+    },
+    {
+      name: "⌘2 で、ふつうの働きを止めてしまう",
+      law: "modifier keys",
+      history: { constructed: "⌘2 on a selection" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "free 2" ? { ...o, value: [true] } : o)),
     },
   ],
 });
