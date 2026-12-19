@@ -2,7 +2,7 @@ package main
 
 // アプリのバージョン。リリースの PR で tagpr が書き換え、./build.sh が Info.plist に写す。
 // リリースのタグから先頭の v を除いたものと同じにする。違うと、自動アップデートが同じ版を何度も勧める。
-const version = "2026.1218.0"
+const version = "2026.1219.0"
 
 // 自動アップデートで新しい版を探す GitHub のリポジトリ（owner/repo）。
 // リリースのビルドだけ、./build.sh が -ldflags で入れる。手元のビルドでは空のままにして、

@@ -1,5 +1,9 @@
 # Changelog
 
+## [v2026.1219.0](https://github.com/togana/mini-launcher/compare/v2026.1218.0...v2026.1219.0) - 2026-12-19
+
+- fix: main の先頭が公開済みのリリースなら tagpr を動かさない by @togana in https://github.com/togana/mini-launcher/pull/33
+
 ## [v2026.1218.0](https://github.com/togana/mini-launcher/compare/v2026.1217.0...v2026.1218.0) - 2026-12-18
 
 - fix: oracles:gaps で create-editor.ts と editor.tsx の両方を調べる by @togana in https://github.com/togana/mini-launcher/pull/27
