@@ -695,6 +695,7 @@ oracleProperty({
     { name: "a text retyped to blank", enters: ["retype to blank"], prefix: [RECT, S("textAdd", 0, AB), S("retype", 0, 0, BLANK)] },
     { name: "a grown text", enters: ["text step"], prefix: [S("textAdd", 0, AB), S("textStep", 0, 1)] },
     { name: "one of two deleted", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
+    { name: "a moved text", enters: ["move"], prefix: [S("textAdd", 0, AB), S("move", 0, 0, 3, 5)] },
     { name: "a rectangle moved by 3px", enters: ["nudge by 3px"], prefix: [RECT, S("nudge", 0, 1)] },
     { name: "a corner moved by 3px", enters: ["reshape by 3px"], prefix: [RECT, S("reshape", 0, 1, 0, 3)] },
     { name: "every color", enters: ["recolor"], prefix: EVERY_COLOR },
@@ -709,6 +710,12 @@ oracleProperty({
   reached: reachedOf,
   check: (_, trace, expected) => checkResult(trace, expected),
   calibrations: [
+    {
+      name: "動かしたテキストが、元の場所のまま",
+      law: "result",
+      history: { constructed: "a moved text" },
+      corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, view: viewOf(trace, 1) })),
+    },
     {
       name: "動かした囲いが 1px ずれる",
       law: "result",
@@ -988,12 +995,13 @@ oracleProperty({
       "editor.test.tsx の案内の決まった文（PLAIN・DRAWN・SELECTED など）と「テキストを選んでいるときは、色の代わりに大きさの案内を出す」、打っている途中の案内のテスト; 取り消せるかどうかは、取り消しの法則と同じモデルで決める",
     limits: "送っている最中と、コピーに失敗した理由を出している間の帯は見ない。案内の並び順は、いまの画面の順を約束にした（委ねられた判断）。",
   },
-  histories: generated(["select a shape", "select a text", "add text", "retype", "undo", "draw"], [
+  histories: generated(["select a shape", "select a text", "add text", "retype", "undo", "draw", "delete"], [
     { name: "a selected rectangle", enters: ["select a shape"], prefix: [RECT, S("select")] },
     { name: "a selected text", enters: ["select a text"], prefix: [S("textAdd", 0, AB), S("select")] },
     { name: "typing", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
     { name: "retyping", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
     { name: "undo to nothing", enters: ["undo", "draw"], prefix: [RECT, S("undo")] },
+    { name: "one of two deleted", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
   ]),
   reached: reachedOf,
   check: (_, trace, expected) => {
@@ -1022,6 +1030,12 @@ oracleProperty({
       law: "hints",
       history: { constructed: "undo to nothing" },
       corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" })),
+    },
+    {
+      name: "選んだ図形を消したのに、選んでいる案内が残る",
+      law: "hints",
+      history: { constructed: "one of two deleted" },
+      corrupt: (trace) => corruptStep(trace, 3, (l) => ({ ...l, hints: "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる" })),
     },
   ],
 });
