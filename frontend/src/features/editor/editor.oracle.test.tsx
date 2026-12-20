@@ -65,6 +65,8 @@
   何も残っておらず、↵ で注釈のない画像を送って1回だけ閉じる（editor.test.tsx の閉じたあとのテスト）。
 - 修飾キー: 効く組み合わせのほかの修飾キーといっしょのキーは何もせず、そのキーのふつうの働きも止めない。効くキーは、ふつうの
   働きを止める（editor.test.tsx の修飾キーのテスト）。
+- 画像がない画面: esc と Go からの「閉じる」のほかは効かない。esc と「閉じる」は、Go がいま出している画像を1回だけ閉じてもらい、
+  聞いている間に画像が届いたら閉じない（editor.test.tsx の画像を受け取れていない画面のテスト）。
 - 帯の案内: どんな操作の並びの、どの時点でも、帯の案内はいまできることを言う。打っている途中は確定・改行・大きさ・入力を
   やめる、選んでいるときは（テキストなら大きさ、ほかは色）・消す・選ぶのをやめる、どちらでもないときはコピーして閉じる・
   取り消せるときだけ取り消す・閉じる。マウスの下のものの案内は除いて比べる（editor.test.tsx の案内の決まった文）。
@@ -1333,6 +1335,203 @@ oracleProperty({
       law: "modifier keys",
       history: { constructed: "⌘2 on a selection" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "free 2" ? { ...o, value: [true] } : o)),
+    },
+  ],
+});
+
+// ── 画像を受け取れていない画面 ─────────────────────────────────
+
+// 画像を受け取れていない画面への入力。esc（⇧ といっしょでも）と Go からの「閉じる」は、Go がいま出している画像を閉じてもらう。
+// wait は、Go からの返事を待つ。最後に画像が届く（arrive）なら、待たずにすぐ届く（聞いている途中なら、聞いている間に届く）。
+type BlindEvent = { e: (typeof BLIND_EVENTS)[number]; k: number };
+type Blind = { goShows: boolean; events: BlindEvent[]; arrive: boolean };
+const BLIND_EVENTS = ["esc", "shift esc", "go close", "key", "drag", "menu copy", "wait"] as const;
+// esc のほかのキー。どれも効かず、ふつうの働きも止めない。
+const BLIND_KEYS: [string, string, KeyboardEventInit][] = [
+  ["Enter", "Enter", {}],
+  ["Backspace", "Backspace", {}],
+  ["c", "KeyC", { metaKey: true }],
+  ["r", "KeyR", {}],
+  ["2", "Digit2", {}],
+  ["t", "KeyT", {}],
+  ["z", "KeyZ", { metaKey: true }],
+  ["=", "Equal", { metaKey: true }],
+  ["Escape", "Escape", { metaKey: true }],
+  ["Escape", "Escape", { ctrlKey: true }],
+  ["Escape", "Escape", { altKey: true }],
+];
+const closes = (e: BlindEvent["e"]) => e === "esc" || e === "shift esc" || e === "go close";
+// 返事を待ったあとの「閉じる」があったか（なければ、聞いている途中の「閉じる」が、届いた画像に追い越される）。
+function blindFlow(h: Blind) {
+  let pending = false;
+  let settled = false;
+  for (const ev of h.events) {
+    if (closes(ev.e)) pending = true;
+    else if (ev.e === "wait" && pending) [pending, settled] = [false, true];
+  }
+  return { settled: settled || (pending && !h.arrive), racing: pending && h.arrive };
+}
+const blindModel = (h: Blind) => {
+  const { settled } = blindFlow(h);
+  return {
+    blind: {
+      prevented: h.events.flatMap((ev) => (ev.e === "esc" || ev.e === "shift esc" ? [true] : ev.e === "key" || ev.e === "menu copy" ? [false] : [])),
+      view: [],
+      picked: { tool: "矢印", color: "赤", size: "中" },
+      hints: "↵コピーして閉じるesc閉じる",
+      canUndo: false,
+      sent: [],
+      ready: [],
+    },
+    end: { closed: h.goShows && settled ? ["shown"] : [], ready: h.arrive ? ["arrived"] : [], opened: h.arrive ? true : null, errors: [] },
+  };
+};
+const blindReached = (h: Blind) =>
+  new Set([
+    ...(h.events.some((ev) => ev.e === "esc" || ev.e === "shift esc") ? ["esc with no image"] : []),
+    ...(h.events.some((ev) => ev.e === "go close") ? ["Go closes with no image"] : []),
+    ...(h.events.some((ev) => closes(ev.e)) && !h.goShows ? ["Go shows nothing"] : []),
+    ...(h.events.some((ev) => closes(ev.e)) && h.goShows && blindFlow(h).settled ? ["closed the shown image"] : []),
+    ...(blindFlow(h).racing ? ["an image arrives while asking"] : []),
+    ...(h.events.filter((ev) => closes(ev.e)).length > 1 ? ["closed twice"] : []),
+    ...(h.events.some((ev) => ev.e === "key" || ev.e === "drag" || ev.e === "menu copy") ? ["other input with no image"] : []),
+  ]);
+const BLIND_STATES = ["esc with no image", "Go closes with no image", "Go shows nothing", "closed the shown image", "an image arrives while asking", "closed twice", "other input with no image"];
+const blindArb: fc.Arbitrary<Blind> = fc.record({
+  goShows: fc.boolean(),
+  events: fc.array(fc.record({ e: fc.constantFrom(...BLIND_EVENTS), k: fc.integer({ min: 0, max: PARAM }) }), { minLength: 1, maxLength: 8 }),
+  arrive: fc.boolean(),
+});
+const B = (e: BlindEvent["e"], k = 0): BlindEvent => ({ e, k });
+
+async function driveBlind(h: Blind, observe: Observe) {
+  const errors: string[] = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(" ")));
+  const onError = (event: ErrorEvent) => void errors.push(String(event.message));
+  window.addEventListener("error", onError);
+  // Go がいま出している画像と、あとから届く画像の番号（走らせるたびに新しい）。
+  const shown = ++token;
+  const arrived = ++token;
+  const name = (t: unknown) => (t === shown ? "shown" : t === arrived ? "arrived" : "other");
+  const closedFrom = backend.argsOf("EditorClose").length;
+  const readyFrom = backend.argsOf("EditorReady").length;
+  const sentFrom = backend.posts.length;
+  let screen: EditorScreen | null = null;
+  try {
+    // 開くときは、Go は何も出していない（前に走らせた並びの返事を残さない）。
+    backend.handlers.EditorShot = () => null;
+    screen = await openEditor(backend, null);
+    backend.handlers.EditorShot = () => (h.goShows ? { ...SHOT, id: `shot-${shown}`, url: `/plugin/screenshot/image/shot-${shown}`, token: shown } : null);
+    const prevented: boolean[] = [];
+    for (const ev of h.events) {
+      if (ev.e === "esc" || ev.e === "shift esc") prevented.push(screen.key("Escape", { code: "Escape", shiftKey: ev.e === "shift esc" }).defaultPrevented);
+      else if (ev.e === "go close") backend.emit("editor-close", undefined);
+      else if (ev.e === "key") {
+        const [k, code, init] = BLIND_KEYS[ev.k % BLIND_KEYS.length];
+        prevented.push(screen.key(k, { code, ...init }).defaultPrevented);
+      } else if (ev.e === "drag") {
+        screen.press(10 + (ev.k % 50), 10);
+        flush();
+        screen.moveTo(200, 100);
+        flush();
+        screen.release(200, 100);
+        flush();
+      } else if (ev.e === "menu copy") {
+        const copyEvent = new Event("copy", { bubbles: true, cancelable: true });
+        document.dispatchEvent(copyEvent);
+        prevented.push(copyEvent.defaultPrevented);
+      } else await screen.idle();
+    }
+    flush();
+    observe("blind", {
+      prevented,
+      view: round(screen.drawn()),
+      picked: screen.picked(),
+      hints: screen.hints(),
+      canUndo: screen.canUndo(),
+      sent: backend.posts.slice(sentFrom).map((p) => `${p.method} ${p.url}`),
+      ready: backend.argsOf("EditorReady").slice(readyFrom).map(([t]) => name(t)),
+    });
+    const url = `/plugin/screenshot/image/shot-${arrived}`;
+    if (h.arrive) {
+      screen.shot({ ...SHOT, id: `shot-${arrived}`, url, token: arrived });
+      await vi.waitFor(() => {
+        if (!backend.argsOf("EditorReady").some(([t]) => t === arrived)) throw new Error("まだ開いていない");
+      }, { timeout: 2000, interval: 2 }).catch(() => {});
+    }
+    await screen.idle();
+    observe("end", {
+      closed: backend.argsOf("EditorClose").slice(closedFrom).map(([t]) => name(t)),
+      ready: backend.argsOf("EditorReady").slice(readyFrom).map(([t]) => name(t)),
+      opened: h.arrive ? screen.$<HTMLImageElement>("#shot")?.getAttribute("src") === url : null,
+      errors,
+    });
+  } catch (error) {
+    observe("thrown", String(error));
+  } finally {
+    screen?.dispose();
+    window.removeEventListener("error", onError);
+    spy.mockRestore();
+  }
+}
+
+oracleProperty({
+  id: "no image",
+  resolve: (h: Blind) => h,
+  driver: driveBlind,
+  timeout: 300_000,
+  model: blindModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "画像を受け取れていない画面では、どんな入力の並びでも、esc（⇧ といっしょでも）と Go からの「閉じる」のほかは何も効かない（ほかのキー・メニューのコピー・ドラッグは、何も描かず、道具・色・太さも替えず、何も送らず、そのキーのふつうの働きも止めない）。esc と Go からの「閉じる」は、Go がいま出している画像を聞いて、出していればその画像を、何度閉じようとしても1回だけ閉じてもらい、何も出していなければ何もしない。聞いている間に画像が届いたら、Go が答えた画像は閉じず、届いた画像をふつうに開く。",
+    authority:
+      "editor.test.tsx「出すべき画像がないあいだは、esc のほかのキーもマウスも効かない」「画像を受け取れていない画面でも、%s で、Go がいま出している画像を閉じてもらう」「画像を受け取れていない画面で esc を続けて押しても、EditorClose は 1 回だけ」「画像を受け取れていなくて、Go も何も出していなければ、esc では何もしない」「Go にいま出している画像を聞いているあいだに画像が届いたら、その画像は閉じない」",
+    limits: "Go に聞けなかった場合と、届いた画像を開いたあとの操作は見ない。⇧esc が閉じることは委ねられた判断。",
+  },
+  histories: {
+    arbitrary: blindArb,
+    states: BLIND_STATES,
+    measured: [],
+    runs: 20,
+    fixedSeeds: [1],
+    bases: 1,
+    constructed: [
+      { name: "esc twice, Go shows an image", enters: ["esc with no image", "closed the shown image", "closed twice"], build: (): Blind => ({ goShows: true, events: [B("esc"), B("esc"), B("wait")], arrive: false }) },
+      { name: "Go closes, Go shows nothing", enters: ["Go closes with no image", "Go shows nothing"], build: (): Blind => ({ goShows: false, events: [B("go close"), B("wait")], arrive: false }) },
+      { name: "an image arrives while asking", enters: ["an image arrives while asking", "esc with no image"], build: (): Blind => ({ goShows: true, events: [B("esc")], arrive: true }) },
+      { name: "other keys", enters: ["other input with no image"], build: (): Blind => ({ goShows: true, events: [B("key", 0), B("key", 2), B("drag"), B("menu copy"), B("wait")], arrive: false }) },
+    ],
+    fixed: [],
+  },
+  reached: blindReached,
+  check: (_, trace, expected) => {
+    const thrown = valueAt(trace, "thrown");
+    if (thrown) return violation("thrown", `例外が出た: ${String(thrown)}`, "no image");
+    return (
+      differs("blind", "no image", valueAt(trace, "blind"), expected.blind, "画像がないのに、esc のほかの入力が効いた") ??
+      differs("end", "no image", valueAt(trace, "end"), expected.end, "画像がない画面の閉じ方が違う") ??
+      pass
+    );
+  },
+  calibrations: [
+    {
+      name: "esc を2回押すと、2回閉じてもらう",
+      law: "no image",
+      history: { constructed: "esc twice, Go shows an image" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as object), closed: ["shown", "shown"] } } : o)),
+    },
+    {
+      name: "聞いている間に届いた画像を開いたのに、Go が答えた画像を閉じる",
+      law: "no image",
+      history: { constructed: "an image arrives while asking" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as object), closed: ["shown"] } } : o)),
+    },
+    {
+      name: "画像がないのに、⌘C でふつうの働きを止める",
+      law: "no image",
+      history: { constructed: "other keys" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "blind" ? { ...o, value: { ...(o.value as { prevented: boolean[] }), prevented: [false, true, false] } } : o)),
     },
   ],
 });
