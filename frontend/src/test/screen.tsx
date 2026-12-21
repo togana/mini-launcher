@@ -140,10 +140,12 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
     hints: () => text("#hints"),
     // 画面の canvas にいま見えているはずの注釈。
     drawn: () => papers.of(canvas).drawn(),
+    // 画面の canvas にいま見えているはずの、選んだ・つかめることを示す印。
+    marks: () => papers.of(canvas).marks(),
     // コピーのために作られた、いちばん新しい画像。まだ作られていなければ null。
     output() {
       const out = papers.canvases().filter((c) => c !== canvas).at(-1);
-      return out ? { width: out.width, height: out.height, drawn: papers.of(out).drawn() } : null;
+      return out ? { width: out.width, height: out.height, drawn: papers.of(out).drawn(), marks: papers.of(out).marks() } : null;
     },
 
     press(x: number, y: number, init?: PointerEventInit) {

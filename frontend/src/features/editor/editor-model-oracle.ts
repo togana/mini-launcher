@@ -83,7 +83,8 @@ export type Picked = { tool: ToolId; color: number; size: number };
 // box は、打っている途中なら、入力欄が出ているべき場所・大きさ・色: 確定したときの文字と同じ（x と 1行目の上端 top は画像のピクセル、
 // px は画面での文字の大きさ、color は COLORS の番号）。
 export type Box = { x: number; top: number; px: number; color: number };
-export type Peek = { editing: boolean; selected: "text" | "shape" | null; canUndo: boolean; box?: Box };
+// which は、選んでいる図形か、打ち直している文字の番号（重なりの下から数える）。
+export type Peek = { editing: boolean; selected: "text" | "shape" | null; canUndo: boolean; box?: Box; which?: number };
 export type Planned = { commands: Command[]; effect: Effect; labels: string[]; commit?: boolean; shapes?: Shape[]; picked?: Picked; peek?: Peek };
 
 // ── 画面の大きさと、ドキュメント・テストに書かれた数値 ─────────────────────
@@ -106,7 +107,7 @@ const FONT_STEPS = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 72, 96];
 // テキストは、この大きさまでしか大きくしない（マスからはみ出さないように）。
 const TEXT_MAX_PX = 36;
 // 確定した文字は、1行目の縦の中央が押した場所になり、行の高さは文字の大きさの 1.3 倍（editor.test.tsx:551, :757）。
-const LINE = 1.3;
+export const LINE = 1.3;
 
 // ── 手で持つ図形 ──────────────────────────────────────────
 
@@ -115,7 +116,7 @@ const LINE = 1.3;
 type Arrow = { kind: "arrow"; cell: number; x1: number; y1: number; x2: number; y2: number; color: number; size: number };
 type Rect = { kind: "rect"; cell: number; x: number; y: number; w: number; h: number; color: number; size: number; edge: boolean };
 type Text = { kind: "text"; cell: number; x: number; y: number; text: string; color: number; px: number };
-type Shape = Arrow | Rect | Text;
+export type Shape = Arrow | Rect | Text;
 
 // 道具は、帯の左から矢印・囲い・テキスト（docs/usage.md の道具の表。ボタンの id は tool-<id>）。
 export const TOOL_IDS = ["arrow", "rect", "text"] as const;
@@ -443,6 +444,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const texts = state.shapes.filter((x): x is Text => x.kind === "text");
       if (!texts.length) return plan(state, { ...step, op: "textAdd" }, zoom);
       const shape = pick(texts);
+      const which = indexOf(shape);
       const typed = TEXTS[r % TEXTS.length];
       const text = typed.replace(/\s+$/, "");
       // 全部消して確定すると消え、変えずに確定すると何も変わらない（editor.test.tsx:1409, :1423）。
@@ -450,7 +452,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       else set(indexOf(shape), { ...shape, text });
       const label = !text.trim() ? "retype to blank" : text === shape.text ? "retype unchanged" : "retype";
       return { ...result([label], [at("dbl", grabOf(shape)), { t: "write", text: typed }, { t: "peek" }, key("Enter", "Enter")]),
-        peek: { editing: true, selected: null, canUndo: state.past.length > 0, box: { x: shape.x, top: shape.y, px: shape.px, color: shape.color } },
+        peek: { editing: true, selected: null, canUndo: state.past.length > 0, box: { x: shape.x, top: shape.y, px: shape.px, color: shape.color }, which },
       };
     }
     case "textStep": {
@@ -552,11 +554,12 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const canUndo = state.past.length > 0;
       const labels = [`${what} while ${retyping ? "retyping" : "typing"}`];
       if (target) {
+        const which = indexOf(target);
         // 打ち直しは、1行目の上端を動かさない。全部消して確定すると消える。
         if (!text.trim()) state.shapes = state.shapes.filter((x) => x !== target);
         else set(indexOf(target), { ...target, text, color, px });
         const box = { x: target.x, top: target.y, px, color };
-        return { ...result(labels, [at("dbl", grabOf(target)), { t: "write", text: typed }, press, { t: "peek" }, key("Enter", "Enter")]), peek: { editing: true, selected: null, canUndo, box } };
+        return { ...result(labels, [at("dbl", grabOf(target)), { t: "write", text: typed }, press, { t: "peek" }, key("Enter", "Enter")]), peek: { editing: true, selected: null, canUndo, box, which } };
       }
       // 新しく打つ文字は、押した場所が1行目の縦の中央のまま。
       const label = typing!.label;
@@ -619,7 +622,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       const selected = shape.kind === "text" ? "text" : "shape";
       return {
         ...result([selected === "text" ? "select a text" : "select a shape"], [...click(grabOf(shape)), { t: "peek" }, ESC], "noop"),
-        peek: { editing: false, selected, canUndo: state.past.length > 0 },
+        peek: { editing: false, selected, canUndo: state.past.length > 0, which: indexOf(shape) },
       };
     }
     case "modKey": {
@@ -634,7 +637,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
         const selected = shape.kind === "text" ? "text" : "shape";
         return {
           ...result(["modifier key on a selection"], [...click(grabOf(shape)), pressed, { t: "peek" }, ESC], "noop"),
-          peek: { editing: false, selected, canUndo: state.past.length > 0 },
+          peek: { editing: false, selected, canUndo: state.past.length > 0, which: indexOf(shape) },
         };
       }
       return result(["modifier key"], [pressed], "noop");

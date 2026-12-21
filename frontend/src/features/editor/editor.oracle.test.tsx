@@ -93,9 +93,10 @@ import { vi } from "vitest";
 import { differs, oracleProperty, pass, violation, type Observation, type Verdict } from "@tanstack/oracles";
 import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
+import type { Mark } from "../../test/canvas";
 import { openEditor, type EditorScreen } from "../../test/screen";
 import { backend } from "../../test/setup";
-import { ENDS, FREE_KEYS, FIRST_PICKED, TOOL_IDS, expectations, type Peek, LABELS, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
+import { ENDS, FREE_KEYS, FIRST_PICKED, TOOL_IDS, expectations, type Peek, LABELS, LINE, type Shape, MAX_STEPS, OPS, PARAM, simulate, TEXTS, viewsOf, ZOOMS, type Command, type End, type History, type Step, type View } from "./editor-model-oracle";
 
 // ── 並び ─────────────────────────────────────────────────
 
@@ -139,9 +140,9 @@ const split = (states: readonly string[]) => ({ states, measured: LABELS.filter(
 // ── ドライバー ─────────────────────────────────────────────
 
 // 画面に見えている注釈。テストと同じく、座標の端数を落とす。
-type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean; picked: { tool: string; color: string; size: string }; hints: string };
+type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean; picked: { tool: string; color: string; size: string }; hints: string; marks: Mark[] };
 const round = <T,>(value: T): T => JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
-const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), picked: screen.picked(), hints: screen.hints() });
+const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), picked: screen.picked(), hints: screen.hints(), marks: round(screen.marks()) });
 
 // rgb(…) で返ってきた色も、#rrggbb にそろえる。
 function hex(color: string) {
@@ -192,8 +193,12 @@ const driver = (plan: Plan, observe: Observe) => drive(plan, observe, {});
 const mouseDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { mouse: true });
 // 並びの閉じ方（plan.history.end）で閉じる。操作のあとごとに、閉じた回数と送った回数を読む。
 const endingDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { ending: true });
+// 本物のマウスと同じく動かし（mouseDriver と同じ）、観測の前に描き直しのフレームを待つ
+// （マウスの下が変わったときのつまみは、次のフレームで描き直される）。
+const settledDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { mouse: true, settle: true });
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
-async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false }: { mouse?: boolean; ending?: boolean }) {
+async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false, settle = false }: { mouse?: boolean; ending?: boolean; settle?: boolean }) {
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
   let current = shot;
   const errors: string[] = [];
@@ -229,7 +234,11 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
             flush();
             observe(`drag ${i + 1}`, round(opened.drawn()));
           } else if (command.t === "peek") {
-            observe(`peek ${i + 1}`, { hints: opened.hints(), input: inputOf(opened) });
+            if (settle) {
+              await nextFrame();
+              flush();
+            }
+            observe(`peek ${i + 1}`, { hints: opened.hints(), input: inputOf(opened), marks: round(opened.marks()), view: round(opened.drawn()) });
           } else if (command.t === "next") {
             current = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
             opened.shot(current);
@@ -253,6 +262,10 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
       }
       // 効かないはずのキーのあとは、Go とのやりとりを待つ（コピーや閉じるは、あとから起きる）。
       if (free.length) await opened.idle();
+      if (settle) {
+        await nextFrame();
+        flush();
+      }
       observe(`step ${i + 1}`, look(opened));
       if (free.length) observe(`free ${i + 1}`, free);
       if (acts.length) observe(`acts ${i + 1}`, acts);
@@ -314,7 +327,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
       if (!backend.argsOf("EditorClose").some(([t]) => t === current.token)) throw new Error("まだ閉じていない");
     }, { timeout: 2000, interval: 2 });
     const output = screen.output();
-    observe("copy", { shown, copied: output ? round(output.drawn.slice(1)) : null });
+    observe("copy", { shown, copied: output ? round(output.drawn.slice(1)) : null, marks: output ? round(output.marks) : null });
     if (ending) {
       await screen.idle();
       observe("end", { closed: closed(), sent: sent(), latest: current.token - shot.token, size: output && { width: output.width, height: output.height } });
@@ -1040,8 +1053,142 @@ oracleProperty({
   ],
 });
 
+// キャンバスの印。選んでいる図形には選んだ印、マウスの下のつかめる図形にはつまみ。ほかには何もなく、コピーにも入らない。
+// つまみの丸の半径は画面で 4.5px（画像のピクセルでは 4.5 ÷ 表示の倍率）。
+const KNOB_ON_SCREEN = 4.5;
+// テストの canvas は、1文字の幅を文字の大きさの半分と測る（test/canvas.ts）。
+const measured = (line: string, size: number) => ([...line].length * size) / 2;
+function knobsOf(shape: Shape, zoom: number): Mark[] {
+  const r = KNOB_ON_SCREEN / zoom;
+  if (shape.kind === "arrow") return [{ kind: "knob", x: shape.x1, y: shape.y1, r }, { kind: "knob", x: shape.x2, y: shape.y2, r }];
+  if (shape.kind === "rect") {
+    const corners = [[0, 0], [1, 0], [0, 1], [1, 1]];
+    return corners.map(([cx, cy]) => ({ kind: "knob", x: shape.x + cx * shape.w, y: shape.y + cy * shape.h, r }));
+  }
+  return [];
+}
+// 選んだ印。矢印と囲いはすべての端・角のつまみ、テキストは文字の行の箱を、つまみの半径だけ広げた点線の四角。
+function selectionOf(shape: Shape, zoom: number): Mark[] {
+  if (shape.kind !== "text") return knobsOf(shape, zoom);
+  const r = KNOB_ON_SCREEN / zoom;
+  const size = shape.px / zoom;
+  const lines = shape.text.split("\n");
+  const width = Math.max(...lines.map((l) => measured(l, size)));
+  return [{ kind: "frame", x: shape.x - r, y: shape.y - r, w: width + r * 2, h: lines.length * size * LINE + r * 2 }];
+}
+// 描いた順は約束にしない。
+const markSet = (marks: Mark[]) => round(marks).map((m) => JSON.stringify(m)).sort();
+const sameMarks = (a: Mark[], b: Mark[]) => JSON.stringify(markSet(a)) === JSON.stringify(markSet(b));
+// つかめる図形の上にマウスがあるときの案内（テキストの上なら、打ち直すの案内も出る）。
+const overHandles = (hints: string) => ["ドラッグ端を動かす", "ドラッグ大きさを変える"].some((h) => hints.includes(h)) || (hints.includes("ドラッグ動かす") && !hints.includes("ダブルクリック打ち直す"));
+type MarksExpected = { zoom: number; shapes: Shape[][]; peeks: Record<string, Mark[]> };
+const marksModel = (plan: Plan): MarksExpected => {
+  const planned = simulate(plan.history);
+  const zoom = plan.zoom;
+  const shapes = [[], ...planned.map((p) => (p.shapes ?? []) as Shape[])];
+  const peeks: Record<string, Mark[]> = {};
+  planned.forEach((p, i) => {
+    if (!p.peek) return;
+    if (p.peek.editing) peeks[`peek ${i + 1}`] = [];
+    else if (p.peek.which !== undefined) peeks[`peek ${i + 1}`] = selectionOf(shapes[i + 1][p.peek.which], zoom);
+  });
+  return { zoom, shapes, peeks };
+};
+function checkMarks(trace: ReadonlyArray<Observation>, expected: MarksExpected): Verdict {
+  const seen = looks(trace);
+  for (let k = 0; k < seen.length; k++) {
+    const { marks, hints } = seen[k];
+    // 何も選んでいない。つまみは、マウスの下のつかめる図形1つのものだけ。
+    const allowed = overHandles(hints) ? (expected.shapes[k] ?? []).filter((s) => s.kind !== "text").map((s) => knobsOf(s, expected.zoom)) : [[]];
+    if (!allowed.some((want) => sameMarks(marks, want)))
+      return violation(`step ${k}`, overHandles(hints) ? "マウスの下の図形のつまみと違う印が出ている" : "選んでもマウスの下でもないのに、印が出ている", "marks", { actual: { marks, hints }, expected: allowed.map(round) });
+  }
+  for (const [at, want] of Object.entries(expected.peeks)) {
+    const got = (valueAt(trace, at) as { marks?: Mark[] } | undefined)?.marks;
+    if (!got || !sameMarks(got, want)) return violation(at, want.length ? "選んでいる図形の印と違う" : "打っている途中に、印が出ている", "marks", { actual: got, expected: round(want) });
+  }
+  const copy = valueAt(trace, "copy") as { marks: Mark[] | null } | undefined;
+  if (copy?.marks?.length) return violation("copy", "コピーした画像に印が入っている", "marks", { actual: copy.marks, expected: [] });
+  return pass;
+}
+const XY_TEXT = TEXTS.indexOf("x y");
+oracleProperty({
+  id: "marks",
+  resolve,
+  driver: settledDriver,
+  timeout: 300_000,
+  model: marksModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
+  law: {
+    statement:
+      "どんな操作の並びの、どの時点でも、キャンバスに出る印は次のものだけで、コピーした画像には印が1つも入らない。選んでいる図形には選んだ印が出る。矢印と囲いはすべての端・角につまみの丸、テキストは文字の行の箱をつまみの半径だけ広げた点線の四角。何も選んでいないときは、マウスの下にあるつかめる矢印・囲いのすべての端・角のつまみだけが出る（帯が「ドラッグ 動かす / 端を動かす / 大きさを変える」と言っているとき）。打っている途中と打ち直している途中は、何も出ない。つまみの丸の半径は、表示の倍率によらず画面で同じ。",
+    authority:
+      "editor.test.tsx「選んだ図形は、選んだ印なしでコピーされる」、shapes.ts の drawSelection の説明（矢印と囲いはつまみ、テキストは文字のまわりの点線）、create-editor.ts redraw の説明（選んでいる図形と、マウスの下かつかんでいる図形のつまみ。打ち直しているテキストは描かない）; マウスの下かどうかを帯の案内で決めるのと、半径を画面の 4.5px にしたのは、委ねられた判断",
+    limits:
+      "ドラッグの途中（つかんでいる図形のつまみ）と、図形を選んでいる間にほかの図形へマウスを載せたときの印は見ない。マウスの下の図形がどれかは決めず、並びにある矢印・囲いのどれか1つのつまみの組であればよいとする（どれがマウスの下かは、マウスの下のものの法則とつかめる図形のテストが受け持つ）。テキストの点線の幅は、テストの canvas の測り方（1文字が文字の大きさの半分）で決まる。",
+  },
+  histories: generated(["select a shape", "select a text", "add text", "retype", "modifier key on a selection", "delete"], [
+    { name: "a selected rectangle", enters: ["select a shape"], prefix: [RECT, S("select")] },
+    { name: "a selected arrow", enters: ["select a shape"], prefix: [S("draw", 0, 0, 3, 7), S("select")] },
+    { name: "a selected text", enters: ["select a text"], prefix: [S("textAdd", 0, AB), S("select")] },
+    { name: "typing", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
+    { name: "retyping", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY_TEXT)] },
+    { name: "a modifier key on a selected rectangle", enters: ["modifier key on a selection"], prefix: [RECT, S("modKey", 0, 0, 0, 1)] },
+    { name: "one of two deleted", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
+  ], [
+    { name: "a selected rectangle at half size", history: { zoom: 0.5, steps: [RECT, S("select")] } },
+    { name: "a selected text at half size", history: { zoom: 0.5, steps: [S("textAdd", 0, AB), S("select")] } },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => checkMarks(trace, expected),
+  calibrations: [
+    {
+      name: "選んだ囲いに、つまみが出ていない",
+      law: "marks",
+      history: { constructed: "a selected rectangle" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as object), marks: [] } } : o)),
+    },
+    {
+      name: "選んだテキストに、点線ではなくつまみが出ている",
+      law: "marks",
+      history: { constructed: "a selected text" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as object), marks: [{ kind: "knob", x: 0, y: 0, r: 4.5 }] } } : o)),
+    },
+    {
+      name: "倍率を半分にしても、つまみの丸が画像の 4.5px のまま",
+      law: "marks",
+      history: { fixed: "a selected rectangle at half size" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as { marks: Mark[] }), marks: (o.value as { marks: Mark[] }).marks.map((m) => ({ ...m, r: 4.5 })) } } : o)),
+    },
+    {
+      name: "何もつかめないのに、消した囲いのつまみが残る",
+      law: "marks",
+      history: { constructed: "one of two deleted" },
+      corrupt: (trace) => corruptStep(trace, 3, (l) => ({ ...l, marks: [...l.marks, { kind: "knob", x: 1, y: 1, r: 4.5 }] })),
+    },
+    {
+      name: "打ち直している文字に、点線の四角が出ている",
+      law: "marks",
+      history: { constructed: "retyping" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as object), marks: [{ kind: "frame", x: 0, y: 0, w: 10, h: 10 }] } } : o)),
+    },
+    {
+      name: "コピーした画像に、つまみが入っている",
+      law: "marks",
+      history: { constructed: "a selected rectangle" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "copy" ? { ...o, value: { ...(o.value as object), marks: [{ kind: "knob", x: 1, y: 1, r: 4.5 }] } } : o)),
+    },
+  ],
+});
+
 // 打っている途中の入力欄は、確定したときの文字と同じ場所・大きさ・色に出る。
-const boxesOf = (plan: Plan) => Object.fromEntries(simulate(plan.history).flatMap((s, i) => (s.peek?.box ? [[`peek ${i + 1}`, s.peek.box]] : [])));
+// 打っている途中のキャンバスは、打つ前の注釈のうち、打ち直している文字を除いたもの（その文字は入力欄にだけ出る）。
+const boxesOf = (plan: Plan) => {
+  const planned = simulate(plan.history);
+  const before = viewsOf(planned, plan.zoom);
+  const typing = planned.flatMap((s, i) => (s.peek?.box ? [{ at: `peek ${i + 1}`, box: s.peek.box, view: before[i].filter((_, j) => j !== s.peek!.which) }] : []));
+  return { boxes: Object.fromEntries(typing.map((t) => [t.at, t.box])), views: Object.fromEntries(typing.map((t) => [t.at, t.view])) };
+};
 oracleProperty({
   id: "typing box",
   resolve,
@@ -1051,14 +1198,15 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
-      "どんな操作の並びの中で文字を打っている途中でも（新しく打つ・打ち直す・途中で帯の色や太さ、⌘+ / ⌘− を使う）、入力欄は、確定したときに置かれる文字と同じ場所（左端と1行目の上端）・同じ画面での大きさ・同じ色に出ている。",
+      "どんな操作の並びの中で文字を打っている途中でも（新しく打つ・打ち直す・途中で帯の色や太さ、⌘+ / ⌘− を使う）、入力欄は、確定したときに置かれる文字と同じ場所（左端と1行目の上端）・同じ画面での大きさ・同じ色に出ている。そのあいだキャンバスには打つ前の注釈が出ていて、打ち直している文字だけは描かれない（入力欄と二重に見えない）。",
     authority:
-      "editor.test.tsx「打ち直している途中で色や大きさを替えると、そのテキストの色と大きさが変わる」（入力欄の色と大きさ）、「縮めて出している画像でも、置いたときの大きさのまま打ち直せる」（画面では 24px に見える）、「打っている途中に押すと、打っている文字が1段ずつ大きく・小さくなる」; 確定したときの文字は、操作の結果の法則と同じモデル",
+      "editor.test.tsx「打ち直している途中で色や大きさを替えると、そのテキストの色と大きさが変わる」（入力欄の色と大きさ）、「縮めて出している画像でも、置いたときの大きさのまま打ち直せる」（画面では 24px に見える）、「打っている途中に押すと、打っている文字が1段ずつ大きく・小さくなる」; 確定したときの文字は、操作の結果の法則と同じモデル; create-editor.ts redraw の説明「打ち直しているテキストは、入力欄に出ているので描かない」",
     limits: "入力欄の幅と高さ、縁取り（text-shadow）、点線の枠、複数行は見ない。",
   },
   histories: generated(["add text", "retype", "color while typing", "size while retyping", "text step while typing"], [
     { name: "typing", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
     { name: "retyping", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
+    { name: "retyping the second text", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("textAdd", 1, AB), S("retype", 1, 0, XY)] },
     { name: "a color while typing", enters: ["color while typing"], prefix: [S("typeStyle", 0, 0, 4, AB)] },
     { name: "a size while retyping", enters: ["size while retyping"], prefix: [S("textAdd", 0, AB), S("typeStyle", 0, 3, 2, XY)] },
     { name: "a step while typing", enters: ["text step while typing"], prefix: [S("typeStyle", 0, 4, 0, AB)] },
@@ -1066,7 +1214,15 @@ oracleProperty({
   reached: reachedOf,
   check: (_, trace, expected) => {
     const palette = valueAt(trace, "palette") as string[];
-    for (const [at, want] of Object.entries(expected)) {
+    for (const [at, want] of Object.entries(expected.views)) {
+      const view = ((valueAt(trace, at) as { view?: Record<string, unknown>[] } | undefined)?.view ?? []);
+      if (view.length !== want.length) return violation(at, `打っている途中のキャンバスの図形が ${view.length} 個（${want.length} 個であるべき）`, "typing box");
+      for (let i = 0; i < want.length; i++) {
+        const wrong = sameShape(view[i], want[i], palette);
+        if (wrong) return violation(at, `打っている途中のキャンバスの ${i + 1} 番目の図形の${wrong}`, "typing box");
+      }
+    }
+    for (const [at, want] of Object.entries(expected.boxes)) {
       const got = (valueAt(trace, at) as { input?: Input } | undefined)?.input;
       if (!got) return violation(at, "打っている途中なのに、入力欄が出ていない", "typing box");
       if (!near(got.x, want.x) || !near(got.top, want.top)) return violation(at, `入力欄の場所が ${JSON.stringify([got.x, got.top])}（${JSON.stringify([want.x, want.top])} であるべき）`, "typing box");
@@ -1081,6 +1237,12 @@ oracleProperty({
       law: "typing box",
       history: { constructed: "a size while retyping" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 2" ? { ...o, value: { ...(o.value as object), input: { ...((o.value as { input: object }).input), px: 24 } } } : o)),
+    },
+    {
+      name: "2つ目のテキストを打ち直している間も、キャンバスにその文字が残る",
+      law: "typing box",
+      history: { constructed: "retyping the second text" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 3" ? { ...o, value: { ...(o.value as object), view: (valueAt(trace, "step 2") as Look).view } } : o)),
     },
     {
       name: "入力欄が、押した場所から 1px ずれて出る",
