@@ -219,8 +219,9 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     // 帯の色ボタン（左から 1〜6）に見えている色。
     observe("palette", [1, 2, 3, 4, 5, 6].map((i) => hex(screen!.$("#color-" + i)?.style.backgroundColor ?? "")));
     observe("step 0", look(screen));
-    // マウスがいまある場所（画面の px）。
+    // マウスがいまある場所（画面の px と、画像の px）。
     let pointer: [number, number] | null = null;
+    let spot: [number, number] = [0, 0];
     for (const [i, commands] of plan.steps.entries()) {
       // 効かないはずのキーで、ふつうの働きを止めたかどうか。
       const free: boolean[] = [];
@@ -246,6 +247,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
             let left = false;
             if (command.t === "press" || command.t === "move" || command.t === "release" || command.t === "dbl") {
               pointer = [command.x * plan.zoom, command.y * plan.zoom];
+              spot = [command.x, command.y];
               if (mouse && (command.t === "press" || command.t === "dbl")) opened.moveTo(...pointer);
               // 画像の外で離すと、本物のブラウザは、つかまえていたポインタを放したあとに、canvas から出たと知らせる。
               left = command.t === "release" && (command.x < 0 || command.y < 0 || command.x > shot.width || command.y > shot.height);
@@ -277,7 +279,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
         flush();
         opened.moveTo(...pointer);
         flush();
-        observe(`pointer ${i + 1}`, { shown, fresh: pointing(opened) });
+        observe(`pointer ${i + 1}`, { shown, fresh: pointing(opened), at: spot });
       }
     }
     // ↵ でコピーして閉じる。コピーの画像は、閉じる前に作られる。
@@ -836,6 +838,100 @@ oracleProperty({
           return v.fresh.cursor === "move" ? o : { ...o, value: { ...v, shown: { ...v.shown, cursor: "move" } } };
         }),
     },
+  ],
+});
+
+// カーソルの法則のモデル: 操作ごとの、注釈と道具。
+type CursorExpected = { shapes: Shape[][]; tools: string[] };
+const cursorModel = (plan: Plan): CursorExpected => {
+  const planned = simulate(plan.history);
+  return { shapes: [[], ...planned.map((p) => (p.shapes ?? []) as Shape[])], tools: [FIRST_PICKED.tool, ...planned.map((p) => p.picked?.tool ?? FIRST_PICKED.tool)] };
+};
+// 囲いの角を引くカーソルの向き。左上と右下の角は ＼（nwse）、右上と左下の角は ／（nesw）。
+// マウスの下の角は、マウスにいちばん近い角（同じ近さで向きが違う角があれば、どちらでもよい）。
+function cornerCursors(shapes: Shape[], [x, y]: [number, number]): string[] {
+  let best = Infinity;
+  let found = new Set<string>();
+  for (const shape of shapes) {
+    if (shape.kind !== "rect") continue;
+    const xs = [Math.min(shape.x, shape.x + shape.w), Math.max(shape.x, shape.x + shape.w)];
+    const ys = [Math.min(shape.y, shape.y + shape.h), Math.max(shape.y, shape.y + shape.h)];
+    for (const [i, cx] of xs.entries()) {
+      for (const [j, cy] of ys.entries()) {
+        const d = Math.hypot(cx - x, cy - y);
+        const cursor = i === j ? "nwse-resize" : "nesw-resize";
+        if (d < best - 1e-6) [best, found] = [d, new Set([cursor])];
+        else if (d <= best + 1e-6) found.add(cursor);
+      }
+    }
+  }
+  return [...found];
+}
+function cursorsFor(hints: string, shapes: Shape[], tool: string, at: [number, number]): string[] | null {
+  const idle = tool === "text" ? "text" : "crosshair";
+  if (hints.includes("入力をやめる")) return null;
+  if (hints.includes("ドラッグ端を動かす")) return ["grab"];
+  if (hints.includes("ドラッグ大きさを変える")) return cornerCursors(shapes, at);
+  if (hints.includes("ドラッグ動かす") || hints.includes("ダブルクリック打ち直す")) return ["move"];
+  // 選んでいる間は、図形の上でも「動かす」の案内が出ないので、どちらでもよい。
+  if (hints.includes("選ぶのをやめる")) return ["move", idle];
+  return [idle];
+}
+function checkCursor(trace: ReadonlyArray<Observation>, expected: CursorExpected): Verdict {
+  for (const o of trace) {
+    if (!o.checkpoint.startsWith("pointer ")) continue;
+    const k = Number(o.checkpoint.slice("pointer ".length));
+    const { shown, fresh, at } = o.value as { shown: Pointing; fresh: Pointing; at: [number, number] };
+    for (const [when, p] of [["そのまま", shown], ["マウスを動かし直すと", fresh]] as const) {
+      const want = cursorsFor(p.hints, expected.shapes[k], expected.tools[k], at);
+      if (want && !want.includes(p.cursor)) {
+        return violation(o.checkpoint, `${when}、帯の案内は「${p.hints}」なのに、カーソルが ${p.cursor}（${want.join(" か ")} であるべき）`, "cursor");
+      }
+    }
+  }
+  return pass;
+}
+// 1つ目の観測だけ、カーソルを替える。
+const recursor = (checkpoint: string, which: "shown" | "fresh", cursor: string) => (trace: ReadonlyArray<Observation>) =>
+  trace.map((o) => {
+    if (o.checkpoint !== checkpoint) return o;
+    const v = o.value as { shown: Pointing; fresh: Pointing };
+    return { ...o, value: { ...v, [which]: { ...v[which], cursor } } };
+  });
+
+oracleProperty({
+  id: "cursor",
+  resolve,
+  driver: mouseDriver,
+  timeout: 300_000,
+  model: cursorModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
+  law: {
+    statement:
+      "どんな操作の並びのあとでも、画像の上のカーソルは、帯の案内が言うマウスの下のものに合う。矢印の端の上ならつかむ形、囲いの角の上なら角を引く向きの斜めの矢印（左上と右下の角は ＼、右上と左下の角は ／）、図形の上（「ドラッグ 動かす」か「ダブルクリック 打ち直す」）なら動かす形、何もなければ、いまの道具の形（テキストなら文字を打つ形、矢印と囲いなら十字）。",
+    authority:
+      "create-editor.ts のカーソルのコメント「つまみの上では形を変える向き、図形の上では動かす形にする」; editor.test.tsx「つかめる図形の上にマウスを置くと、動かせることを案内とカーソルで示す」「道具を替えるとカーソルが替わる」; 角の向きを画面に見える角の位置で決めるのと、マウスの下を帯の案内で決めるのは、委ねられた判断",
+    limits:
+      "マウスの下に何があるかの判定そのもの（どこまで近ければ図形の上か）は問わず、帯の案内を正しいものとする。選んでいる間は、図形の上でも「動かす」の案内が出ないので、動かす形かいまの道具の形かは問わない。文字を打っている間のカーソルは問わない。マウスを動かさずに読んだときと、動かし直して読んだときの両方を見る。",
+  },
+  histories: generated(["draw", "reshape", "move", "tool button"], [
+    { name: "a drawn rectangle", enters: ["draw"], prefix: [RECT] },
+    { name: "a reshaped top-right corner", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1)] },
+    { name: "a drawn arrow", enters: ["draw"], prefix: [S("draw", 0, 0, 3, 7)] },
+    { name: "a moved rectangle", enters: ["move"], prefix: [RECT, S("move")] },
+    { name: "the text tool", enters: ["tool button"], prefix: [S("tiny"), S("pick", 0, 0, 2)] },
+  ], [
+    { name: "a reshaped bottom-left corner at half zoom", history: { zoom: 0.5, steps: [RECT, S("reshape", 0, 2)] } },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => checkCursor(trace, expected),
+  calibrations: [
+    { name: "右下の角なのに、／ の矢印", law: "cursor", history: { constructed: "a drawn rectangle" }, corrupt: recursor("pointer 1", "fresh", "nesw-resize") },
+    { name: "右上の角なのに、＼ の矢印", law: "cursor", history: { constructed: "a reshaped top-right corner" }, corrupt: recursor("pointer 2", "fresh", "nwse-resize") },
+    { name: "左下の角なのに、＼ の矢印（倍率が半分）", law: "cursor", history: { fixed: "a reshaped bottom-left corner at half zoom" }, corrupt: recursor("pointer 2", "fresh", "nwse-resize") },
+    { name: "矢印の端なのに、動かす形", law: "cursor", history: { constructed: "a drawn arrow" }, corrupt: recursor("pointer 1", "fresh", "move") },
+    { name: "図形の上なのに、十字", law: "cursor", history: { constructed: "a moved rectangle" }, corrupt: recursor("pointer 2", "fresh", "crosshair") },
+    { name: "テキストの道具なのに、十字", law: "cursor", history: { constructed: "the text tool" }, corrupt: recursor("pointer 2", "shown", "crosshair") },
   ],
 });
 
