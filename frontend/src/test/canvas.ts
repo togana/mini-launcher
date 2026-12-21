@@ -9,6 +9,9 @@ export type Drawn =
   // outline は、同じ文字を同じ所に先に縁取りしていたときの、その色。縁取りがなければ ""。
   | { kind: "text"; text: string; x: number; y: number; color: string; outline: string; size: number };
 
+// 注釈ではない、選んだ・つかめることを示す印。knob はつまみの丸（中心と半径）、frame は点線の四角。座標は canvas のピクセル。
+export type Mark = { kind: "knob"; x: number; y: number; r: number } | { kind: "frame"; x: number; y: number; w: number; h: number };
+
 type Call = { op: string; args: any[]; state: Record<string, any> };
 
 const sizeOf = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 10);
@@ -72,6 +75,28 @@ function createPaper(canvas: HTMLCanvasElement) {
         } else if (op === "fillText") {
           const outline = outlined.get(args.join("\n")) ?? "";
           out.push({ kind: "text", text: args[0], x: args[1], y: args[2], color: state.fillStyle, outline, size: sizeOf(state.font) });
+        }
+      }
+      return out;
+    },
+    // いま canvas に見えているはずの印を、描かれた順に返す。同じ点線の四角を色を替えて重ねたものは1つと数える。
+    marks(): Mark[] {
+      const from = calls.map((c) => c.op).lastIndexOf("clearRect") + 1;
+      const out: Mark[] = [];
+      let dashed = false;
+      const dashes: boolean[] = [];
+      let box: number[] | null = null;
+      for (const { op, args } of calls.slice(from)) {
+        if (op === "save") dashes.push(dashed);
+        else if (op === "restore") dashed = dashes.pop() ?? false;
+        else if (op === "setLineDash") dashed = (args[0] as number[]).length > 0;
+        else if (op === "beginPath") box = null;
+        else if (op === "arc") out.push({ kind: "knob", x: args[0], y: args[1], r: args[2] });
+        else if (op === "rect") box = args;
+        else if (op === "stroke" && box && dashed) {
+          const [x, y, w, h] = box;
+          const last = out.at(-1);
+          if (!(last?.kind === "frame" && last.x === x && last.y === y && last.w === w && last.h === h)) out.push({ kind: "frame", x, y, w, h });
         }
       }
       return out;
