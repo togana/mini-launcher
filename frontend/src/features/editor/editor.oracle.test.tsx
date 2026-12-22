@@ -48,6 +48,8 @@
   したら、案内とカーソルを戻す」）。チェックは、案内とカーソルを読んでから、マウスを外へ出して同じ場所へ戻し、読み直したものと比べる。
 - マウスを置いた所: どんな操作の並びのあとでも、つまみ・線・文字の上にマウスを置けば、必ずその案内・カーソル・つまみが出て、
   囲いの中・何もない所・画像の外では出ない（editor.test.tsx「つかめる図形の上にマウスを置くと…外れると消える」）。
+- マウスを置いたまま: つかめるものの上にマウスを置いたまま、キーで取り消す・やり直すなどして図形が変わったら、まだ下にある
+  ものの案内とカーソルは残り、もうなければ消える（create-editor.ts の rehover の説明）。
 - 閉じ方とコピー: どんな操作の並びでも、途中で閉じず、何も送らない。並びのあとの ↵・⌘C（メニューのコピーとしても）・帯の
   コピーのボタンは、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じ、esc は送らずに1回だけ閉じる。
   押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のもの（引いている・動かしている・形を変えている途中のもの、
@@ -1414,6 +1416,63 @@ oracleProperty({
         return respot(last, { cursor: "move" })(trace);
       },
     },
+  ],
+});
+
+// マウスを動かさない操作の法則のモデル: キー（と次の画像）だけの操作の番号。
+// 帯のボタンを押す操作は入れない（本物のマウスは、ボタンの上へ動いている）。
+const restingModel = (plan: Plan): number[] =>
+  plan.steps.flatMap((commands, i) => (commands.length && commands.every((c) => c.t === "key" || c.t === "next" || c.t === "peek") ? [i + 1] : []));
+const grabHints = (hints: string) => GRAB_HINTS.filter((h) => hints.includes(h)).join("・");
+function checkResting(trace: ReadonlyArray<Observation>, resting: number[]): Verdict {
+  const read = (k: number) => valueAt(trace, `pointer ${k}`) as { shown: Pointing; fresh: Pointing } | undefined;
+  for (const k of resting) {
+    // 前の操作のあとに、つかめるものの上にマウスがあった（何も示していなかったときは問わない）。
+    const before = read(k - 1);
+    const now = read(k);
+    if (!before || !now || !GRAB_CURSORS.includes(before.fresh.cursor)) continue;
+    const [got, want] = [grabHints(now.shown.hints), grabHints(now.fresh.hints)];
+    if (got !== want) return violation(`pointer ${k}`, `マウスを動かさずに図形が変わったあと、案内が「${got}」（マウスの下にあるのは「${want}」）`, "resting");
+    if (now.shown.cursor !== now.fresh.cursor) return violation(`pointer ${k}`, `マウスを動かさずに図形が変わったあと、カーソルが ${now.shown.cursor}（${now.fresh.cursor} であるべき）`, "resting");
+  }
+  return pass;
+}
+const reshown = (k: number, change: Partial<Pointing>) => (trace: ReadonlyArray<Observation>) =>
+  trace.map((o) => {
+    if (o.checkpoint !== `pointer ${k}`) return o;
+    const v = o.value as { shown: Pointing; fresh: Pointing };
+    return { ...o, value: { ...v, shown: { ...v.shown, ...change } } };
+  });
+// 囲いを2つ描いてから、1つ目の線の上にマウスを置く（2px の動きなので、図形は変わらない）。
+const ON_FIRST = [RECT, RECT, S("nudge")];
+
+oracleProperty({
+  id: "resting",
+  resolve,
+  driver: mouseDriver,
+  timeout: 300_000,
+  model: restingModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
+  law: {
+    statement:
+      "つかめるものの上にマウスを置いたまま、キーで取り消す・やり直すなどするか、次の画像が届いて、図形が変わったら、案内とカーソルは、いまマウスの下にあるものに合う。まだ下にある図形の案内とカーソルは残り、もうなければ消える。",
+    authority:
+      "create-editor.ts の rehover の説明「マウスを動かさずに図形が変わったり元の場所へ戻ったりしたら、マウスの下にあるものを読み直す（もうないものを、案内やカーソルで示し続けない）」; editor.test.tsx「図形の上にマウスを置いたまま次の画像が届いたり、閉じたりしたら、案内とカーソルを戻す」; まだ下にある図形の案内が残ることまで求めるのは、委ねられた判断",
+    limits:
+      "はじめに何も示していなかったとき（マウスの下に、取り消しで図形が戻ってきたなど）は問わない。いまはマウスを動かすまで案内が出ず、create-editor.ts の説明もそう書いているが、それがよいかは決めていない。帯のボタンを押したときは問わない（本物のマウスは、ボタンの上へ動いている）。マウスを動かし直したときの読みを正しいものとする（その正しさは、法則 hover が受け持つ）。",
+  },
+  histories: generated(["undo", "redo", "next image"], [
+    { name: "an undo beside the mouse", enters: ["undo"], prefix: [...ON_FIRST, S("undo")] },
+    { name: "a redo beside the mouse", enters: ["undo", "redo"], prefix: [...ON_FIRST, S("undo"), S("redo")] },
+    { name: "an undo under the mouse", enters: ["undo"], prefix: [RECT, S("undo")] },
+    { name: "a next image under the mouse", enters: ["next image"], prefix: [RECT, S("next")] },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => checkResting(trace, expected),
+  calibrations: [
+    { name: "ほかの図形を取り消したら、マウスの下の囲いの案内まで消えた", law: "resting", history: { constructed: "an undo beside the mouse" }, corrupt: reshown(4, { hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" }) },
+    { name: "ほかの図形をやり直したら、カーソルが十字に戻った", law: "resting", history: { constructed: "a redo beside the mouse" }, corrupt: reshown(5, { cursor: "crosshair" }) },
+    { name: "マウスの下の囲いを取り消したのに、角のカーソルが残る", law: "resting", history: { constructed: "an undo under the mouse" }, corrupt: reshown(2, { cursor: "nwse-resize" }) },
   ],
 });
 
