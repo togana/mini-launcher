@@ -247,10 +247,11 @@ const valueAt = (trace: ReadonlyArray<Observation>, checkpoint: string) => trace
 const corrupt = (checkpoint: string, change: (value: any) => object) => (trace: ReadonlyArray<Observation>) =>
   trace.map((o) => (o.checkpoint === checkpoint ? { ...o, value: { ...(o.value as object), ...change(o.value) } } : o));
 const base: History = { zoom: 1, gaveUp: false, from: null, color: 0, size: 1, ops: [], end: "enter" };
-const prefixed = (name: string, enters: string[], start: Partial<History>, prefix: Op[]) => ({
+// 決まった始まりのあとに、生成された操作を続ける。last があれば、それで終える（続いた操作が文字を空にしても、置く文字があるように）。
+const prefixed = (name: string, enters: string[], start: Partial<History>, prefix: Op[], last: Op[] = []) => ({
   name,
   enters,
-  build: (g: History): History => ({ ...g, ...start, ops: [...prefix, ...g.ops].slice(0, MAX_OPS) }),
+  build: (g: History): History => ({ ...g, ...start, ops: [...[...prefix, ...g.ops].slice(0, MAX_OPS - last.length), ...last] }),
 });
 const many = (t: "grow" | "shrink", n: number): Op[] => Array.from({ length: n }, () => ({ t }));
 const write = (text: string): Op => ({ t: "write", text: TEXTS.indexOf(text) });
@@ -318,11 +319,11 @@ oracleProperty({
     limits: "ブラウザがフォーカスを移すかどうかは、押したことを止めたか（preventDefault）で見る。⇧↵ の改行は、ブラウザの代わりにドライバーが入れる。変換中の文字の見た目は見ない。",
   },
   histories: histories([
-    prefixed("a new text", ["new text", "committed", "several lines"], { from: null, end: "enter" }, [write("ab\nabcdef"), { t: "newline" }, write("abcd\na\nab")]),
+    prefixed("a new text", ["new text", "committed", "several lines"], { from: null, end: "enter" }, [write("ab\nabcdef"), { t: "newline" }, write("abcd\na\nab")], [write("abcd\na\nab")]),
     prefixed("a retyped text", ["retype", "cancelled"], { from: OLD, color: 0, size: 0, end: "esc" }, [write("x")]),
     prefixed("composing", ["composing"], { end: "enter" }, [write("あいう"), { t: "imeEnter" }, { t: "imeEsc" }, { t: "oldImeEnter" }, { t: "oldImeEsc" }]),
     prefixed("pressing elsewhere", ["focus kept"], {}, [write("ab"), { t: "pressBar" }, { t: "pressHints" }, { t: "pressInput" }, { t: "menuCopy" }]),
-    prefixed("resized, then committed", ["committed"], { from: null, end: "enter" }, [write("ab"), { t: "size", to: 2 }, { t: "grow" }]),
+    prefixed("resized, then committed", ["committed"], { from: null, end: "enter" }, [write("ab"), { t: "size", to: 2 }, { t: "grow" }], [write("ab")]),
   ], [
     { name: "retyped to blank", history: { ...base, from: OLD, ops: [write(" ")] } },
     { name: "retyped at half zoom", history: { ...base, zoom: 0.5, from: OLD, ops: [write("abcd\na\nab"), { t: "size", to: 0 }] } },
