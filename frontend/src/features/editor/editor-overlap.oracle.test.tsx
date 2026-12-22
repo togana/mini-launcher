@@ -244,6 +244,10 @@ async function driver(h: History, observe: Observe) {
       seen.after = read();
       observe(`step ${i + 1}`, seen);
     }
+    observe("error", "");
+  } catch (reason) {
+    // 操作の途中で画面が落ちたことも、起きたこととして残す。
+    observe("error", String(reason));
   } finally {
     backend.respond = respond;
     screen.dispose();
@@ -291,6 +295,8 @@ oracleProperty({
   histories: { arbitrary: historyArb, states, measured: STATES.filter((s) => !states.includes(s)), runs: 30, fixedSeeds: [1], bases: 1, constructed: LIST, fixed: [] },
   check: (h, trace, expected) => {
     const law = "front shape";
+    const failed = differs("error", law, valueAt(trace, "error"), "", "操作の途中で、画面が落ちた");
+    if (failed) return failed;
     const placed = differs("placed", law, (valueAt(trace, "placed") as Placed[]).map((s) => s.id), h.order, "置いた順に重なっていない");
     if (placed) return placed;
     for (const [i, want] of expected.steps.entries()) {
