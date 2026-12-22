@@ -25,6 +25,11 @@ updates:
     directory: /frontend
     patterns: ["*"]
     multi-ecosystem-group: app
+    ignore:
+      # @tanstack/oracles（0.0.7 時点）は peer に fast-check ^4 を求めるので、5 に上げると npm ci が通らない。
+      # oracles が fast-check 5 を受け入れたら、この ignore を外す。
+      - dependency-name: fast-check
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
