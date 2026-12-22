@@ -1,6 +1,7 @@
 /*
 この oracle は、ランチャーとクリップボード履歴の一覧の約束を受け持つ。Go の返事がいつ、どの順に届いても、↵ は打った文字の結果に、
-⌃X は選んだ行に効き、選んだ行は勝手に変わらない。受け持つコードは create-launcher.ts#createLauncher と create-panel.ts#createPanel。
+⌃X は選んだ行に効き、選んだ行は勝手に変わらない。受け持つコードは create-launcher.ts#createLauncher。
+キーと知らせは、画面（create-panel.ts）を通して送る。
 
 ```ts
 a ↵（a の結果が来る前に）              // → a の結果の先頭を実行する。前の一覧の行は実行しない
