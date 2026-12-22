@@ -98,13 +98,12 @@ export function createLauncher(options: { view: () => View | undefined; query: (
 
   // 新しい一覧で選ぶ行。同じ文字で検索し直しただけなら、いま選んでいる行のまま。
   function pick(result: Item[], keep?: string) {
-    const find = (key?: string) => result.findIndex((item) => keyOf(item) === key);
-    const kept = find(keep);
-    if (kept >= 0 || !keep || !removed.has(keep)) return Math.max(kept, 0);
+    if (!keep) return 0;
     // 消した行なら、下の、なければ上の、いちばん近い残っている行にする。
     const at = selected();
-    const near = [...items().slice(at + 1), ...items().slice(0, at).reverse()];
-    return Math.max(near.map((item) => find(keyOf(item))).find((i) => i >= 0) ?? 0, 0);
+    const near = removed.has(keep) ? [...items().slice(at + 1), ...items().slice(0, at).reverse()].map(keyOf) : [];
+    const left = result.map(keyOf);
+    return [keep, ...near].map((key) => left.indexOf(key)).find((i) => i >= 0) ?? 0;
   }
 
   // keep は、一覧を空にしたあとで、選んでおく行を戻すときに渡す。
@@ -166,9 +165,8 @@ export function createLauncher(options: { view: () => View | undefined; query: (
 
   async function remove() {
     const item = current();
-    const view = options.view();
     // ビューを替えて結果がまだなら、出ているのは前のビューの行。
-    if (!item || !view?.removable || shownFor === null) return;
+    if (!item || shownFor === null) return;
     const key = keyOf(item)!;
     if (removed.has(key)) return;
     removed.add(key);
@@ -181,7 +179,7 @@ export function createLauncher(options: { view: () => View | undefined; query: (
       removed.delete(key);
       failure = errorText(err);
     }
-    if (options.view() === view) refresh();
+    refresh();
     if (failure && mine === visit) flash(failure);
   }
 

@@ -88,6 +88,7 @@ type Call = ["Run" | "Remove", string];
 const STATES = [
   "enter before the result", "enter, then typed on", "enter, then the list changed", "enter on the shown row during a refresh", "moved during a refresh",
   "removed twice", "moved while removing", "removed row's neighbour", "removal ends in another view", "run failed", "remove failed", "old result dropped", "old preview after a change",
+  "refused after leaving", "removed again after a refusal", "reopened", "still there while removing",
 ] as const;
 
 function simulate(h: History) {
@@ -111,6 +112,7 @@ function simulate(h: History) {
   let latest: Search | null = null;
   const removing: { id: string; visit: number; view: View }[] = [];
   const gone = new Set<string>();
+  const refused = new Set<string>();
   type Asked = { id: string; content: string | null; memory: Map<string, string> };
   const asked: Asked[] = [];
   let wanted: Asked | null = null;
@@ -191,6 +193,7 @@ function simulate(h: History) {
     const id = result.at ?? (shownFor === result.typed ? before[selected] : undefined);
     rows = ok ? result.rows : [];
     let next = rows.indexOf(id!);
+    if (next === 0 && gone.has(id!)) states.add("still there while removing");
     if (next < 0 && id !== undefined && gone.has(id)) {
       const at = before.indexOf(id);
       const near = [...before.slice(at + 1), ...before.slice(0, Math.max(at, 0)).reverse()].find((r) => rows.includes(r));
@@ -227,16 +230,21 @@ function simulate(h: History) {
         const at = data.entries.findIndex((e) => e.id === answer.id);
         const ok = op.t === "removed" && at >= 0;
         if (ok) data.entries.splice(at, 1);
-        else gone.delete(answer.id);
+        else {
+          gone.delete(answer.id);
+          refused.add(answer.id);
+        }
         if (rows[selected] !== answer.id) states.add("moved while removing");
-        if (answer.view === view) find();
-        else states.add("removal ends in another view");
+        find();
+        if (answer.view !== view) states.add("removal ends in another view");
+        if (!ok && answer.visit !== visit) states.add("refused after leaving");
         if (!ok && answer.visit === visit) {
           states.add("remove failed");
           flash = FAILED;
         }
       }
     } else if (op.t === "show") {
+      if (memory.size) states.add("reopened");
       open = true;
       memory = new Map();
       start(op.view);
@@ -267,6 +275,7 @@ function simulate(h: History) {
       const id = rows[selected];
       if (gone.has(id)) states.add("removed twice");
       else {
+        if (refused.has(id)) states.add("removed again after a refusal");
         gone.add(id);
         calls.push(["Remove", id]);
         removing.push({ id, visit, view });
@@ -382,6 +391,10 @@ const LIST = [
   constructed("moved while removing", ["moved while removing"], "clipboard", 5, [key("remove"), key("down"), key("down"), reply("removed"), reply("found")]),
   constructed("switched while removing", ["removal ends in another view"], "clipboard", 4, [key("remove"), key("tab"), type("a"), reply("found", 1), key("down"), reply("removed"), reply("found")]),
   constructed("a removal refused", ["remove failed"], "clipboard", 4, [key("down"), key("remove"), reply("unremoved"), reply("found")]),
+  constructed("refused, then removed again", ["removed again after a refusal"], "clipboard", 4, [key("down"), key("remove"), reply("unremoved"), reply("found"), key("remove"), reply("removed"), reply("found")]),
+  constructed("refused after leaving", ["refused after leaving"], "clipboard", 4, [key("remove"), { t: "show", view: "clipboard" }, reply("unremoved"), reply("found")]),
+  constructed("the list arrives before the removal", ["still there while removing"], "clipboard", 4, [key("remove"), key("touch"), reply("found")]),
+  constructed("reopened", ["reopened"], "clipboard", 3, [{ t: "show", view: "clipboard" }, reply("found")]),
   constructed("a run refused", ["run failed"], "launcher", 0, [type("a"), reply("found"), key("down"), key("enter"), reply("found")]),
   constructed("an old preview", ["old preview after a change"], "clipboard", 3, [key("down"), key("touch"), reply("found"), reply("previewed", 1), reply("previewed"), key("up"), key("down")]),
   constructed("changed in another view", ["old preview after a change"], "clipboard", 3, [key("down"), key("tab"), key("touch"), key("tab"), reply("found", 1), reply("previewed")]),
