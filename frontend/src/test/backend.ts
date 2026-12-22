@@ -122,7 +122,8 @@ export function createBackend() {
           aborted.push(post);
           reject(stopped());
         });
-        resolve(backend.respond(post));
+        // resolve に返事待ちの Promise をそのまま渡すと、そのあとの reject が効かない。返事が来てから渡す。
+        Promise.resolve(backend.respond(post)).then(resolve, reject);
       });
     },
     // Call.ByName の代わり。"main.Service.Search" のような名前で呼ばれる。
