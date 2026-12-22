@@ -109,9 +109,8 @@ export function createEditor() {
   // マウスが最後にあった場所（画像の座標）。canvas から出たら null。
   let mouseAt: { x: number; y: number; zoom: number } | null = null;
   let frame = 0;
-  let openSeq = 0;
-  // Go に閉じてもらった（閉じてもらう途中の）画像の番号。
-  let closedToken = -1;
+  // これまでに出したか、閉じてもらった画像のうち、いちばん新しい番号（Go は、出すたびに番号を進める）。
+  let newest = -1;
   let busy = false;
   // 送っている最中のコピー。閉じるか次の画像が来るかして手放したら null に戻す。
   let sending: AbortController | null = null;
@@ -467,8 +466,6 @@ export function createEditor() {
   async function close() {
     const current = shot();
     if (!current) return closeUnseen();
-    openSeq++;
-    closedToken = current.token;
     // 閉じたあとでクリップボードが変わらないように、送っている最中のコピーはやめる。
     sending?.abort();
     release();
@@ -486,16 +483,17 @@ export function createEditor() {
   // 画像を受け取れていないのに、ウィンドウが出ているとき（Go は、画面の知らせがなくても少し待つと出す）。
   // Go がいま出している画像を聞いて、それを閉じてもらう。
   async function closeUnseen() {
-    const seq = openSeq;
     const current = await api.editorShot().catch(console.error);
-    // 聞いている間に画像が届いていたら、それは閉じない。
-    if (!current || seq !== openSeq || current.token === closedToken) return;
-    closedToken = current.token;
+    // 聞いている間に画像が届いていたら、それは閉じない。もう閉じたものも、もう一度は閉じない。
+    if (!current || shot() || current.token <= newest) return;
+    newest = current.token;
     api.editorClose(current.token).catch(console.error);
   }
 
   async function open(next: EditorShot) {
-    const seq = ++openSeq;
+    // 起動時に聞いた返事は遅れることがあり、同じ画像が "shot" でも届く。もう出したか閉じた画像に、戻さない。
+    if (next.token <= newest) return;
+    newest = next.token;
     // 前の画像のコピーは、送り終えるまで続けさせる。その結果（失敗の理由も）は、この画像には出さない。
     release();
     clearFlash();
@@ -505,9 +503,10 @@ export function createEditor() {
     reset();
     image.src = next.url;
     await within(image.decode(), 1500);
-    if (seq !== openSeq) return;
+    // 待つ間に閉じたか、次の画像に替わっていたら、知らせない。
+    if (shot() !== next) return;
     await painted();
-    if (seq === openSeq) api.editorReady(next.token).catch(console.error);
+    if (shot() === next) api.editorReady(next.token).catch(console.error);
   }
 
   // 注釈を焼き込んだ画像をクリップボードに入れて、閉じる。
