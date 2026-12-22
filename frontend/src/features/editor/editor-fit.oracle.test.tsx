@@ -17,6 +17,7 @@ import { flush } from "solid-js";
 import { vi } from "vitest";
 import { differs, oracleProperty, pass, violation, type Observation } from "@tanstack/oracles";
 import goConfig from "../../../../config.go?raw";
+import { css } from "../../../styled-system/css";
 import { SHOT } from "../../test/backend";
 import { openEditor } from "../../test/screen";
 import { backend } from "../../test/setup";
@@ -87,13 +88,13 @@ function simulate(h: History) {
 type Observe = (checkpoint: string, value: unknown) => void;
 let token = 700_000;
 
-// frame の width の式を計算する。使っているのは min( )・px・vw・vh と四則だけで、それ以外が来たら落とす。
-function measure(css: string, window: Size): number {
-  const js = css
+// frame の width の式を計算する。使っているのは min( )・px・vw・vh と四則だけで、それ以外は読めない（-1）。
+function measure(asked: string, window: Size): number {
+  const js = asked
     .replace(/(\d+(?:\.\d+)?(?:e[+-]?\d+)?)(px|vw|vh)/g, (_, n, unit) => `(${n}*${unit === "px" ? 1 : (unit === "vw" ? window.width : window.height) / 100})`)
     .replace(/\bcalc\b/g, "")
     .replace(/\bmin\b/g, "Math.min");
-  if (!/^(?:Math\.min|[\d.eE+\-*/(),\s])+$/.test(js)) throw new Error(`読めない大きさの式: ${css}`);
+  if (!/^(?:Math\.min|[\d.eE+\-*/(),\s])+$/.test(js)) return -1;
   return new Function(`return ${js}`)() as number;
 }
 
@@ -115,24 +116,23 @@ async function driver(h: History, observe: Observe) {
   try {
     const frame = screen.$("#frame")!;
     const widthOf = () => frame.style.getPropertyValue(ASKED);
-    // 見えているかは、隠すクラスの有無で見る（出していないときと、違うクラスになる）。
-    const classes = new Map<string, string>();
+    // CSS は効かないので、見えているかは、隠すクラスが付いているかで見る。
+    const hidden = () => css({ display: "none" }).split(" ").every((name) => frame.classList.contains(name));
     for (const [i, shot] of h.shots.entries()) {
       if (i > 0) {
         screen.shot(shotAt(i));
         flush();
       }
-      classes.set(`shot ${i + 1}`, frame.className);
       const ratio = /^([\d.]+)\s*\/\s*([\d.]+)$/.exec(frame.style.getPropertyValue("aspect-ratio"));
       const sizes = windowsOf(h, shot).map((window) => {
         const width = measure(widthOf(), window);
         return { width, height: ratio ? (width * Number(ratio[2])) / Number(ratio[1]) : 0 };
       });
-      observe(`shot ${i + 1}`, { sizes, canvas: { width: screen.canvas.width, height: screen.canvas.height } });
+      observe(`shot ${i + 1}`, { sizes, hidden: hidden(), canvas: { width: screen.canvas.width, height: screen.canvas.height } });
     }
     screen.key("Escape", { code: "Escape" });
     flush();
-    observe("closed", { width: widthOf(), ratio: frame.style.getPropertyValue("aspect-ratio"), hidden: [...classes.values()].every((name) => name !== frame.className), steady: new Set(classes.values()).size === 1 });
+    observe("closed", { width: widthOf(), ratio: frame.style.getPropertyValue("aspect-ratio"), hidden: hidden() });
   } finally {
     set.mockRestore();
     remove.mockRestore();
@@ -177,22 +177,24 @@ oracleProperty({
     const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
     for (const [i, want] of expected.shown.entries()) {
       const at = `shot ${i + 1}`;
-      const got = valueAt(trace, at) as { sizes: Size[]; canvas: Size };
+      const got = valueAt(trace, at) as { sizes: Size[]; canvas: Size; hidden: boolean };
       for (const [k, size] of want.entries()) {
         const seen = got.sizes[k];
         if (!seen || !near(seen.width, size.width) || !near(seen.height, size.height)) {
           return violation(at, `ウィンドウ ${JSON.stringify(windowsOf(h, h.shots[i])[k])} で、画像が ${JSON.stringify(size)} でなく ${JSON.stringify(seen)} で出る（比は ${ratioOf(h.shots[i])}）`, law);
         }
       }
+      if (got.hidden) return violation(at, "画像を出しているのに、枠が隠れている", law);
       const canvas = differs(at, law, got.canvas, { width: h.shots[i].width, height: h.shots[i].height }, "注釈を描く canvas が、画像のピクセル数と違う");
       if (canvas) return canvas;
     }
-    return differs("closed", law, valueAt(trace, "closed"), { width: "", ratio: "", hidden: true, steady: true }, "閉じたのに、画像の枠が残っている") ?? pass;
+    return differs("closed", law, valueAt(trace, "closed"), { width: "", ratio: "", hidden: true }, "閉じたのに、画像の枠が残っている") ?? pass;
   },
   calibrations: [
     { name: "Retina の画像が、2 倍の大きさで出る", law: "fits the window", history: { constructed: "a retina shot" }, corrupt: corrupt("shot 1", scaled(2)) },
     { name: "収まらない画像が、余白の分だけはみ出す", law: "fits the window", history: { constructed: "too large for the screen" }, corrupt: corrupt("shot 1", scaled(1.02)) },
     { name: "小さな画像を引き伸ばす", law: "fits the window", history: { constructed: "a tiny shot" }, corrupt: corrupt("shot 1", scaled(30)) },
+    { name: "画像を出しているのに、枠が隠れている", law: "fits the window", history: { constructed: "a retina shot" }, corrupt: corrupt("shot 1", () => ({ hidden: true })) },
     { name: "閉じても、枠が見えている", law: "fits the window", history: { constructed: "an unknown scale" }, corrupt: corrupt("closed", () => ({ hidden: false })) },
   ],
 });
