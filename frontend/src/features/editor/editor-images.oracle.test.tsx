@@ -270,12 +270,12 @@ const prefixed = (name: string, enters: State[], prefix: Op[]) => ({
   enters,
   build: (g: History): History => ({ ops: [...prefix, ...g.ops].slice(0, MAX_OPS) }),
 });
+// owns は、法則ごとに直接書く（gap チェックは、ここにまとめて書いた owns を読めない）。
 const COMMON = {
   resolve: (history: History) => history,
   model: simulate,
   driver,
   timeout: 300_000,
-  owns: ["src/features/editor/create-editor.ts#createEditor"],
   reached: (history: History) => new Set<string>(simulate(history).flatMap((p) => p.states)),
 };
 const historyArb: fc.Arbitrary<History> = fc.record({ ops: fc.array(fc.constantFrom(...OPS), { minLength: 1, maxLength: MAX_OPS }) });
@@ -287,6 +287,7 @@ const histories = (constructed: ReturnType<typeof prefixed>[]) => {
 oracleProperty({
   ...COMMON,
   id: "copy in flight",
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
       "コピーの返事を待つあいだに、次の画像が届いても、閉じても、もう一度コピーしようとしても、画面を閉じるか理由を出すのは、いまの画像のコピーの返事だけ。前の画像のコピーはやめずに続け、その返事は、成功でも失敗でも、いまの画像を変えない。いまの画像のコピーが返事を待つあいだは、重ねて送らず、描けない。返事の前に閉じたら、そのコピーをやめる。失敗の理由は、いちばん新しいものを、出してから 4 秒だけ出し、閉じるか次の画像が届いたら消す。",
@@ -326,6 +327,7 @@ const EMPTY = { image: false, shapes: 0, marks: 0, typing: false, reason: "", gr
 oracleProperty({
   ...COMMON,
   id: "blank before closing",
+  owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
       "どんな出来事の並びのあとに、どう閉じても（コピーの成功・esc・Go からの「閉じる」）、Go に閉じてもらうとき、画面にはもう画像も、注釈も、つまみも、打ちかけも、コピーの失敗の理由も、マウスの下の図形の案内もない。しかも、空になった画面が、少なくとも1フレームは描かれている（次に開いた瞬間に、前の画像が見えない）。",
