@@ -89,7 +89,7 @@ type Shown = { row: number; rows: string[]; note: string; hints: string };
 type Expected = { calls: Asked[]; shown: Shown[] };
 const STATES = [
   "moved before the answer", "warning arrives after moving", "enter before the next warning", "confirmed", "next recording gets an old answer",
-  "failed after moving", "reset before the answer", "stepped twice", "recorded", "recording refused",
+  "failed after moving", "reset before the answer", "stepped twice", "recorded", "recording refused", "warning put away", "failed past a warning",
 ] as const;
 
 function simulate(h: History): Expected & { states: string[] } {
@@ -148,6 +148,7 @@ function simulate(h: History): Expected & { states: string[] } {
         notice = ok ? "" : REFUSED;
       } else if (take) states.add("next recording gets an old answer");
     } else if (!ok) {
+      if (warning) states.add("failed past a warning");
       warning = intent.t === "reset" && !ROWS[at].choices ? warning : null;
       notice = REFUSED;
     } else if (!sure && ROWS[at].choices && value < values[at]) {
@@ -187,7 +188,10 @@ function simulate(h: History): Expected & { states: string[] } {
     } else if (key === "backspace") {
       if (asked) states.add("reset before the answer");
       waiting.push({ t: "reset", row });
-    } else if (key === "escape") warning = null;
+    } else if (key === "escape") {
+      if (warning) states.add("warning put away");
+      warning = null;
+    }
     // 記録していないときの ⌘V は、何にも使わない。
   };
   const look = (): Shown => {
@@ -309,6 +313,8 @@ const LIST = [
   constructed("a second recording, refused", ["next recording gets an old answer"], { start: 1, count: 1, days: 1 }, ["enter", "chord", "escape", "enter", "fail"]),
   constructed("a reset, then the next row", ["reset before the answer"], { start: 2, count: 0, days: 0 }, ["right", "backspace", "up", "answer", "answer"]),
   constructed("a failure after moving", ["failed after moving"], { start: 2, count: 0, days: 0 }, ["right", "up", "fail"]),
+  constructed("a warning put away", ["warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "escape", "enter"]),
+  constructed("a failure past a warning", ["failed past a warning"], { start: 2, count: 2, days: 1 }, ["left", "answer", "left", "fail"]),
   constructed("recorded after a refusal", ["recording refused", "recorded"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "fail", "chord", "answer"]),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
