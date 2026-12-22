@@ -254,10 +254,10 @@ export function createEditor() {
     beginEditing({ x: point.x, y, zoom: point.zoom, color: color(), size: fontPx() / point.zoom, index: null }, "");
   }
 
-  // 置いたテキストを、入力欄に戻して打ち直す。
+  // 置いたテキストを、入力欄に戻して打ち直す。ほかの図形なら、何もしない。
   function editText(index: number, zoom: number) {
     const label = shapes()[index];
-    if (label?.kind !== "text") return;
+    if (label.kind !== "text") return;
     hoverOn(null);
     setSelected(null);
     beginEditing({ x: label.x, y: label.y, zoom, color: label.color, size: label.size, index }, label.text);
@@ -336,7 +336,7 @@ export function createEditor() {
 
   function restyle(apply: (shape: Shape) => Shape) {
     const index = selected();
-    const shape = index === null || editing() ? null : shapes()[index];
+    const shape = index === null ? null : shapes()[index];
     if (!shape) return;
     replace(index!, apply(shape));
   }
@@ -449,7 +449,7 @@ export function createEditor() {
     if (!shot() || busy || editing()) return;
     const point = toImage(event);
     const grab = grabAt(point);
-    if (grab && shapes()[grab.index].kind === "text") editText(grab.index, point.zoom);
+    if (grab) editText(grab.index, point.zoom);
   }
 
   // 描いている途中・動かしている途中のものをやめて、元に戻す。

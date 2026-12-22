@@ -42,7 +42,7 @@ const PLACES = {
   nothing: { at: [450, 560], over: [] },
 } satisfies Record<string, { at: [number, number]; over: Id[] }>;
 type Place = keyof typeof PLACES;
-// point: マウスを置くだけ。move: 動かして、取り消す。recolor: 選んで色を替える。delete: 選んで消す（back なら取り消す）。retype: ダブルクリックして打ち直す。
+// point: マウスを置くだけ。move: 動かして、取り消す。recolor: 選んで色を替える。delete: 選んで消す（back なら取り消す）。retype: ダブルクリックして打ち直す（back なら、コピーを送っている最中に。何も起きず、送れずに戻ってくる）。
 const ACTIONS = ["point", "move", "recolor", "delete", "retype"] as const;
 type Op = { act: (typeof ACTIONS)[number]; place: Place; color: number; back: boolean };
 type History = { order: Id[]; ops: Op[] };
@@ -67,8 +67,8 @@ const retyped = (step: number) => `なおし${step}`;
 // 置いた図形。by は、はじめの場所からのずれ。並びは、奥から手前。
 type Placed = { id: Id; color: string; by: [number, number]; text?: string };
 // front は、そこでつかめる図形。marks は、つまみの丸の場所。
-type Step = { grabbable: boolean; retypable: boolean; marks: string[]; picked: boolean; typing: string | null; during: Placed[]; after: Placed[] };
-const STATES = ["front of several", "behind is left alone", "front deleted, next one reached", "deleted and restored", "only the text retypes", "corner under a line", "nothing there"] as const;
+type Step = { grabbable: boolean; retypable: boolean; marks: string[]; picked: boolean; typing: string | null; left: boolean; during: Placed[]; after: Placed[] };
+const STATES = ["front of several", "behind is left alone", "front deleted, next one reached", "deleted and restored", "only the text retypes", "corner under a line", "nothing there", "nothing to retype", "retyped while copying"] as const;
 // 囲いは四隅、矢印は両端につまみがある。文字にはない。
 const MARKS: Record<Id, string[]> = {
   box: ["300,150", "300,450", "600,150", "600,450"],
@@ -91,7 +91,12 @@ function simulate(h: History) {
     if (here.length > 1 && front !== board.at(-1)) states.add("behind is left alone");
     if (deleted && here.length > 0 && op.place === "all of them") states.add("front deleted, next one reached");
     if (op.place === "corner" && here.length > 1 && front!.id === "wide box") states.add("corner under a line");
-    const step = { grabbable: !!front, retypable: front?.id === "text", marks: front ? MARKS[front.id] : [], picked: false, typing: null, during: board, after: board };
+    const step = { grabbable: !!front, retypable: front?.id === "text", marks: front ? MARKS[front.id] : [], picked: false, typing: null, left: false, during: board, after: board };
+    if (!front && op.act === "retype") states.add("nothing to retype");
+    if (op.act === "retype" && op.back) {
+      if (front?.id === "text") states.add("retyped while copying");
+      return step;
+    }
     if (!front) return step;
     if (movable(op)) return { ...step, picked: true, during: swap({ ...front, by: MOVE }) };
     if (op.act === "recolor") {
@@ -129,6 +134,7 @@ let token = 600_000;
 async function driver(h: History, observe: Observe) {
   vi.useFakeTimers();
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
+  const { respond } = backend;
   const screen = await openEditor(backend, shot);
   try {
     const tool = (id: string) => {
@@ -191,6 +197,7 @@ async function driver(h: History, observe: Observe) {
         marks: screen.marks().map((m) => `${Math.round(m.x)},${Math.round(m.y)}`).sort(),
         picked: false,
         typing: null,
+        left: false,
         during: [],
         after: [],
       };
@@ -199,10 +206,17 @@ async function driver(h: History, observe: Observe) {
         screen.release(...at);
         flush();
       };
-      // 何もない所では、触らない（新しい図形を引いてしまう）。
+      const copying = op.act === "retype" && op.back;
+      let fail = () => {};
+      if (copying) {
+        backend.respond = () => new Promise<Response>((resolve) => (fail = () => resolve(new Response("だめ", { status: 500 }))));
+        screen.key("Enter", { code: "Enter" });
+        await frame();
+      }
+      // 何もない所では、押さない（押してすぐ離しただけでは、何も置かれない）。
       if (grabbable && movable(op)) drag(at, [at[0] + MOVE[0], at[1] + MOVE[1]]);
       else if (grabbable && (op.act === "recolor" || op.act === "delete")) click();
-      else if (grabbable && op.act === "retype") {
+      else if (op.act === "retype") {
         // 本物のダブルクリックは、2 回押してから届く。
         click();
         click();
@@ -217,6 +231,13 @@ async function driver(h: History, observe: Observe) {
       if (seen.typing !== null) {
         screen.write(retyped(i));
         key("Enter", "Enter");
+        seen.left = picked();
+      }
+      if (copying) {
+        fail();
+        // 送れなかった理由が出て、消えるまで待つ。
+        await vi.advanceTimersByTimeAsync(20_000);
+        flush();
       }
       if (seen.picked && (movable(op) || (op.act === "delete" && op.back))) undo();
       if (picked()) key("Escape", "Escape");
@@ -224,6 +245,7 @@ async function driver(h: History, observe: Observe) {
       observe(`step ${i + 1}`, seen);
     }
   } finally {
+    backend.respond = respond;
     screen.dispose();
     vi.useRealTimers();
   }
@@ -246,7 +268,8 @@ const LIST = [
   constructed("retyping under others", ["only the text retypes"], ["arrow", "box", "text"], [op("retype"), op("retype", "text only"), op("retype", "arrow only")]),
   constructed("restored", ["behind is left alone"], ["box", "wide box", "arrow"], [op("delete", "both boxes", { back: true }), op("point", "both boxes"), op("recolor", "both boxes")]),
   constructed("a corner under a line", ["corner under a line"], ["box", "wide box"], [op("point", "corner"), op("recolor", "corner")]),
-  constructed("nothing there", ["nothing there"], ["text", "arrow"], [op("delete", "nothing"), op("recolor", "both boxes")]),
+  constructed("nothing there", ["nothing there", "nothing to retype"], ["text", "arrow"], [op("delete", "nothing"), op("retype", "nothing"), op("recolor", "both boxes")]),
+  constructed("while copying", ["retyped while copying"], ["box", "text"], [op("retype", "all of them", { back: true }), op("retype")]),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
 
@@ -260,7 +283,7 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "図形が重なっている所では、つまみと案内を出すのも、動かすのも、選んで色を替えるのも、消すのも、ダブルクリックで打ち直すのも、いちばん手前（いちばんあとに置いた）の図形だけ。奥の図形は、つまみの真上でも変わらない。打ち直せるのは、手前が文字のときだけ。何をしても、取り消しても、残った図形の重なりの順は変わらない。手前の図形を消せば、次に手前の図形に効く。",
+      "図形が重なっている所では、つまみと案内を出すのも、動かすのも、選んで色を替えるのも、消すのも、ダブルクリックで打ち直すのも、いちばん手前（いちばんあとに置いた）の図形だけ。奥の図形は、つまみの真上でも変わらない。打ち直せるのは、手前が文字のときだけで、コピーを送っている最中や、何もない所では、ダブルクリックしても何も起きない。打ち直したあとは、選ばれていない。何をしても、取り消しても、残った図形の重なりの順は変わらない。手前の図形を消せば、次に手前の図形に効く。",
     authority:
       "editor.test.tsx「重なっている所では、あとから描いたほうをつかむ。描いた順（重なりの上下）は変えない」「⌫ と Delete で、選んだ図形を消す。取り消せば、元の重なりの順で戻る」「ほかの図形の上のダブルクリックや、送っている最中のダブルクリックでは、打ち直さない」; create-editor.ts の grabAt の説明「重なっていれば、手前のもの。図形ごとに、つまみを先に見る」と replace の説明「重なりの上下は変えない」",
     limits: "等倍の画像だけ。重ねるのは決まった 4 つの図形で、触るのは決まった 8 か所。どこまで近ければ図形の上かは問わない。囲いの中は「上」に数えない。",
@@ -280,6 +303,7 @@ oracleProperty({
     { name: "奥の図形が動く", law: "front shape", history: { constructed: "a corner under a line" }, corrupt: corrupt("step 2", (v) => ({ after: v.after.map((s: Placed, i: number) => ({ ...s, color: COLORS[i === 0 ? 3 : 0] })) })) },
     { name: "色を替えた図形が、いちばん手前に出る", law: "front shape", history: { constructed: "an arrow over a box" }, corrupt: corrupt("step 4", (v) => ({ after: [...v.after.filter((s: Placed) => s.id !== "arrow"), ...v.after.filter((s: Placed) => s.id === "arrow")] })) },
     { name: "手前が囲いなのに、奥の文字を打ち直す", law: "front shape", history: { constructed: "one by one" }, corrupt: corrupt("step 1", () => ({ typing: FIRST_TEXT })) },
+    { name: "送っている最中に、打ち直せる", law: "front shape", history: { constructed: "while copying" }, corrupt: corrupt("step 1", () => ({ typing: FIRST_TEXT })) },
     { name: "取り消しても、消した図形がいちばん手前に戻る", law: "front shape", history: { constructed: "restored" }, corrupt: corrupt("step 1", (v) => ({ after: [v.after[0], v.after[2], v.after[1]] })) },
   ],
 });
