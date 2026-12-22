@@ -163,7 +163,8 @@ internal/hotkeys/    グローバルショートカット
 internal/settings/   設定ファイル
 internal/native/     macOS の API 呼び出し（Objective-C。ここだけ cgo）
 frontend/            画面（Solid + Panda CSS + Vite。ビルドして Go に埋め込む）
-build.sh             .app を作る（RELEASE=1 でリリース用の zip も作る）
+build.sh             画面とバイナリをビルドして、package.sh を呼ぶ
+package.sh           バイナリを .app にして署名する（RELEASE=1 でリリース用の zip も作る）
 .github/             CI、リリース、Dependabot
 ```
 
@@ -175,6 +176,11 @@ build.sh             .app を作る（RELEASE=1 でリリース用の zip も作
 - Go と npm の依存は1つの PR にまとまります（Go 側の Wails と画面の `@wailsio/runtime` は同じ版でないと動かないため）。
 - **Wails が上がった PR だけは自動でマージしません。** `assets/update-window.html` と、Wails の `pkg/updater/assets/window.html` を見比べてからマージします。
 - `mise.toml` の Go と Node は手で上げます（`mise latest go` で確かめて書き換える）。
+- CI が使う mise も手で上げます。`check.yml` と `release.yml` の `version` と `sha256` を、同じ値に書き換えます。`sha256` は次で出ます（先頭の `sha256:` は除く）。check が通れば、値は合っています。
+
+  ```sh
+  gh api repos/jdx/mise/releases/tags/v2026.12.12 --jq '.assets[] | select(.name | endswith("-macos-arm64")) | .digest'
+  ```
 
 ## リリース
 
@@ -189,6 +195,19 @@ build.sh             .app を作る（RELEASE=1 でリリース用の zip も作
 - バージョンは日付です（`年.月日.その日の何本目`。12 月 13 日の 2 本目なら `2026.1213.1`）。日付は、tagpr がリリースの PR を作り直した日（UTC）で、マージした日ではありません。`tagpr:minor` などのラベルは効きません。
 - バージョンのどの桁も 0 で始めてはいけません（`2026.01.0` など）。Wails の自動アップデートは SemVer として比べるので、そうした版からも、そうした版へも更新されなくなります。`version_test.go` が check で止めます。
 - 途中で失敗したら、Actions の「release」の「Run workflow」でタグを指定すると、ビルドと公開だけやり直せます。
+
+### ビルドと署名の分け方
+
+ビルドでは npm や Go の依存、mise など、外から取ってきたコードが動きます。それが署名鍵やリリースの書き込みトークンに届かないように、`release.yml` はジョブを分けています。
+
+| ジョブ | すること | 持っているもの |
+| --- | --- | --- |
+| `target` | タグが `main` のコミットを指しているか確かめ、使うコミットを決める | 読み取りだけ |
+| `build` | `BUILD_ONLY=1 ./build.sh` でバイナリだけを作る | 読み取りだけ |
+| `release` | バイナリを受け取り、`package.sh` で `.app` にして署名し、公開する | 署名鍵、書き込みトークン |
+
+- `release` のジョブと `package.sh` には、依存や mise を使う処理を足さないでください。
+- 防げるのは、鍵の持ち出しと、別のものへの署名です。依存が乗っ取られると、アプリの中身（バイナリ）は変えられます。
 
 ### 使っている secrets
 

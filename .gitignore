@@ -1,4 +1,6 @@
 build/MiniLauncher.app/
+# BUILD_ONLY=1 ./build.sh の出力
+/build/minilauncher
 # go build . の出力
 /minilauncher
 
