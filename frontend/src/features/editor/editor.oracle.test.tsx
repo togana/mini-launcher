@@ -46,6 +46,8 @@
   変えるカーソルは、マウスの下にある図形やつまみのことだけを言う。マウスを動かさずに図形が消えたり替わったりしても、もうない
   もののことは言わない（editor.test.tsx「つかめる図形の上にマウスを置くと…外れると消える」「…次の画像が届いたり、閉じたり
   したら、案内とカーソルを戻す」）。チェックは、案内とカーソルを読んでから、マウスを外へ出して同じ場所へ戻し、読み直したものと比べる。
+- マウスを置いた所: どんな操作の並びのあとでも、つまみ・線・文字の上にマウスを置けば、必ずその案内・カーソル・つまみが出て、
+  囲いの中・何もない所・画像の外では出ない（editor.test.tsx「つかめる図形の上にマウスを置くと…外れると消える」）。
 - 閉じ方とコピー: どんな操作の並びでも、途中で閉じず、何も送らない。並びのあとの ↵・⌘C（メニューのコピーとしても）・帯の
   コピーのボタンは、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じ、esc は送らずに1回だけ閉じる。
   押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のもの（引いている・動かしている・形を変えている途中のもの、
@@ -196,9 +198,49 @@ const endingDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { en
 // 本物のマウスと同じく動かし（mouseDriver と同じ）、観測の前に描き直しのフレームを待つ
 // （マウスの下が変わったときのつまみは、次のフレームで描き直される）。
 const settledDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { mouse: true, settle: true });
+// 並びのあとに、マウスを注釈の上や何もない所へ順に置いて、案内・カーソル・つまみを読む。
+const hoverDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { tour: true });
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
-async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false, settle = false }: { mouse?: boolean; ending?: boolean; settle?: boolean }) {
+// マウスを置く場所（画像の px）と、そこにあるもの。
+type Spot = { name: string; on: "end" | "corner" | "line" | "text" | "nothing"; at: [number, number]; shape?: Shape };
+const LEFT: Spot = { name: "画像の外", on: "nothing", at: [0, 0] };
+// 並びのあとの注釈ごとに、つまみ・線・文字の上と、囲いの中。最後に何もない所と、もう一度注釈の上（そこから画像の外へ出る）。
+// slip は、画面で 5px のずれ。
+function spotsOf(plan: Plan): Spot[] {
+  const shapes = (simulate(plan.history).at(-1)?.shapes ?? []) as Shape[];
+  const slip = 5 / plan.zoom;
+  const spots = shapes.flatMap((shape): Spot[] => {
+    if (shape.kind === "arrow") {
+      const [mx, my] = [(shape.x1 + shape.x2) / 2, (shape.y1 + shape.y2) / 2];
+      const long = Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1);
+      return [
+        { name: "矢印の根元", on: "end", at: [shape.x1, shape.y1], shape },
+        { name: "矢印の軸", on: "line", at: [mx, my], shape },
+        { name: "矢印の先から 5px", on: "end", at: [shape.x2, shape.y2 + slip], shape },
+        { name: "矢印の軸から 5px", on: "line", at: [mx - ((shape.y2 - shape.y1) / long) * slip, my + ((shape.x2 - shape.x1) / long) * slip], shape },
+      ];
+    }
+    if (shape.kind === "rect") {
+      const [right, bottom] = [shape.x + shape.w, shape.y + shape.h];
+      const [mx, my] = [shape.x + shape.w / 2, shape.y + shape.h / 2];
+      return [
+        { name: "囲いの左上の角", on: "corner", at: [shape.x, shape.y], shape },
+        { name: "囲いの左の線", on: "line", at: [shape.x, my], shape },
+        { name: "囲いの右上の角から 5px", on: "corner", at: [right, shape.y + slip], shape },
+        // 小さい囲いでは、真ん中も線に近い。
+        ...(Math.min(shape.w, shape.h) * plan.zoom >= 50 ? [{ name: "囲いの中", on: "nothing", at: [mx, my] } as Spot] : []),
+        { name: "囲いの右下の角", on: "corner", at: [right, bottom], shape },
+        { name: "囲いの下の線から 5px", on: "line", at: [mx, bottom - slip], shape },
+      ];
+    }
+    return [{ name: "テキスト", on: "text", at: [shape.x + 2, shape.y + 2] }];
+  });
+  // マスの角には、どの注釈も来ない（注釈はマスの内側 40px から描く。端の囲いは左の辺だけが端にある）。
+  return [...spots, { name: "何もない所", on: "nothing", at: [200, 200] }, ...spots.slice(0, 1)];
+}
+
+async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false, settle = false, tour = false }: { mouse?: boolean; ending?: boolean; settle?: boolean; tour?: boolean }) {
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
   let current = shot;
   const errors: string[] = [];
@@ -296,6 +338,17 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
       onlySent: ready.every((t) => t >= 0 && t <= latest),
       inOrder: ready.every((t, j) => j === 0 || t > ready[j - 1]),
     });
+    if (tour) {
+      const spots = spotsOf(plan);
+      for (const [j, spot] of [...spots, LEFT].entries()) {
+        if (spot === LEFT) screen.leave();
+        else screen.moveTo(spot.at[0] * plan.zoom, spot.at[1] * plan.zoom);
+        flush();
+        await nextFrame();
+        flush();
+        observe(`spot ${j + 1}`, { ...pointing(screen), marks: round(screen.marks()) });
+      }
+    }
     const end: End = (ending && plan.history.end) || "enter";
     if (end === "failed copy") {
       // Go がコピーできなかった理由を返す。理由が帯に出るまで待つ。
@@ -1273,6 +1326,93 @@ oracleProperty({
       law: "marks",
       history: { constructed: "a selected rectangle" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "copy" ? { ...o, value: { ...(o.value as object), marks: [{ kind: "knob", x: 1, y: 1, r: 4.5 }] } } : o)),
+    },
+  ],
+});
+
+// マウスの下の法則のモデル: 並びのあとの注釈と道具と、マウスを置く場所の一覧。
+const hoverModel = (plan: Plan): { spots: Spot[]; tool: string; zoom: number } => ({
+  spots: spotsOf(plan),
+  tool: simulate(plan.history).at(-1)?.picked?.tool ?? FIRST_PICKED.tool,
+  zoom: plan.zoom,
+});
+const SPOT_HINTS: Record<Spot["on"], string[]> = {
+  end: ["ドラッグ端を動かす"],
+  corner: ["ドラッグ大きさを変える"],
+  line: ["ドラッグ動かす"],
+  text: ["ドラッグ動かす", "ダブルクリック打ち直す"],
+  nothing: [],
+};
+function checkHover(trace: ReadonlyArray<Observation>, expected: ReturnType<typeof hoverModel>): Verdict {
+  const { spots, tool, zoom } = expected;
+  for (const [j, spot] of [...spots, LEFT].entries()) {
+    const at = `spot ${j + 1}`;
+    const seen = valueAt(trace, at) as (Pointing & { marks: Mark[] }) | undefined;
+    if (!seen) return violation(at, "マウスを置いた観測がない", "hover");
+    const hints = GRAB_HINTS.filter((h) => seen.hints.includes(h));
+    const picked = seen.hints.includes("選ぶのをやめる");
+    // 選んでいる間は、「動かす」の案内を出さない（editor.test.tsx:25）。
+    const want = SPOT_HINTS[spot.on].filter((h) => !picked || h !== "ドラッグ動かす");
+    if (hints.join() !== want.join()) return violation(at, `${spot.name}にマウスがあるのに、案内が「${hints.join("・")}」（「${want.join("・")}」であるべき）`, "hover");
+    const cursors =
+      spot.on === "nothing" ? [tool === "text" ? "text" : "crosshair"]
+      : spot.on === "end" ? ["grab"]
+      : spot.on === "corner" ? cornerCursors([spot.shape!], spot.at)
+      : ["move"];
+    if (!cursors.includes(seen.cursor)) return violation(at, `${spot.name}にマウスがあるのに、カーソルが ${seen.cursor}（${cursors.join(" か ")} であるべき）`, "hover");
+    // 選んでいる間のつまみは、選んだ図形のもの（法則 marks）。
+    if (!picked && !sameMarks(seen.marks, spot.shape ? knobsOf(spot.shape, zoom) : [])) return violation(at, `${spot.name}にマウスがあるのに、つまみが ${JSON.stringify(seen.marks)}`, "hover");
+  }
+  return pass;
+}
+const respot = (j: number, change: Partial<Pointing & { marks: Mark[] }>) => (trace: ReadonlyArray<Observation>) =>
+  trace.map((o) => (o.checkpoint === `spot ${j}` ? { ...o, value: { ...(o.value as Pointing), ...change } } : o));
+const rehint = (j: number, hint: string) => (trace: ReadonlyArray<Observation>) =>
+  trace.map((o) => {
+    if (o.checkpoint !== `spot ${j}`) return o;
+    const v = o.value as Pointing;
+    return { ...o, value: { ...v, hints: v.hints.split(hint).join("") } };
+  });
+
+oracleProperty({
+  id: "hover",
+  resolve,
+  driver: hoverDriver,
+  timeout: 300_000,
+  model: hoverModel,
+  owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
+  law: {
+    statement:
+      "どんな操作の並びのあとでも、マウスを置いた所にあるものが、必ず案内・カーソル・つまみに出る。矢印の端と囲いの角（画面で 5px ずれていても）では、形を変える案内とカーソル。矢印の軸と囲いの枠の上（画面で 5px ずれていても）とテキストの上では、動かす案内とカーソルで、テキストには打ち直す案内も出る。つまみは、そのとき下にある矢印か囲いにだけ出る。囲いの中・何もない所・画像の外では、どれも出ず、カーソルは道具の形になる。",
+    authority:
+      "editor.test.tsx「つかめる図形の上にマウスを置くと、動かせることを案内とカーソルで示す。外れると消える」（囲いの中はつかめない、テキストの道具でも動かすカーソルになる、も含む）「囲いの角をつかむと…カーソルは角の向きに合わせる」; shapes.ts の hits の説明「囲いは枠の線だけをつかめる」; create-editor.ts の hoverOn の説明「つまみは、マウスの下の図形にだけ出す」; 画面で 5px ずれてもつかめるとするのは、委ねられた判断",
+    limits:
+      "どこまで離れたらつかめなくなるか（5px より先と、囲いの線の近くの内側）は問わない。モデルの図形は重ならないので、重なったときにどれが手前かは問わない。図形を選んでいる間は「動かす」の案内を求めず、つまみも問わない。マウスを動かさずに図形のほうが変わったときは、法則 pointer が受け持つ。並びがすべて終わったあとにだけ、マウスを置いて回る。",
+  },
+  histories: generated(["draw", "add text", "reshape", "undo"], [
+    { name: "a rectangle and an arrow", enters: ["draw"], prefix: [RECT, S("draw", 0, 0, 3, 7)] },
+    { name: "a text", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
+    { name: "an undone rectangle", enters: ["undo"], prefix: [RECT, RECT, S("undo")] },
+    { name: "a reshaped corner", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1)] },
+  ], [
+    { name: "only a rectangle", history: { zoom: 1, steps: [RECT] } },
+    { name: "only an arrow", history: { zoom: 1, steps: [S("draw", 0, 0, 3, 7)] } },
+    { name: "only a text", history: { zoom: 1, steps: [S("textAdd", 0, AB)] } },
+    { name: "one of each at half zoom", history: { zoom: 0.5, steps: [RECT, S("draw", 0, 0, 3, 7), S("textAdd", 0, AB)] } },
+  ]),
+  reached: reachedOf,
+  check: (_, trace, expected) => checkHover(trace, expected),
+  calibrations: [
+    { name: "囲いの角にマウスがあるのに、案内が出ない", law: "hover", history: { fixed: "only a rectangle" }, corrupt: rehint(1, "ドラッグ大きさを変える") },
+    { name: "矢印の端にマウスがあるのに、カーソルが十字のまま", law: "hover", history: { fixed: "only an arrow" }, corrupt: respot(1, { cursor: "crosshair" }) },
+    { name: "テキストにマウスがあるのに、打ち直す案内が出ない", law: "hover", history: { fixed: "only a text" }, corrupt: rehint(1, "ダブルクリック打ち直す") },
+    { name: "囲いの角にマウスがあるのに、つまみが出ない", law: "hover", history: { fixed: "only a rectangle" }, corrupt: respot(1, { marks: [] }) },
+    {
+      name: "画像の外へ出ても、カーソルが動かす形のまま", law: "hover", history: { fixed: "only a rectangle" },
+      corrupt: (trace) => {
+        const last = trace.filter((o) => o.checkpoint.startsWith("spot ")).length;
+        return respot(last, { cursor: "move" })(trace);
+      },
     },
   ],
 });
