@@ -11,6 +11,8 @@ const NOTE_SHORTCUT =
   "使うときは、先にシステム設定でそちらのショートカットをオフにしてください。";
 const NOTE_RECORDING = "割り当てたいキーを押してください。⌘ ⌃ ⌥ のいずれかと、英数字・Space・F1〜F20 を組み合わせます。";
 
+// 記録の1回ぶん。取り消して同じ行で記録し直したら、別のものになる。
+type Take = { id: string };
 type Pending = { id: string; value: number; warning: string };
 
 // 行の中で押された場所。値の前後のボタン、「消して変更」のボタン、それ以外。
@@ -21,12 +23,16 @@ export type SettingsController = ReturnType<typeof createSettings>;
 export function createSettings(views: () => View[]) {
   const [view, setView] = createSignal<SettingsView | null>(null);
   const [selected, setSelected] = createSignal(0);
-  const [recording, setRecording] = createSignal<string | null>(null);
+  const [take, setTake] = createSignal<Take | null>(null);
   const [held, setHeld] = createSignal<string[]>([]);
   const [pending, setPending] = createSignal<Pending | null>(null);
   const [notice, setNotice] = createSignal("");
 
+  const recording = () => take()?.id ?? null;
+
   let session = 0;
+  // Go への頼みは、前の返事を待って1つずつ送る。待つ間に行や警告が変わることがあるので、
+  // 何への操作かは、押したとき（enqueue の前）に決めておく。
   let queue: Promise<void> = Promise.resolve();
   const pointer = createPointer();
 
@@ -81,7 +87,7 @@ export function createSettings(views: () => View[]) {
     session++;
     setView(null);
     setSelected(0);
-    setRecording(null);
+    setTake(null);
     setPending(null);
     setHeld([]);
     setNotice("");
@@ -113,7 +119,7 @@ export function createSettings(views: () => View[]) {
   }
 
   function startRecording(row: Row) {
-    setRecording(row.id);
+    setTake({ id: row.id });
     setHeld([]);
     setPending(null);
     setNotice("");
@@ -122,7 +128,7 @@ export function createSettings(views: () => View[]) {
   }
 
   function stopRecording() {
-    setRecording(null);
+    setTake(null);
     setHeld([]);
     setNotice("");
     flush();
@@ -145,19 +151,19 @@ export function createSettings(views: () => View[]) {
     }
     if (INPUT_SOURCE_CODES.has(event.code)) return;
     const accelerator = [...mods.names, keyName(event) ?? (event.code || event.key)].join("+");
-    const id = recording();
+    const mine = take()!;
     enqueue(async () => {
-      if (recording() !== id) return;
+      if (take() !== mine) return;
       try {
-        await api.setShortcut(id!, accelerator);
+        await api.setShortcut(mine.id, accelerator);
       } catch (err) {
-        if (recording() !== id) return;
+        if (take() !== mine) return;
         setNotice(errorText(err));
         setHeld([]);
         flush();
         return;
       }
-      if (recording() === id) stopRecording();
+      if (take() === mine) stopRecording();
     });
   }
 
@@ -175,7 +181,7 @@ export function createSettings(views: () => View[]) {
       if (result.applied) {
         setPending(null);
         await reload();
-      } else {
+      } else if (current()?.id === row.id) {
         setPending({ id: row.id, value, warning: result.warning });
         flush();
       }
@@ -187,9 +193,13 @@ export function createSettings(views: () => View[]) {
     }
   }
 
+  // 押したときの行の、いまの値。
+  const latest = (id?: string) => rows().find((row) => row.id === id);
+
   function step(direction: number) {
+    const id = current()?.id;
     enqueue(async () => {
-      const row = current();
+      const row = latest(id);
       if (row?.kind !== "choice") return;
       const p = pending();
       const from = p?.id === row.id ? p.value : row.value;
@@ -199,17 +209,20 @@ export function createSettings(views: () => View[]) {
   }
 
   function confirmPending() {
+    const shown = pending();
     enqueue(async () => {
-      const p = pending();
-      const row = p && rows().find((r) => r.id === p.id);
-      if (row?.kind === "choice") await setChoice(row, p!.value, true);
+      // 押したときに見えていた警告でなければ、確かめたことにしない。
+      if (!shown || pending() !== shown) return;
+      const row = latest(shown.id);
+      if (row?.kind === "choice") await setChoice(row, shown.value, true);
     });
   }
 
   function resetSelected() {
+    const id = current()?.id;
     enqueue(async () => {
       const mine = session;
-      const row = current();
+      const row = latest(id);
       if (!row || row.isDefault) return;
       if (row.kind === "choice") {
         await setChoice(row, row.default, false);
