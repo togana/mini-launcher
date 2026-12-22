@@ -1,5 +1,14 @@
 # Changelog
 
+## [v2026.1222.0](https://github.com/togana/mini-launcher/compare/v2026.1219.0...v2026.1222.0) - 2026-12-22
+
+- test: 注釈画面の oracle に、修飾キーつきのキーは何もせず、効くキーはふつうの働きを止める法則を足す by @togana in https://github.com/togana/mini-launcher/pull/35
+- test: 注釈画面の oracle に、画像を受け取れていない画面では esc と「閉じる」だけが効く法則を足す by @togana in https://github.com/togana/mini-launcher/pull/37
+- test: 注釈画面の oracle に、選んだ図形を消す履歴とテキストを動かす履歴を足す by @togana in https://github.com/togana/mini-launcher/pull/38
+- ci: bump jdx/mise-action from 5.6.0 to 5.6.2 in the actions group by @dependabot[bot] in https://github.com/togana/mini-launcher/pull/39
+- test: 注釈画面の oracle に、キャンバスの印の法則を足す by @togana in https://github.com/togana/mini-launcher/pull/41
+- ci: @tanstack/oracles が fast-check 4 しか受け付けないので、Dependabot で fast-check のメジャー更新を上げない by @togana in https://github.com/togana/mini-launcher/pull/42
+
 ## [v2026.1219.0](https://github.com/togana/mini-launcher/compare/v2026.1218.0...v2026.1219.0) - 2026-12-19
 
 - fix: main の先頭が公開済みのリリースなら tagpr を動かさない by @togana in https://github.com/togana/mini-launcher/pull/33
