@@ -22,9 +22,17 @@ export function createLauncher(options: { view: () => View | undefined; query: (
   let searchSeq = 0;
   let previewSeq = 0;
   let flashTimer = 0;
-  let searched: Promise<void> = Promise.resolve();
+  // 最後に検索を頼んだ文字と、出ている一覧がどの文字の結果か。ビューを替えたり開き直したりしたら、どちらも null。
+  let asked: string | null = null;
+  let shownFor: string | null = null;
+  // 結果が届くのを待っている ↵。待つ間に文字かビューが替わるか、閉じるか、開き直したら、やめる。
+  let entered: ((item?: Item) => void) | null = null;
+  // 開くか、ビューを替えるか、閉じるたびに進む。
+  let visit = 0;
+  // ⌃X を押した行。消せなかったら外す。
+  const removed = new Set<string | undefined>();
   let previewBody: HTMLElement | undefined;
-  const previews = new Map<string, PreviewContent>();
+  let previews = new Map<string, PreviewContent>();
   const pointer = createPointer();
 
   const current = () => items()[selected()];
@@ -40,10 +48,15 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     flashTimer = window.setTimeout(() => setFlashText(""), 3000);
   }
 
+  // 利用者が行を選んだ。
   function select(index: number, scroll = true) {
+    clearFlash();
+    show(index, scroll);
+  }
+
+  function show(index: number, scroll = true) {
     const next = Math.max(0, Math.min(index, items().length - 1));
     setSelected(next);
-    clearFlash();
     flush();
     if (scroll) document.getElementById(rowId(next))?.scrollIntoView({ block: "nearest" });
     preview(items()[next]);
@@ -56,7 +69,9 @@ export function createLauncher(options: { view: () => View | undefined; query: (
       return;
     }
     const key = keyOf(item)!;
-    const cached = previews.get(key);
+    // 待つ間に忘れることになったら、届いた中身は、新しいほうには覚えない。
+    const memory = previews;
+    const cached = memory.get(key);
     if (cached) {
       showPreview(cached, item);
       return;
@@ -64,11 +79,15 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     showPreview(item.thumb ? {} : { text: item.title }, item);
     api.preview(item.plugin, item.id).then(
       (content) => {
-        previews.set(key, content);
+        memory.set(key, content);
         if (seq === previewSeq) showPreview(content, item);
       },
       () => {},
     );
+  }
+
+  function forgetPreviews() {
+    previews = new Map();
   }
 
   function showPreview(content: PreviewContent, item: Item) {
@@ -77,40 +96,65 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     if (previewBody && !content.image && content.text !== undefined) previewBody.scrollTop = 0;
   }
 
+  // 新しい一覧で選ぶ行。同じ文字で検索し直しただけなら、いま選んでいる行のまま。
+  function pick(result: Item[], keep?: string) {
+    // 消した行なら、下の、なければ上の、いちばん近い残っている行にする。
+    const at = selected();
+    const near = removed.has(keep) ? [...items().slice(at + 1), ...items().slice(0, at).reverse()].map(keyOf) : [];
+    const left = result.map(keyOf);
+    return [keep, ...near].map((key) => left.indexOf(key)).find((i) => i >= 0) ?? 0;
+  }
+
+  // keep は、一覧を空にしたあとで、選んでおく行を戻すときに渡す。
   async function search(keep?: string) {
     const view = options.view();
     if (!view || options.blanked()) return;
+    const typed = options.query();
+    if (typed !== asked) {
+      asked = typed;
+      entered = null;
+      clearFlash();
+    }
     const seq = ++searchSeq;
     let result: Item[] = [];
     let failure = "";
     try {
-      result = (await api.search(view.id, options.query())) ?? [];
+      result = (await api.search(view.id, typed)) ?? [];
     } catch (err) {
       console.error(err);
       failure = errorText(err);
     }
     if (seq !== searchSeq) return;
-    const query = options.query().trim();
+    const query = typed.trim();
     const message = () => {
       // 失敗を「一致なし」や「まだありません」と同じ文言にすると、あるはずのものが無いように見える。
       if (failure) return `検索できませんでした（${failure}）`;
       if (result.length > 0) return "";
       return query ? `「${query}」に一致するものはありません` : view.empty;
     };
+    const next = pick(result, keep ?? (shownFor === typed ? keyOf(current()) : undefined));
+    shownFor = typed;
     setItems(result);
     setSearchedAt(Date.now());
     setEmpty(message());
     flush();
-    const kept = keep ? result.findIndex((item) => keyOf(item) === keep) : -1;
-    select(kept >= 0 ? kept : 0);
+    show(next);
+    const run = entered;
+    entered = null;
+    run?.(current());
   }
 
-  function refresh(keep?: string) {
-    searched = search(keep).catch((err) => console.error(err));
-    return searched;
+  const refresh = (keep?: string) => search(keep).catch((err) => console.error(err));
+
+  // ビューを替えたか、開き直したので、次の結果では先頭を選ぶ。
+  function restart() {
+    visit++;
+    asked = shownFor = entered = null;
+    clearFlash();
   }
 
   function clear() {
+    restart();
     searchSeq++;
     setItems([]);
     setEmpty("");
@@ -119,21 +163,29 @@ export function createLauncher(options: { view: () => View | undefined; query: (
   }
 
   async function remove() {
-    const list = items();
-    const item = list[selected()];
-    if (!item || !options.view()?.removable) return;
-    const neighbour = list[selected() + 1] ?? list[selected() - 1];
+    const item = current();
+    // ビューを替えて結果がまだなら、出ているのは前のビューの行。
+    if (!item || shownFor === null) return;
+    const key = keyOf(item)!;
+    if (removed.has(key)) return;
+    removed.add(key);
+    const mine = visit;
     let failure = "";
     try {
       await api.remove(item.plugin, item.id);
     } catch (err) {
       console.error(err);
+      removed.delete(key);
       failure = errorText(err);
     }
-    previews.delete(keyOf(item)!);
-    // 消せなかったら行は残るので、隣ではなく同じ行を選んだままにして理由を出す。
-    await refresh(keyOf(failure ? item : neighbour));
-    if (failure && keyOf(current()) === keyOf(item)) flash(failure);
+    refresh();
+    if (failure && mine === visit) flash(failure);
+  }
+
+  // ↵。打った文字の結果が出ていれば、選んでいる行をすぐに渡す。まだなら、届いたときに渡す。
+  function enter(run: (item?: Item) => void) {
+    if (shownFor === options.query()) run(current());
+    else entered = run;
   }
 
   function hover(event: MouseEvent, index: number) {
@@ -150,18 +202,18 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     current,
     select,
     refresh,
-    searched: () => searched,
     clear,
+    restart,
     remove,
+    enter,
     flash,
-    clearFlash,
     hover,
     // 開くたびに呼ぶ。プレビューは開き直したら取り直す。
     reopen() {
       pointer.reset();
-      previews.clear();
+      forgetPreviews();
     },
-    forgetPreviews: () => previews.clear(),
+    forgetPreviews,
     bindPreviewBody: (el: HTMLElement) => (previewBody = el),
     inPreviewText: (node: EventTarget | null) =>
       node instanceof Node && Boolean(previewBody?.querySelector("pre")?.contains(node)),

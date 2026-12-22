@@ -65,7 +65,7 @@ export function createPanel() {
     const known = views().some((v) => v.id === next) || next === SETTINGS;
     const target = known ? next : (views()[0]?.id ?? mode());
     setMode(target);
-    launcher.clearFlash();
+    launcher.restart();
     flush();
   }
 
@@ -101,7 +101,7 @@ export function createPanel() {
       blanked = false;
       if (!view()) return;
       input.value = typed;
-      await launcher.refresh(keyOf(item));
+      launcher.refresh(keyOf(item));
       launcher.flash(errorText(err));
       return;
     }
@@ -170,7 +170,7 @@ export function createPanel() {
     const step = rowStep(event);
     if (isSettingsKey(event)) toggleSettings();
     else if (step) launcher.select(launcher.selected() + step);
-    else if (event.key === "Enter") launcher.searched().then(() => activate(launcher.current()));
+    else if (event.key === "Enter") launcher.enter(activate);
     else if (event.key === "Tab") switchMode(nextView(event.shiftKey ? -1 : 1).id);
     else if (event.key === "Escape") {
       if (input.value) {
@@ -228,14 +228,10 @@ export function createPanel() {
         if (!blanked) closePanel();
       }),
       on("changed", (changed: string) => {
-        if (inSettings()) {
-          settings.refresh();
-          return;
-        }
-        if (mode() !== changed) return;
         // 同じ行でも中身（コピー元のアプリなど）が変わっていることがあるので、プレビューは取り直す。
         launcher.forgetPreviews();
-        launcher.refresh(keyOf(launcher.current()));
+        if (inSettings()) settings.refresh();
+        else if (mode() === changed) launcher.refresh();
       }),
     ];
 
