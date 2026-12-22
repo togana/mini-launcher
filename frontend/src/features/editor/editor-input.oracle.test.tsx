@@ -31,8 +31,9 @@ type Op =
   | { t: "write"; text: number }
   | { t: "newline" | "grow" | "shrink" | "imeEnter" | "imeEsc" | "oldImeEnter" | "oldImeEsc" | "pressBar" | "pressHints" | "pressInput" | "menuCopy" }
   | { t: "color" | "size"; to: number };
-// from は、打ち直す文字とその色・大きさ（新しく打つなら null）。color・size は、打ち始めるときに帯で選んでいるもの。
-type History = { zoom: number; from: { text: number; color: number; size: number } | null; color: number; size: number; ops: Op[]; end: "enter" | "esc" };
+// from は、打ち直す文字とその色・大きさ（新しく打つなら null）。gaveUp なら、打ち始める前に、別の所で別の文字を打ってやめておく。
+// color・size は、打ち始めるときに帯で選んでいるもの。
+type History = { zoom: number; gaveUp: boolean; from: { text: number; color: number; size: number } | null; color: number; size: number; ops: Op[]; end: "enter" | "esc" };
 const PLAIN = ["newline", "grow", "shrink", "imeEnter", "imeEsc", "oldImeEnter", "oldImeEsc", "pressBar", "pressHints", "pressInput", "menuCopy"] as const;
 const MAX_OPS = 10;
 const opArb: fc.Arbitrary<Op> = fc.oneof(
@@ -45,6 +46,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
 const fromArb = fc.record({ text: fc.nat(4), color: fc.nat(5), size: fc.nat(2) });
 const historyArb: fc.Arbitrary<History> = fc.record({
   zoom: fc.constantFrom(1, 0.5),
+  gaveUp: fc.boolean(),
   from: fc.option(fromArb),
   color: fc.nat(5),
   size: fc.nat(2),
@@ -61,7 +63,7 @@ const LINE = 1.3;
 // 明るい色（黄と白）の文字には暗い縁、ほかには白い縁。
 const BRIGHT = [1, 5];
 const AT = { x: 200, y: 300 };
-const STATES = ["new text", "retype", "several lines", "largest", "smallest", "composing", "focus kept", "committed", "committed blank", "cancelled"] as const;
+const STATES = ["new text", "retype", "after giving up", "several lines", "largest", "smallest", "composing", "focus kept", "committed", "committed blank", "cancelled"] as const;
 
 type Style = { px: number; color: number };
 type Line = { text: string; x: number; y: number; px: number; color: number };
@@ -88,7 +90,7 @@ const linesOf = (text: string, { px, color }: Style, top: number, zoom: number):
     .flatMap((l, i) => (l.trim() ? [{ text: l, x: AT.x, y: top + ((i * LINE + 0.15 + 0.9) * px) / zoom, px, color }] : []));
 
 function simulate(h: History): Expected {
-  const states: string[] = [h.from ? "retype" : "new text"];
+  const states: string[] = [h.from ? "retype" : "new text", ...(h.gaveUp ? ["after giving up"] : [])];
   const before = h.from && { text: TEXTS[h.from.text], style: { px: SIZES[h.from.size], color: h.from.color } };
   let text = before ? before.text.replace(/\s+$/, "") : "";
   let style: Style = before ? before.style : { px: SIZES[h.size], color: h.color };
@@ -168,7 +170,7 @@ async function driver(h: History, observe: Observe) {
       screen.click(screen.$("#" + id)!);
       flush();
     };
-    const type = () => {
+    const type = (at: [number, number]) => {
       screen.key("t", { code: "KeyT" });
       flush();
       screen.press(...at);
@@ -182,15 +184,21 @@ async function driver(h: History, observe: Observe) {
     if (h.from) {
       pick(`color-${h.from.color + 1}`);
       pick(`size-${h.from.size + 1}`);
-      type();
+      type(at);
       write(TEXTS[h.from.text]);
       screen.key("Enter", { code: "Enter" });
+      flush();
+    }
+    if (h.gaveUp) {
+      type([600 * h.zoom, 100 * h.zoom]);
+      write("やめる文字\n\n\n");
+      screen.key("Escape", { code: "Escape" });
       flush();
     }
     pick(`color-${h.color + 1}`);
     pick(`size-${h.size + 1}`);
     if (h.from) screen.dblclick(at[0] + 2, at[1]);
-    else type();
+    else type(at);
     flush();
     observe("start", read(screen, true));
     for (const [i, op] of h.ops.entries()) {
@@ -238,7 +246,7 @@ async function driver(h: History, observe: Observe) {
 const valueAt = (trace: ReadonlyArray<Observation>, checkpoint: string) => trace.find((o) => o.checkpoint === checkpoint)?.value as Record<string, unknown> | undefined;
 const corrupt = (checkpoint: string, change: (value: any) => object) => (trace: ReadonlyArray<Observation>) =>
   trace.map((o) => (o.checkpoint === checkpoint ? { ...o, value: { ...(o.value as object), ...change(o.value) } } : o));
-const base: History = { zoom: 1, from: null, color: 0, size: 1, ops: [], end: "enter" };
+const base: History = { zoom: 1, gaveUp: false, from: null, color: 0, size: 1, ops: [], end: "enter" };
 const prefixed = (name: string, enters: string[], start: Partial<History>, prefix: Op[]) => ({
   name,
   enters,
@@ -275,6 +283,8 @@ oracleProperty({
     [
       prefixed("several lines", ["new text", "several lines"], { from: null }, [write("ab\nabcdef"), { t: "newline" }]),
       prefixed("a retyped text", ["retype"], { from: OLD, color: 0, size: 0 }, [{ t: "color", to: 0 }, { t: "size", to: 0 }]),
+      prefixed("a new text after giving up", ["after giving up"], { gaveUp: true, from: null }, []),
+      prefixed("a retyped text after giving up", ["after giving up", "retype"], { gaveUp: true, from: OLD }, []),
       prefixed("the largest", ["largest"], { from: null, size: 2 }, [write("ab"), ...many("grow", 8)]),
       prefixed("the smallest", ["smallest"], { from: null, size: 0 }, [write("ab"), ...many("shrink", 4)]),
     ],
@@ -291,6 +301,7 @@ oracleProperty({
   calibrations: [
     { name: "行を増やしても、入力欄が1行の高さのまま", law: "input fits", history: { constructed: "several lines" }, corrupt: corrupt("step 1", (v) => ({ box: { ...v.box, height: v.box.px * LINE } })) },
     { name: "打ち直し始めたとき、入力欄の幅が空のときのまま", law: "input fits", history: { constructed: "a retyped text" }, corrupt: corrupt("start", (v) => ({ box: { ...v.box, width: v.box.px } })) },
+    { name: "新しく打ち始めたとき、前にやめた文字の大きさの入力欄が出る", law: "input fits", history: { constructed: "a new text after giving up" }, corrupt: corrupt("start", (v) => ({ box: { ...v.box, height: v.box.height * 4 } })) },
     { name: "色を黄から赤に替えても、暗い縁のまま", law: "input fits", history: { constructed: "a retyped text" }, corrupt: corrupt("step 1", (v) => ({ box: { ...v.box, edge: "dark" } })) },
   ],
 });
