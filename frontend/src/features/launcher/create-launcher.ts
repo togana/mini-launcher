@@ -30,7 +30,7 @@ export function createLauncher(options: { view: () => View | undefined; query: (
   // 開くか、ビューを替えるか、閉じるたびに進む。
   let visit = 0;
   // ⌃X を押した行。消せなかったら外す。
-  const removed = new Set<string>();
+  const removed = new Set<string | undefined>();
   let previewBody: HTMLElement | undefined;
   let previews = new Map<string, PreviewContent>();
   const pointer = createPointer();
@@ -98,7 +98,6 @@ export function createLauncher(options: { view: () => View | undefined; query: (
 
   // 新しい一覧で選ぶ行。同じ文字で検索し直しただけなら、いま選んでいる行のまま。
   function pick(result: Item[], keep?: string) {
-    if (!keep) return 0;
     // 消した行なら、下の、なければ上の、いちばん近い残っている行にする。
     const at = selected();
     const near = removed.has(keep) ? [...items().slice(at + 1), ...items().slice(0, at).reverse()].map(keyOf) : [];
