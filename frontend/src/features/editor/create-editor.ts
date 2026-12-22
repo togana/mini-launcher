@@ -484,8 +484,8 @@ export function createEditor() {
   // Go がいま出している画像を聞いて、それを閉じてもらう。
   async function closeUnseen() {
     const current = await api.editorShot().catch(console.error);
-    // 聞いている間に画像が届いていたら、それは閉じない。もう閉じたものも、もう一度は閉じない。
-    if (!current || shot() || current.token <= newest) return;
+    // 聞いている間に届いた画像は、閉じない。もう閉じたものも、もう一度は閉じない。
+    if (!current || current.token <= newest) return;
     newest = current.token;
     api.editorClose(current.token).catch(console.error);
   }
@@ -503,9 +503,8 @@ export function createEditor() {
     reset();
     image.src = next.url;
     await within(image.decode(), 1500);
-    // 待つ間に閉じたか、次の画像に替わっていたら、知らせない。
-    if (shot() !== next) return;
     await painted();
+    // 待つ間に閉じたか、次の画像に替わっていたら、知らせない。
     if (shot() === next) api.editorReady(next.token).catch(console.error);
   }
 
