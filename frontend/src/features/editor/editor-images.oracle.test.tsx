@@ -160,7 +160,8 @@ async function driver(history: History, observe: Observe) {
   const { respond, handlers } = backend;
   const close = handlers.EditorClose;
   const postsFrom = backend.posts.length;
-  const reasonIn = (s: EditorScreen) => /理由 \d+/.exec(s.hints())?.[0] ?? "";
+  // 帯に理由が出ているあいだは、キーの案内（いつも esc を含む）の代わりに、理由だけが出る。どんな文でも読む。
+  const reasonIn = (s: EditorScreen) => (s.hints().includes("esc") ? "" : s.hints());
   const typing = (s: EditorScreen) => s.hints().includes("入力をやめる") || s.input().style.left !== "";
   let watching = true;
   try {
