@@ -39,14 +39,15 @@ func newPluginFixture(t *testing.T, configPath string) *pluginFixture {
 	}
 	f := &pluginFixture{pb: &fakePasteboard{front: "Safari"}, configPath: configPath, now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	p, err := New(Config{
-		Dir:               filepath.Join(t.TempDir(), "clipboard"),
-		Settings:          settings.Open(configPath),
-		Pasteboard:        f.pb,
-		AppName:           "MiniLauncher",
-		DefaultMaxEntries: 200,
-		Hotkey:            "Ctrl+Option+V",
-		MaxResults:        10,
-		Now:               func() time.Time { return f.now },
+		Dir:                 filepath.Join(t.TempDir(), "clipboard"),
+		Settings:            settings.Open(configPath),
+		Pasteboard:          f.pb,
+		AppName:             "MiniLauncher",
+		DefaultMaxEntries:   200,
+		DefaultMaxMegabytes: 1024,
+		Hotkey:              "Ctrl+Option+V",
+		MaxResults:          10,
+		Now:                 func() time.Time { return f.now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -419,16 +420,18 @@ func choiceLabels(o plugins.Option) []string {
 func TestPluginOptions(t *testing.T) {
 	f := newPluginFixture(t, "")
 	options := f.Options()
-	eq(t, "option ids", []string{options[0].ID, options[1].ID}, []string{"maxEntries", "keepDays"})
-	eq(t, "labels", []string{options[0].Label, options[1].Label}, []string{"履歴に残す件数", "履歴を残す期間"})
-	eq(t, "values", optionValues(options), map[string]int{"maxEntries": 200, "keepDays": 0})
-	eq(t, "defaults", []int{options[0].Default, options[1].Default}, []int{200, 0})
+	eq(t, "option ids", []string{options[0].ID, options[1].ID, options[2].ID}, []string{"maxEntries", "keepDays", "maxMegabytes"})
+	eq(t, "labels", []string{options[0].Label, options[1].Label, options[2].Label}, []string{"履歴に残す件数", "履歴を残す期間", "履歴の合計サイズ"})
+	eq(t, "values", optionValues(options), map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024})
+	eq(t, "defaults", []int{options[0].Default, options[1].Default, options[2].Default}, []int{200, 0, 1024})
 	eq(t, "entry choices", choiceLabels(options[0]), []string{"50 件", "100 件", "200 件", "500 件", "1,000 件"})
 	eq(t, "day choices", choiceLabels(options[1]), []string{"1 日", "3 日", "7 日", "14 日", "30 日", "90 日", "180 日", "1 年", "無期限"})
-	eq(t, "notes", []string{options[0].Note, options[1].Note}, []string{
-		"この件数を超えると、古いものから消えます。", "日数では消しません。件数を超えた分だけ、古いものから消えます。",
+	eq(t, "size choices", choiceLabels(options[2]), []string{"100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "上限なし"})
+	eq(t, "notes", []string{options[0].Note, options[1].Note, options[2].Note}, []string{
+		"この件数を超えると、古いものから消えます。", "日数では消しません。件数や合計サイズを超えた分だけ、古いものから消えます。",
+		"画像と文字の合計がこの大きさを超えると、古いものから消えます。",
 	})
-	if options[0].Glyph == "" || options[1].Glyph == "" {
+	if options[0].Glyph == "" || options[1].Glyph == "" || options[2].Glyph == "" {
 		t.Error("options have no glyph")
 	}
 	for _, o := range options {
@@ -442,8 +445,10 @@ func TestPluginOptions(t *testing.T) {
 	}
 	for _, n := range maxEntriesChoices {
 		for _, d := range keepDaysChoices {
-			if r := (retention{n, d}); !r.valid() {
-				t.Errorf("choice %+v is not valid", r)
+			for _, m := range maxMegabytesChoices {
+				if r := (retention{n, d, m}); !r.valid() {
+					t.Errorf("choice %+v is not valid", r)
+				}
 			}
 		}
 	}
@@ -452,6 +457,8 @@ func TestPluginOptions(t *testing.T) {
 	eq(t, "note for 90 days", f.Options()[1].Note, "最後にコピーしてから 90 日を過ぎた履歴は、自動で消えます。")
 	f.SetOption(optionKeepDays, 365, false)
 	eq(t, "note for a year", f.Options()[1].Note, "最後にコピーしてから 1 年を過ぎた履歴は、自動で消えます。")
+	f.SetOption(optionMaxMegabytes, 0, false)
+	eq(t, "note without a size limit", f.Options()[2].Note, "大きさでは消しません。画像が多いと、ディスクをたくさん使うことがあります。")
 }
 
 func TestPluginOptionsFromHandEditedFile(t *testing.T) {
@@ -466,26 +473,31 @@ func TestPluginOptionsFromHandEditedFile(t *testing.T) {
 
 	f := write(`{"clipboard":{"maxEntries":300,"keepDays":45}}`)
 	options := f.Options()
-	eq(t, "values", optionValues(options), map[string]int{"maxEntries": 300, "keepDays": 45})
+	eq(t, "values", optionValues(options), map[string]int{"maxEntries": 300, "keepDays": 45, "maxMegabytes": 1024})
 	eq(t, "entry choices", choiceLabels(options[0]), []string{"50 件", "100 件", "200 件", "300 件", "500 件", "1,000 件"})
 	eq(t, "day choices", choiceLabels(options[1]), []string{"1 日", "3 日", "7 日", "14 日", "30 日", "45 日", "90 日", "180 日", "1 年", "無期限"})
-	eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 300, MaxAge: 45 * 24 * time.Hour})
+	eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 300, MaxBytes: 1 << 30, MaxAge: 45 * 24 * time.Hour})
 
 	cases := []struct {
 		name, content string
 		want          map[string]int
 	}{
-		{"limits", fmt.Sprintf(`{"clipboard":{"maxEntries":%d,"keepDays":%d}}`, EntriesLimit, DaysLimit), map[string]int{"maxEntries": EntriesLimit, "keepDays": DaysLimit}},
-		{"smallest", `{"clipboard":{"maxEntries":1,"keepDays":1}}`, map[string]int{"maxEntries": 1, "keepDays": 1}},
-		{"only one number", `{"clipboard":{"keepDays":7}}`, map[string]int{"maxEntries": 200, "keepDays": 7}},
-		{"explicit zero days", `{"clipboard":{"maxEntries":100,"keepDays":0}}`, map[string]int{"maxEntries": 100, "keepDays": 0}},
-		{"zero entries", `{"clipboard":{"maxEntries":0,"keepDays":7}}`, map[string]int{"maxEntries": 200, "keepDays": 7}},
-		{"negative", `{"clipboard":{"maxEntries":-5,"keepDays":-1}}`, map[string]int{"maxEntries": 200, "keepDays": 0}},
-		{"too large", fmt.Sprintf(`{"clipboard":{"maxEntries":%d,"keepDays":%d}}`, EntriesLimit+1, DaysLimit+1), map[string]int{"maxEntries": 200, "keepDays": 0}},
-		{"huge", `{"clipboard":{"maxEntries":1e30,"keepDays":99999999999999999999}}`, map[string]int{"maxEntries": 200, "keepDays": 0}},
-		{"wrong types", `{"clipboard":{"maxEntries":"many","keepDays":14}}`, map[string]int{"maxEntries": 200, "keepDays": 14}},
-		{"not an object", `{"clipboard":7}`, map[string]int{"maxEntries": 200, "keepDays": 0}},
-		{"broken file", `{"clipboard":{"maxEntries":500`, map[string]int{"maxEntries": 200, "keepDays": 0}},
+		{"limits", fmt.Sprintf(`{"clipboard":{"maxEntries":%d,"keepDays":%d}}`, EntriesLimit, DaysLimit), map[string]int{"maxEntries": EntriesLimit, "keepDays": DaysLimit, "maxMegabytes": 1024}},
+		{"smallest", `{"clipboard":{"maxEntries":1,"keepDays":1}}`, map[string]int{"maxEntries": 1, "keepDays": 1, "maxMegabytes": 1024}},
+		{"only one number", `{"clipboard":{"keepDays":7}}`, map[string]int{"maxEntries": 200, "keepDays": 7, "maxMegabytes": 1024}},
+		{"explicit zero days", `{"clipboard":{"maxEntries":100,"keepDays":0}}`, map[string]int{"maxEntries": 100, "keepDays": 0, "maxMegabytes": 1024}},
+		{"zero entries", `{"clipboard":{"maxEntries":0,"keepDays":7}}`, map[string]int{"maxEntries": 200, "keepDays": 7, "maxMegabytes": 1024}},
+		{"negative", `{"clipboard":{"maxEntries":-5,"keepDays":-1}}`, map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
+		{"too large", fmt.Sprintf(`{"clipboard":{"maxEntries":%d,"keepDays":%d}}`, EntriesLimit+1, DaysLimit+1), map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
+		{"huge", `{"clipboard":{"maxEntries":1e30,"keepDays":99999999999999999999}}`, map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
+		{"wrong types", `{"clipboard":{"maxEntries":"many","keepDays":14}}`, map[string]int{"maxEntries": 200, "keepDays": 14, "maxMegabytes": 1024}},
+		{"not an object", `{"clipboard":7}`, map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
+		{"size", `{"clipboard":{"maxMegabytes":1500}}`, map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1500}},
+		{"no size limit", `{"clipboard":{"maxMegabytes":0}}`, map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 0}},
+		{"smallest size", fmt.Sprintf(`{"clipboard":{"maxMegabytes":%d}}`, MegabytesMin), map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": MegabytesMin}},
+		{"size too small for one image", fmt.Sprintf(`{"clipboard":{"maxMegabytes":%d}}`, MegabytesMin-1), map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
+		{"size too large", fmt.Sprintf(`{"clipboard":{"maxMegabytes":%d}}`, MegabytesLimit+1), map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
+		{"broken file", `{"clipboard":{"maxEntries":500`, map[string]int{"maxEntries": 200, "keepDays": 0, "maxMegabytes": 1024}},
 	}
 	for _, c := range cases {
 		eq(t, c.name, optionValues(write(c.content).Options()), c.want)
@@ -513,20 +525,20 @@ func TestPluginSetOption(t *testing.T) {
 
 	eq(t, "more entries", set("maxEntries", 500, false), []any{"", nil})
 	eq(t, "30 days", set("keepDays", 30, false), []any{"", nil})
-	eq(t, "saved", saved(), map[string]int{"maxEntries": 500, "keepDays": 30})
-	eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 500, MaxAge: 30 * 24 * time.Hour})
-	eq(t, "options", optionValues(f.Options()), map[string]int{"maxEntries": 500, "keepDays": 30})
+	eq(t, "saved", saved(), map[string]int{"maxEntries": 500, "keepDays": 30, "maxMegabytes": 1024})
+	eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 500, MaxBytes: 1 << 30, MaxAge: 30 * 24 * time.Hour})
+	eq(t, "options", optionValues(f.Options()), map[string]int{"maxEntries": 500, "keepDays": 30, "maxMegabytes": 1024})
 	eq(t, "changes reported", f.changes, 0)
 
 	eq(t, "fewer entries, unconfirmed", set("maxEntries", 50, false), []any{"50 件にすると、古い 13 件が消えます。", nil})
 	eq(t, "shorter period, unconfirmed", set("keepDays", 7, false), []any{"7 日にすると、それより古い 3 件が消えます。", nil})
-	eq(t, "saved (unchanged)", saved(), map[string]int{"maxEntries": 500, "keepDays": 30})
+	eq(t, "saved (unchanged)", saved(), map[string]int{"maxEntries": 500, "keepDays": 30, "maxMegabytes": 1024})
 	eq(t, "history (unchanged)", f.Store.Len(), 63)
 
 	eq(t, "shorter period, confirmed", set("keepDays", 7, true), []any{"", nil})
 	eq(t, "fewer entries, confirmed", set("maxEntries", 50, true), []any{"", nil})
 	eq(t, "history", f.Store.Len(), 50)
-	eq(t, "saved", saved(), map[string]int{"maxEntries": 50, "keepDays": 7})
+	eq(t, "saved", saved(), map[string]int{"maxEntries": 50, "keepDays": 7, "maxMegabytes": 1024})
 	eq(t, "changes reported", f.changes, 2)
 	eq(t, "summary", strings.HasPrefix(f.Summary(), "クリップボード履歴 50 件・"), true)
 
@@ -534,17 +546,58 @@ func TestPluginSetOption(t *testing.T) {
 	for _, bad := range []struct {
 		id    string
 		value int
-	}{{"maxEntries", 0}, {"maxEntries", -1}, {"maxEntries", EntriesLimit + 1}, {"keepDays", -1}, {"keepDays", DaysLimit + 1}, {"nope", 1}} {
+	}{{"maxEntries", 0}, {"maxEntries", -1}, {"maxEntries", EntriesLimit + 1}, {"keepDays", -1}, {"keepDays", DaysLimit + 1}, {"maxMegabytes", -1}, {"maxMegabytes", MegabytesMin - 1}, {"maxMegabytes", MegabytesLimit + 1}, {"nope", 1}} {
 		if warning, err := f.SetOption(bad.id, bad.value, true); err == nil || warning != "" {
 			t.Errorf("SetOption(%s, %d) = %q, %v; want an error", bad.id, bad.value, warning, err)
 		}
 	}
-	eq(t, "saved (after rejected values)", saved(), map[string]int{"maxEntries": 50, "keepDays": 0})
+	eq(t, "saved (after rejected values)", saved(), map[string]int{"maxEntries": 50, "keepDays": 0, "maxMegabytes": 1024})
 	eq(t, "history (after rejected values)", f.Store.Len(), 50)
 
 	f2 := newPluginFixture(t, f.configPath)
-	eq(t, "after restart", optionValues(f2.Options()), map[string]int{"maxEntries": 50, "keepDays": 0})
-	eq(t, "store limits after restart", f2.Store.Limits(), Limits{MaxEntries: 50})
+	eq(t, "after restart", optionValues(f2.Options()), map[string]int{"maxEntries": 50, "keepDays": 0, "maxMegabytes": 1024})
+	eq(t, "store limits after restart", f2.Store.Limits(), Limits{MaxEntries: 50, MaxBytes: 1 << 30})
+}
+
+func TestPluginSizeLimit(t *testing.T) {
+	f := newPluginFixture(t, "")
+	// 大きな画像を実際には作らず、大きさの記録だけを変える。
+	for i := range 4 {
+		f.Store.AddText(fmt.Sprint("entry ", i), "")
+	}
+	f.Store.mu.Lock()
+	for i := range f.Store.entries {
+		f.Store.entries[i].Bytes, f.Store.entries[i].ThumbBytes = 60<<20, 20<<20
+	}
+	f.Store.mu.Unlock()
+
+	warning, err := f.SetOption(optionMaxMegabytes, 250, false)
+	eq(t, "250 MB, unconfirmed", []any{warning, err}, []any{"250 MB にすると、古い 1 件が消えます。", nil})
+	eq(t, "history (unchanged)", f.Store.Len(), 4)
+	warning, err = f.SetOption(optionMaxMegabytes, 250, true)
+	eq(t, "250 MB, confirmed", []any{warning, err}, []any{"", nil})
+	same(t, "history", list(f.Store), []string{"entry 3", "entry 2", "entry 1"})
+
+	f.Store.AddText("one more", "")
+	same(t, "still fits", list(f.Store), []string{"one more", "entry 3", "entry 2", "entry 1"})
+	f.Store.mu.Lock()
+	f.Store.insertLocked(Entry{ID: newID(), Kind: KindText, Text: "big", Hash: "big", Bytes: 30 << 20, Time: f.now})
+	f.Store.mu.Unlock()
+	same(t, "the oldest makes room", list(f.Store), []string{"big", "one more", "entry 3", "entry 2"})
+
+	f.SetOption(optionMaxMegabytes, 0, false)
+	eq(t, "no limit", f.Store.Limits().MaxBytes, int64(0))
+	eq(t, "after restart", optionValues(newPluginFixture(t, f.configPath).Options())["maxMegabytes"], 0)
+}
+
+// 一番小さい上限でも、残せる一番大きな画像は1枚残る。
+func TestSmallestSizeLimitHoldsTheLargestImage(t *testing.T) {
+	var o Options
+	o.fill()
+	thumb := o.ThumbSide * o.ThumbSide * 4
+	if largest := o.MaxImageBytes + 2*thumb; MegabytesMin<<20 < largest {
+		t.Errorf("%d MB does not hold an image of %d bytes", MegabytesMin, largest)
+	}
 }
 
 func TestPluginSetOptionReportsSaveFailure(t *testing.T) {
@@ -575,19 +628,20 @@ func TestPluginSettingsFormat(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	eq(t, "settings.json", file, map[string]map[string]int{"clipboard": {"maxEntries": 100, "keepDays": 0}})
+	eq(t, "settings.json", file, map[string]map[string]int{"clipboard": {"maxEntries": 100, "keepDays": 0, "maxMegabytes": 1024}})
 }
 
 func TestPluginSetOptionConcurrently(t *testing.T) {
 	for round := 0; round < 20; round++ {
 		f := newPluginFixture(t, "")
 		var wg sync.WaitGroup
-		wg.Add(2)
+		wg.Add(3)
+		go func() { defer wg.Done(); f.SetOption(optionMaxMegabytes, 500, true) }()
 		go func() { defer wg.Done(); f.SetOption(optionMaxEntries, 500, true) }()
 		go func() { defer wg.Done(); f.SetOption(optionKeepDays, 30, true) }()
 		wg.Wait()
-		eq(t, "both changes are kept", optionValues(f.Options()), map[string]int{"maxEntries": 500, "keepDays": 30})
-		eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 500, MaxAge: 30 * 24 * time.Hour})
+		eq(t, "all changes are kept", optionValues(f.Options()), map[string]int{"maxEntries": 500, "keepDays": 30, "maxMegabytes": 500})
+		eq(t, "store limits", f.Store.Limits(), Limits{MaxEntries: 500, MaxBytes: 500 << 20, MaxAge: 30 * 24 * time.Hour})
 	}
 }
 

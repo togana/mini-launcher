@@ -7,8 +7,9 @@
 - `settings-open`: ⌘, または右上の「設定」ボタンで開き、もう一度 ⌘, を押すか ⇥ で元の画面に戻る。esc で閉じる。
 - `settings-count`: 「履歴に残す件数」を ←→ で変える（50 / 100 / 200 / 500 / 1,000）。`settings.json` の `clipboard.maxEntries` に入る。
 - `settings-days`: 「履歴を残す期間」を ←→ で変える（1〜180 日、1 年、無期限）。`clipboard.keepDays` に入る（0 が無期限）。
+- `settings-size`: 「履歴の合計サイズ」を ←→ で変える（100 / 250 / 500 MB、1 / 2 / 5 / 10 GB、上限なし）。`clipboard.maxMegabytes` に入る（0 が上限なし）。
 - `settings-confirm`: 件数を減らす・期間を短くすることで消える履歴があると、消える件数を出して確認を待つ。↵（または「消して変更」）で確定し、esc で取り消す。
-- `settings-reset`: ⌫ で、その項目を既定値（1,000 件・無期限・⌃Space・⇧⌘V）に戻す。
+- `settings-reset`: ⌫ で、その項目を既定値（1,000 件・無期限・1 GB・⌃Space・⇧⌘V）に戻す。
 - `settings-shortcut`: ↵ のあとに押したキーを、グローバルショートカットとして記録する（サーバー版では登録できない）。
 - `settings-usage`: 下の端に、履歴の件数・大きさと、保存先が出る。
 
@@ -31,6 +32,7 @@ Preconditions:
   - 「クリップボード履歴を開く ⇧ ⌘ V」
   - 「履歴に残す件数 減らす 1,000 件 増やす」
   - 「履歴を残す期間 減らす 無期限 増やす」
+  - 「履歴の合計サイズ 減らす 1 GB 増やす」
 
   `$V shot settings-open` を実行する。
 - **ボタンで開く。** `$V reset` のあと、`$V ab click '#settings-button'` を実行する。上と同じ画面になる。

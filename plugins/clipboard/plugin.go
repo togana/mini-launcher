@@ -26,9 +26,10 @@ type Config struct {
 	Pasteboard Pasteboard
 	AppName    string
 
-	DefaultMaxEntries int
-	DefaultKeepDays   int
-	Hotkey            string
+	DefaultMaxEntries   int
+	DefaultMaxMegabytes int
+	DefaultKeepDays     int
+	Hotkey              string
 
 	PollInterval   time.Duration
 	ExpireInterval time.Duration
@@ -44,7 +45,7 @@ type Plugin struct {
 	cfg     Config
 	changed func()
 
-	// 保存件数と保存日数の変更は、設定の読み出しから保存までを1つの変更として行う。
+	// 上限の変更は、設定の読み出しから保存までを1つの変更として行う。
 	optionMu sync.Mutex
 }
 
@@ -53,34 +54,53 @@ const id = "clipboard"
 const (
 	EntriesLimit = 5000
 	DaysLimit    = 3650
+
+	// 合計サイズの上限として受け付ける範囲（MB）。下限は、残せる一番大きな画像が1枚は入る大きさ。
+	MegabytesMin   = 50
+	MegabytesLimit = 1_000_000
 )
 
 var (
-	maxEntriesChoices = []int{50, 100, 200, 500, 1000}
-	keepDaysChoices   = []int{1, 3, 7, 14, 30, 90, 180, 365, 0}
+	maxEntriesChoices   = []int{50, 100, 200, 500, 1000}
+	keepDaysChoices     = []int{1, 3, 7, 14, 30, 90, 180, 365, 0}
+	maxMegabytesChoices = []int{100, 250, 500, 1 * gigabyte, 2 * gigabyte, 5 * gigabyte, 10 * gigabyte, 0}
 )
 
 // 形がずれると、メニューから「すべて消去」が黙って消える。
 var _ plugins.Clearer = (*Plugin)(nil)
 
+// gigabyte は、1 GB を MB で数えたもの。
+const gigabyte = 1024
+
+// retention は、履歴に残す量の設定。KeepDays と MaxMegabytes は、0 なら上限なし。
 type retention struct {
-	MaxEntries int `json:"maxEntries"`
-	KeepDays   int `json:"keepDays"`
+	MaxEntries   int `json:"maxEntries"`
+	KeepDays     int `json:"keepDays"`
+	MaxMegabytes int `json:"maxMegabytes"`
 }
 
 func validEntries(n int) bool { return n >= 1 && n <= EntriesLimit }
 func validDays(n int) bool    { return n >= 0 && n <= DaysLimit }
+func validMegabytes(n int) bool {
+	return n == 0 || (n >= MegabytesMin && n <= MegabytesLimit)
+}
 
-func (r retention) valid() bool { return validEntries(r.MaxEntries) && validDays(r.KeepDays) }
+func (r retention) valid() bool {
+	return validEntries(r.MaxEntries) && validDays(r.KeepDays) && validMegabytes(r.MaxMegabytes)
+}
 
 func (r retention) limits() Limits {
-	return Limits{MaxEntries: r.MaxEntries, MaxAge: time.Duration(r.KeepDays) * 24 * time.Hour}
+	return Limits{
+		MaxEntries: r.MaxEntries,
+		MaxBytes:   int64(r.MaxMegabytes) << 20,
+		MaxAge:     time.Duration(r.KeepDays) * 24 * time.Hour,
+	}
 }
 
 func New(cfg Config) (*Plugin, error) {
 	p := &Plugin{cfg: cfg, changed: func() {}}
 	limits := p.retention().limits()
-	store, err := Open(cfg.Dir, Options{MaxEntries: limits.MaxEntries, MaxAge: limits.MaxAge, Now: cfg.Now})
+	store, err := Open(cfg.Dir, Options{MaxEntries: limits.MaxEntries, MaxBytes: limits.MaxBytes, MaxAge: limits.MaxAge, Now: cfg.Now})
 	if err != nil {
 		return nil, err
 	}
@@ -91,16 +111,20 @@ func New(cfg Config) (*Plugin, error) {
 
 func (p *Plugin) retention() retention {
 	var saved struct {
-		MaxEntries *int `json:"maxEntries"`
-		KeepDays   *int `json:"keepDays"`
+		MaxEntries   *int `json:"maxEntries"`
+		KeepDays     *int `json:"keepDays"`
+		MaxMegabytes *int `json:"maxMegabytes"`
 	}
 	p.cfg.Settings.Load(id, &saved)
-	r := retention{MaxEntries: p.cfg.DefaultMaxEntries, KeepDays: p.cfg.DefaultKeepDays}
+	r := retention{p.cfg.DefaultMaxEntries, p.cfg.DefaultKeepDays, p.cfg.DefaultMaxMegabytes}
 	if n := saved.MaxEntries; n != nil && validEntries(*n) {
 		r.MaxEntries = *n
 	}
 	if n := saved.KeepDays; n != nil && validDays(*n) {
 		r.KeepDays = *n
+	}
+	if n := saved.MaxMegabytes; n != nil && validMegabytes(*n) {
+		r.MaxMegabytes = *n
 	}
 	return r
 }
@@ -110,6 +134,7 @@ const (
 	glyphText      = "M5 7h14M5 12h14M5 17h9"
 	glyphStack     = "M12 4 3.5 8.5 12 13l8.5-4.5L12 4ZM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"
 	glyphClock     = "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0ZM12 7.5V12l3 2"
+	glyphDisk      = "M4 6.5C4 4.8 7.6 3.5 12 3.5s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3ZM4 6.5v11c0 1.7 3.6 3 8 3s8-1.3 8-3v-11M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"
 )
 
 func (p *Plugin) Info() plugins.Info {
@@ -254,8 +279,9 @@ func (p *Plugin) Start(ctx context.Context, changed func()) {
 }
 
 const (
-	optionMaxEntries = "maxEntries"
-	optionKeepDays   = "keepDays"
+	optionMaxEntries   = "maxEntries"
+	optionKeepDays     = "keepDays"
+	optionMaxMegabytes = "maxMegabytes"
 )
 
 func entriesLabel(n int) string { return plugins.Thousands(n) + " 件" }
@@ -270,11 +296,25 @@ func daysLabel(n int) string {
 	return strconv.Itoa(n) + " 日"
 }
 
+func megabytesLabel(n int) string {
+	switch {
+	case n == 0:
+		return "上限なし"
+	case n%gigabyte == 0:
+		return plugins.Thousands(n/gigabyte) + " GB"
+	}
+	return plugins.Thousands(n) + " MB"
+}
+
 func (p *Plugin) Options() []plugins.Option {
 	r := p.retention()
-	daysNote := "日数では消しません。件数を超えた分だけ、古いものから消えます。"
+	daysNote := "日数では消しません。件数や合計サイズを超えた分だけ、古いものから消えます。"
 	if r.KeepDays > 0 {
 		daysNote = "最後にコピーしてから " + daysLabel(r.KeepDays) + "を過ぎた履歴は、自動で消えます。"
+	}
+	sizeNote := "画像と文字の合計がこの大きさを超えると、古いものから消えます。"
+	if r.MaxMegabytes == 0 {
+		sizeNote = "大きさでは消しません。画像が多いと、ディスクをたくさん使うことがあります。"
 	}
 	return []plugins.Option{
 		{
@@ -288,6 +328,12 @@ func (p *Plugin) Options() []plugins.Option {
 			Value: r.KeepDays, Default: p.cfg.DefaultKeepDays,
 			Choices: choices(keepDaysChoices, daysLabel, r.KeepDays, p.cfg.DefaultKeepDays),
 			Note:    daysNote,
+		},
+		{
+			ID: optionMaxMegabytes, Label: "履歴の合計サイズ", Glyph: glyphDisk,
+			Value: r.MaxMegabytes, Default: p.cfg.DefaultMaxMegabytes,
+			Choices: choices(maxMegabytesChoices, megabytesLabel, r.MaxMegabytes, p.cfg.DefaultMaxMegabytes),
+			Note:    sizeNote,
 		},
 	}
 }
@@ -326,6 +372,8 @@ func (p *Plugin) SetOption(optionID string, value int, confirmed bool) (confirmP
 		next.MaxEntries = value
 	case optionKeepDays:
 		next.KeepDays = value
+	case optionMaxMegabytes:
+		next.MaxMegabytes = value
 	default:
 		return "", errors.New("その設定項目はありません。")
 	}
@@ -335,8 +383,11 @@ func (p *Plugin) SetOption(optionID string, value int, confirmed bool) (confirmP
 
 	removes, applied := p.Store.SetLimits(next.limits(), confirmed)
 	if !applied {
-		if optionID == optionMaxEntries {
+		switch optionID {
+		case optionMaxEntries:
 			return fmt.Sprintf("%sにすると、古い %s 件が消えます。", entriesLabel(value), plugins.Thousands(removes)), nil
+		case optionMaxMegabytes:
+			return fmt.Sprintf("%s にすると、古い %s 件が消えます。", megabytesLabel(value), plugins.Thousands(removes)), nil
 		}
 		return fmt.Sprintf("%sにすると、それより古い %s 件が消えます。", daysLabel(value), plugins.Thousands(removes)), nil
 	}

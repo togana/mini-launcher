@@ -15,7 +15,7 @@ import (
 
 // 履歴の約束を、ランダムな操作の列で確かめる。
 //
-//   - 一覧は、最後に使った順に並び、同じ内容は1件だけで、件数と期間の上限に収まる。
+//   - 一覧は、最後に使った順に並び、同じ内容は1件だけで、件数・合計サイズ・期間の上限に収まる。
 //   - 一覧にある画像は、いつ開き直しても、コピーしたときの中身のまま読める。
 //   - 最後の保存に成功していれば、開き直しても一覧は変わらない。失敗していれば、最後に保存できた一覧に戻る。
 //   - 一覧を読めなくなっても、全消去するまで、その一覧にあった画像は消えない。
@@ -31,6 +31,7 @@ type modelItem struct {
 
 type storeModel struct {
 	items     map[string]modelItem
+	size      func(content string) int64 // その項目が使うディスクの大きさ
 	limits    Limits
 	savedView []string
 	kept      map[string][]byte // 読めなくなった一覧にあった画像
@@ -39,13 +40,14 @@ type storeModel struct {
 func (m *storeModel) live(l Limits, now time.Time) []modelItem {
 	var out []modelItem
 	for _, it := range m.items {
-		newer := 0
+		newer, total := 0, m.size(it.content)
 		for _, other := range m.items {
 			if other.turn > it.turn {
 				newer++
+				total += m.size(other.content)
 			}
 		}
-		if newer < l.MaxEntries && (l.MaxAge == 0 || !it.used.Add(l.MaxAge).Before(now)) {
+		if newer < l.MaxEntries && (l.MaxBytes == 0 || total <= l.MaxBytes) && (l.MaxAge == 0 || !it.used.Add(l.MaxAge).Before(now)) {
 			out = append(out, it)
 		}
 	}
@@ -143,7 +145,7 @@ func (r *storeRun) reopen() {
 	r.t.Helper()
 	r.ageFiles()
 	l := r.model.limits
-	r.store = openStore(r.t, r.dir, Options{MaxEntries: l.MaxEntries, MaxAge: l.MaxAge, Now: r.clock.Now})
+	r.store = openStore(r.t, r.dir, Options{MaxEntries: l.MaxEntries, MaxBytes: l.MaxBytes, MaxAge: l.MaxAge, Now: r.clock.Now})
 }
 
 func (r *storeRun) use(content, app string) {
@@ -225,6 +227,9 @@ func (r *storeRun) step(rng *rand.Rand) {
 		}
 	case op == 13:
 		l := Limits{MaxEntries: 1 + rng.Intn(6), MaxAge: time.Duration(rng.Intn(4)) * day}
+		if rng.Intn(2) == 0 {
+			l.MaxBytes = 1 + rng.Int63n(600)
+		}
 		confirmed := rng.Intn(2) == 0
 		note("上限 %v 確認済み=%v", l, confirmed)
 		want := len(r.model.items) - len(r.model.live(l, r.clock.Now()))
@@ -332,14 +337,21 @@ func TestStoreKeepsItsPromises(t *testing.T) {
 	for i := range 4 {
 		images[fmt.Sprint("画像", i)] = testPNG(t, 4+i, 4, color.White)
 	}
-	texts := []string{"a", "b", "c", "d", "e"}
+	texts := []string{"a", "bb", "ccc", strings.Repeat("d", 100), strings.Repeat("e", 200)}
+	// 小さな画像の縮小版は元と同じなので、画像は2枚ぶんの大きさを使う。
+	size := func(content string) int64 {
+		if png, ok := images[content]; ok {
+			return int64(2 * len(png))
+		}
+		return int64(len(content))
+	}
 	for seed := range int64(40) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			r := &storeRun{
 				t: t, dir: t.TempDir(), clock: newClock(), images: images, texts: texts,
 				model: &storeModel{
-					items: map[string]modelItem{}, limits: Limits{MaxEntries: 5}, savedView: []string{},
+					items: map[string]modelItem{}, size: size, limits: Limits{MaxEntries: 5}, savedView: []string{},
 					kept: map[string][]byte{},
 				},
 			}
