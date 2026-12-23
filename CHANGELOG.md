@@ -1,5 +1,32 @@
 # Changelog
 
+## [v2026.1223.0](https://github.com/togana/mini-launcher/compare/v2026.1222.0...v2026.1223.0) - 2026-12-23
+
+- test: 注釈画面の oracle に、カーソルの法則を足す by @togana in https://github.com/togana/mini-launcher/pull/45
+- test: 注釈画面の oracle に、マウスを置いた所の法則を足す by @togana in https://github.com/togana/mini-launcher/pull/47
+- test: 注釈画面の oracle に、マウスを置いたまま図形が変わったときの法則を足す by @togana in https://github.com/togana/mini-launcher/pull/48
+- test: 注釈画面の oracle に、コピーの返事を待つあいだと閉じ方の法則を足す by @togana in https://github.com/togana/mini-launcher/pull/49
+- test: 注釈画面の oracle に、文字を打っているあいだの入力欄の法則を足す by @togana in https://github.com/togana/mini-launcher/pull/50
+- fix: 遅れて、または 2 回届いた画像で、いまの画像と注釈を消さない by @togana in https://github.com/togana/mini-launcher/pull/51
+- test: 注釈画面の oracle に、ドラッグの法則を 2 本足す by @togana in https://github.com/togana/mini-launcher/pull/52
+- test: 注釈画面の oracle に、重なり・画像の大きさ・送る画像の法則を足す by @togana in https://github.com/togana/mini-launcher/pull/53
+- fix: 設定画面で、押したときに見えていた行と警告にだけ効くようにする（見ていない警告で履歴が消えないように） by @togana in https://github.com/togana/mini-launcher/pull/56
+- fix: 検索や削除の返事を待つあいだに操作しても、↵ と ⌃X が違う行に効かないようにする by @togana in https://github.com/togana/mini-launcher/pull/57
+- fix: 設定画面で、開き直したあとに前の失敗を出さず、警告中に増えた履歴も件数に入れる by @togana in https://github.com/togana/mini-launcher/pull/58
+- ci: リリースのビルドと署名を別のジョブに分け、mise の版とタグのコミットを固定する by @togana in https://github.com/togana/mini-launcher/pull/54
+- クリップボード履歴の保存と削除の不具合を直し、約束をランダムな操作で確かめる by @togana in https://github.com/togana/mini-launcher/pull/59
+- feat: 自動アップデートで、リリースの署名と版を確かめてから入れ替える by @togana in https://github.com/togana/mini-launcher/pull/61
+- ci: Dependabot の自動マージから、書き込みトークンのそばで動く外部のアクションを外す by @togana in https://github.com/togana/mini-launcher/pull/55
+- 次の ⌃X で消せたら、前の失敗の理由も消す by @togana in https://github.com/togana/mini-launcher/pull/60
+- fix: クリップボードの巨大な画像と文字を、展開や読み込みの前に断る by @togana in https://github.com/togana/mini-launcher/pull/62
+- ci: 署名鍵を main で動く workflow だけが読めるようにし、証明書を作り直す by @togana in https://github.com/togana/mini-launcher/pull/64
+- mod に続く括弧の中でも、桁区切りのカンマを使えるようにする by @togana in https://github.com/togana/mini-launcher/pull/63
+- fix: 「履歴に残さない」印が中身のあとから付いたコピーも、履歴に残さない by @togana in https://github.com/togana/mini-launcher/pull/65
+- feat: クリップボード履歴の合計サイズに上限を付け、設定で変えられるようにする by @togana in https://github.com/togana/mini-launcher/pull/67
+- feat: 注釈画面を esc で閉じたときも、画像をクリップボードに入れる by @togana in https://github.com/togana/mini-launcher/pull/66
+- fix: 大きすぎる画像に注釈を入れようとしたとき、画像がないと案内しない by @togana in https://github.com/togana/mini-launcher/pull/69
+- ci: Dependabot の PR に後から Wails が加わったら、自動マージの予約を取り消す by @togana in https://github.com/togana/mini-launcher/pull/68
+
 ## [v2026.1222.0](https://github.com/togana/mini-launcher/compare/v2026.1219.0...v2026.1222.0) - 2026-12-22
 
 - test: 注釈画面の oracle に、修飾キーつきのキーは何もせず、効くキーはふつうの働きを止める法則を足す by @togana in https://github.com/togana/mini-launcher/pull/35
