@@ -2,7 +2,6 @@ package clipboard
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -179,7 +178,7 @@ func (w *Watcher) WriteImage(png []byte, source string) (recorded bool, err erro
 func (w *Watcher) CopyToPasteboard(id string) error {
 	e, ok := w.store.Get(id)
 	if !ok {
-		return errors.New("履歴に見つかりません")
+		return errNotFound
 	}
 	var png []byte
 	if e.Kind == KindImage {

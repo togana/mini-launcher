@@ -117,7 +117,7 @@ type Trigger struct {
 
 // Clearer は、メニューバーのメニューに「<Name>をすべて消去」を出す。
 type Clearer interface {
-	Clear()
+	Clear() error
 }
 
 type Summarizer interface {
