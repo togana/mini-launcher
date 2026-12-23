@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest";
-import { backslash, handleAt, hits, LINE_HEIGHT, moved, reshaped, type Arrow, type Box, type Label } from "./shapes";
+import { describe, expect, test, vi } from "vitest";
+import { fakeCanvas } from "../../test/canvas";
+import { backslash, drawShape, handleAt, hits, LINE_HEIGHT, moved, reshaped, type Arrow, type Box, type Label } from "./shapes";
 
 // 文字の幅だけを答える canvas（1文字を、文字の大きさの半分の幅とする）。
 const fake = {
@@ -63,6 +64,44 @@ describe("つかめる場所", () => {
     expect(at(label, 146, 110)).toBe(true);
     expect(at(label, 148, 110)).toBe(false);
     expect(at(label, 120, bottom + 8)).toBe(false);
+  });
+});
+
+describe("行の多いテキスト", () => {
+  const label = (y: number, size = 20): Label => ({ kind: "text", x: 0, y, text: Array.from({ length: 1000 }, (_, i) => `${i}`).join("\n"), color: "#34c759", size });
+
+  test("マウスが動くたびに測り直さない。文字の大きさを変えたら測り直す", () => {
+    const measureText = vi.fn(fake.measureText);
+    const counting = { ...fake, measureText, set font(value: string) { fake.font = value; } } as unknown as CanvasRenderingContext2D;
+    const shape = label(0);
+    for (let x = 0; x < 50; x++) expect(hits(counting, shape, x, 5, SLACK)).toBe(x <= 30 + SLACK);
+    expect(measureText).toHaveBeenCalledTimes(1000);
+    // 3文字は、大きさ 20 なら幅 30、40 なら幅 60。
+    expect(hits(counting, { ...shape, size: 40 }, 60, 5, SLACK)).toBe(true);
+  });
+
+  test("画像にかかる行は、記号が行からはみ出してかかるものも、すべて元の場所に描き、遠くの行は描かない", () => {
+    const paper = fakeCanvas();
+    const canvas = document.createElement("canvas");
+    canvas.width = 800;
+    canvas.height = 500;
+    const ctx = canvas.getContext("2d")!;
+    const line = 20 * LINE_HEIGHT;
+    for (const y of [0, 300, -5000, -25_800, 5000, -100_000]) {
+      ctx.clearRect(0, 0, 800, 500);
+      drawShape(ctx, label(y));
+      const drawn = paper.of(canvas).drawn().flatMap((d) => (d.kind === "text" ? [d] : []));
+      // 積み重なる記号は、上下に 9 行ぶんまではみ出すことにする。
+      const visible = Array.from({ length: 1000 }, (_, i) => i).filter((i) => y + (i + 10) * line > 0 && y + (i - 9) * line < 500);
+      const numbers = drawn.map((d) => Number(d.text));
+      expect(numbers).toEqual(expect.arrayContaining(visible));
+      expect(numbers.length).toBeLessThanOrEqual(visible.length + 4);
+      for (const d of drawn) {
+        expect(d.y).toBeCloseTo(y + (Number(d.text) + 0.5) * line + 8); // 行の中央（上に 0.9、下に 0.1）
+        expect(d.outline).toBe("#ffffff");
+      }
+    }
+    vi.restoreAllMocks();
   });
 });
 

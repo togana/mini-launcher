@@ -167,6 +167,7 @@ export function Editor() {
             autocorrect="off"
             autocapitalize="off"
             spellcheck={false}
+            onBeforeInput={editor.beforeinput}
             onInput={editor.input}
           />
         </div>
