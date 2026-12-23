@@ -419,3 +419,23 @@ func TestStaleTemporaryIndexIsRemoved(t *testing.T) {
 	}
 	same(t, "全消去のあとの書きかけ", exists(fresh), false)
 }
+
+// 開いたときに上限で減らした一覧を保存できなければ、ファイルの一覧には減らす前の項目が残る。その画像は消さない。
+func TestOpenKeepsImagesWhenItCannotSave(t *testing.T) {
+	r := &storeRun{t: t, dir: t.TempDir(), images: map[string][]byte{}}
+	t.Cleanup(func() { _ = os.Chmod(r.dir, 0o700) })
+	s := openStore(t, r.dir, Options{})
+	for i := range 3 {
+		name := fmt.Sprint("画像", i)
+		r.images[name] = testPNG(t, 4+i, 4, color.White)
+		if ok, err := s.AddImage(r.images[name], ""); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	want := r.viewOf(s)
+	r.ageFiles()
+	r.lock(true)
+	same(t, "減らした件数", openStore(t, r.dir, Options{MaxEntries: 1}).Len(), 1)
+	r.lock(false)
+	same(t, "上限を戻して開き直した一覧", r.viewOf(openStore(t, r.dir, Options{})), want)
+}

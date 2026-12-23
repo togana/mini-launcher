@@ -115,8 +115,12 @@ func Open(dir string, opts Options) (*Store, error) {
 			log.Printf("履歴を読めなかったので history.json.broken に移しました: %v", err)
 		}
 	}
-	s.applyLimitsLocked()
-	s.removeOrphans()
+	keep, drop := split(s.entries, s.limits, s.now())
+	s.entries = keep
+	// 減らした一覧を保存できなければ、ファイルの一覧にはまだ載っている画像があるので、片付けない。
+	if len(drop) == 0 || s.commitLocked(drop) == nil {
+		s.removeOrphans()
+	}
 	return s, nil
 }
 
