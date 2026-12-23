@@ -76,7 +76,10 @@ if [[ -n "$RELEASE" ]]; then
 	mkdir -p dist
 	# 中身は .app だけにする（自動アップデートは、zip の一番上にあるものが1つでないと入れ替えない）。
 	ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP" "dist/$ZIP"
-	(cd dist && shasum -a 256 "$ZIP" >checksums.txt)
+	# 1行目に版を入れる。CI がこのファイルに署名し、アプリは署名・版・ハッシュを確かめてから入れ替える
+	# （internal/signedrelease）。版がないと、前の版の zip と署名を新しい版に見せかけられる。
+	# 「#」で始まる行は、署名を見ない古い版のアプリと shasum -c では読み飛ばされる。
+	(cd dist && { echo "# MiniLauncher $VERSION" && shasum -a 256 "$ZIP"; } >checksums.txt)
 	echo "リリース用: dist/$ZIP と dist/checksums.txt"
 else
 	echo "起動: open $APP"
