@@ -32,14 +32,15 @@ func withDPI(data []byte, dpi float64) []byte {
 
 type fixture struct {
 	*Plugin
-	captured  []byte // 次に「撮れる」画像。nil なら、利用者がやめたことにする
-	captures  int
-	clipboard []byte
-	copied    [][]byte
-	copyErr   error
-	opened    []Shot
-	hidden    int
-	restored  int
+	captured   []byte // 次に「撮れる」画像。nil なら、利用者がやめたことにする
+	captures   int
+	clipboard  []byte
+	unreadable bool // クリップボードに画像はあるが、大きすぎて読ませてもらえない
+	copied     [][]byte
+	copyErr    error
+	opened     []Shot
+	hidden     int
+	restored   int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -54,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 			return os.WriteFile(path, f.captured, 0o600)
 		},
 		HasImage:  func() bool { return len(f.clipboard) > 0 },
-		ReadImage: func() ([]byte, bool) { return f.clipboard, len(f.clipboard) > 0 },
+		ReadImage: func() ([]byte, bool) { return f.clipboard, len(f.clipboard) > 0 && !f.unreadable },
 		CopyImage: func(data []byte) error {
 			if f.copyErr != nil {
 				return f.copyErr
@@ -167,6 +168,13 @@ func TestRun(t *testing.T) {
 	}
 	eq(t, "opened", f.opened, []Shot{{ID: "1", URL: "/plugin/screenshot/image/1", Width: 30, Height: 20}})
 	eq(t, "hidden", f.hidden, 0)
+
+	f.unreadable = true
+	if err := f.Run("clipboard", ""); err == nil || err.Error() != "クリップボードの画像が大きすぎるか、壊れているので開けません。" {
+		t.Errorf("Run(clipboard) with an image that is too large = %v", err)
+	}
+	eq(t, "opened (unchanged)", len(f.opened), 1)
+	f.unreadable = false
 
 	f.clipboard = []byte("broken")
 	if err := f.Run("clipboard", ""); err == nil {

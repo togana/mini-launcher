@@ -24,6 +24,7 @@ type Config struct {
 	Capture func(path string) error
 
 	// HasImage と ReadImage は、クリップボードの画像に注釈を入れるときに使う。
+	// 画面が展開しきれない大きさの画像は、ReadImage が返さない。
 	HasImage  func() bool
 	ReadImage func() (png []byte, ok bool)
 	CopyImage func(png []byte) error
@@ -130,6 +131,9 @@ func (p *Plugin) Run(itemID, _ string) error {
 			data, ok = p.cfg.ReadImage()
 		}
 		if !ok {
+			if p.cfg.HasImage != nil && p.cfg.HasImage() {
+				return errors.New("クリップボードの画像が大きすぎるか、壊れているので開けません。")
+			}
 			return errors.New("クリップボードに画像がありません。")
 		}
 		return p.open(data)
