@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 
 	"minilauncher/internal/native"
+	"minilauncher/internal/signedrelease"
 )
 
 // 更新の窓。Wails の標準の窓を写して、文言を日本語にしたもの。
@@ -19,17 +20,25 @@ import (
 //go:embed assets/update-window.html
 var updateWindowHTML string
 
+// リリースの署名を確かめる公開鍵。リリース版の証明書（MiniLauncher Release）の鍵と対になっている。
+//
+//go:embed assets/update-key.pem
+var updateKey []byte
+
 // startUpdater は、リリースのビルドで自動アップデートを始め、メニューに「アップデートを確認…」を足す。
-// 新しい版は GitHub Releases の zip（RELEASE=1 ./build.sh が作るもの）から取り、checksums.txt で確かめる。
+// 新しい版は GitHub Releases の zip（RELEASE=1 ./build.sh が作るもの）から取り、
+// checksums.txt とその署名で確かめる（internal/signedrelease）。
 // 手元のビルド（updateRepository が空）では何もしない。
 func startUpdater(app *application.App, menu *application.Menu) {
 	if updateRepository == "" {
 		return
 	}
-	source, err := github.New(github.Config{
-		Repository:    updateRepository,
-		ChecksumAsset: "checksums.txt",
-	})
+	releases, err := github.New(github.Config{Repository: updateRepository})
+	if err != nil {
+		log.Printf("自動アップデートを始められませんでした: %v", err)
+		return
+	}
+	source, err := signedrelease.New(releases, updateRepository, updateKey)
 	if err != nil {
 		log.Printf("自動アップデートを始められませんでした: %v", err)
 		return

@@ -2,7 +2,8 @@
 #
 #   1. main に push すると、tagpr が次のリリースの PR を作る（作ってあれば更新する）。
 #   2. その PR をマージすると、tagpr がタグを打ち、リリースを下書きで作る。
-#   3. 続けて macOS でビルドし、別のジョブで自己署名して、zip と checksums.txt を下書きに付けてから公開する。
+#   3. 続けて macOS でビルドし、別のジョブで自己署名して、zip と checksums.txt とその署名を
+#      下書きに付けてから公開する。
 #      アプリの自動アップデートは、公開されたリリースの zip を取りに来る。
 #
 # 3 のジョブは、外から取ってきたコードが署名鍵と書き込みトークンに届かないように分けてある。
@@ -217,6 +218,24 @@ jobs:
         run: |
           codesign --verify --deep --strict --verbose=2 build/MiniLauncher.app
           codesign -d -r- build/MiniLauncher.app
+
+      # 証明書と同じ鍵で checksums.txt に署名する。アプリは、埋め込んだ公開鍵（assets/update-key.pem）で確かめる。
+      # 署名が合わないものを公開すると、使っている人のアプリが更新できなくなるので、付ける前に同じ公開鍵で確かめる。
+      # 鍵はファイルに書き出さない。
+      - name: checksums.txt に署名する
+        env:
+          P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          set -o pipefail
+          printf '%s' "$P12" | base64 --decode |
+            /usr/bin/openssl pkcs12 -in /dev/stdin -passin env:P12_PASSWORD -nocerts -nodes |
+            /usr/bin/openssl dgst -sha256 -sign /dev/stdin -out dist/checksums.txt.sig dist/checksums.txt
+          if ! /usr/bin/openssl dgst -sha256 -verify assets/update-key.pem -signature dist/checksums.txt.sig dist/checksums.txt; then
+            echo "::error::署名が assets/update-key.pem と合いません。secrets の証明書と、この公開鍵の組を確かめてください。"
+            exit 1
+          fi
+          cat dist/checksums.txt
 
       - name: リリースに付けて公開する
         env:
