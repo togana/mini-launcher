@@ -181,11 +181,17 @@ func (p *Plugin) Clear() error {
 
 // ReadText は、いまクリップボードにある文字を返す。maxBytes バイトを超えるときは、読まずに tooLarge を返す。
 func (p *Plugin) ReadText(maxBytes int) (text string, tooLarge bool) {
-	contents := p.cfg.Pasteboard.Contents()
+	pb := p.cfg.Pasteboard
+	n := pb.ChangeCount()
+	contents := pb.Contents()
 	if !contents.HasString || contents.Concealed {
 		return "", false
 	}
-	return p.cfg.Pasteboard.ReadString(maxBytes)
+	text, tooLarge = pb.ReadString(maxBytes)
+	if !mayUse(pb, n) {
+		return "", false
+	}
+	return text, tooLarge
 }
 
 func (p *Plugin) CopyText(text string) error {
@@ -203,11 +209,16 @@ func (p *Plugin) HasImage() bool {
 
 // ReadImage は、いまクリップボードにある画像を PNG で返す。履歴に残せない大きさの画像は返さない。
 func (p *Plugin) ReadImage() (png []byte, ok bool) {
+	pb := p.cfg.Pasteboard
+	n := pb.ChangeCount()
 	if !p.HasImage() {
 		return nil, false
 	}
-	png = p.cfg.Pasteboard.ReadImagePNG(p.Store.opts.MaxImageBytes, maxImagePixels)
-	return png, len(png) > 0
+	png = pb.ReadImagePNG(p.Store.opts.MaxImageBytes, maxImagePixels)
+	if len(png) == 0 || !mayUse(pb, n) {
+		return nil, false
+	}
+	return png, true
 }
 
 func (p *Plugin) CopyImage(png []byte) error {

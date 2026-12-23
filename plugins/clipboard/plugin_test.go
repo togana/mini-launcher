@@ -52,6 +52,7 @@ func newPluginFixture(t *testing.T, configPath string) *pluginFixture {
 		t.Fatal(err)
 	}
 	p.changed = func() { f.changes++ }
+	p.Watcher.wait = noWait
 	f.Plugin = p
 	return f
 }
