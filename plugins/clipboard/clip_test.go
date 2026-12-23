@@ -436,10 +436,23 @@ func (f *fakePasteboard) copy(info Contents, text string, png []byte, paths ...s
 	f.info, f.text, f.png, f.paths = info, text, png, paths
 }
 
+func noWait(time.Duration) {}
+
+func newWatcherFixture(t *testing.T) (*fakePasteboard, *Store, *Watcher) {
+	t.Helper()
+	pb := &fakePasteboard{}
+	s := openStore(t, t.TempDir(), Options{})
+	w := NewWatcher(pb, s, 0)
+	w.wait = noWait
+	w.Poll()
+	return pb, s, w
+}
+
 func TestWatcherCapturesTextAndImages(t *testing.T) {
 	pb := &fakePasteboard{count: 41, info: Contents{HasString: true}, text: "from before launch", front: "Safari"}
 	s := openStore(t, t.TempDir(), Options{})
 	w := NewWatcher(pb, s, 0)
+	w.wait = noWait
 
 	if w.Poll() || s.Len() != 0 {
 		t.Fatal("first Poll captured pre-existing content")
@@ -503,6 +516,7 @@ func TestWatcherClassification(t *testing.T) {
 			pb := &fakePasteboard{}
 			s := openStore(t, t.TempDir(), Options{})
 			w := NewWatcher(pb, s, 0)
+			w.wait = noWait
 			w.Poll()
 			pb.copy(c.info, c.text, c.png, c.paths...)
 			added := w.Poll()
@@ -537,6 +551,7 @@ func TestWatcherDropsCopyThatChangesWhileReading(t *testing.T) {
 			pb := &fakePasteboard{}
 			s := openStore(t, t.TempDir(), Options{})
 			w := NewWatcher(pb, s, 0)
+			w.wait = noWait
 			w.Poll()
 
 			pb.copy(c.info, c.text, c.png)
@@ -574,6 +589,7 @@ func TestWatcherDropsFileCopyThatChangesWhileReading(t *testing.T) {
 			pb := &fakePasteboard{}
 			s := openStore(t, t.TempDir(), Options{})
 			w := NewWatcher(pb, s, 0)
+			w.wait = noWait
 			w.Poll()
 
 			pb.copy(Contents{HasFileURL: true}, "", nil, "/tmp/first.txt")
@@ -596,6 +612,7 @@ func TestWatcherSkipsOversizedText(t *testing.T) {
 	pb := &fakePasteboard{}
 	s := openStore(t, t.TempDir(), Options{MaxTextBytes: 8})
 	w := NewWatcher(pb, s, 0)
+	w.wait = noWait
 	w.Poll()
 
 	pb.copy(Contents{HasString: true}, "123456789", nil)
@@ -636,6 +653,7 @@ func TestCopyToPasteboard(t *testing.T) {
 	pb := &fakePasteboard{}
 	s := openStore(t, t.TempDir(), Options{})
 	w := NewWatcher(pb, s, 0)
+	w.wait = noWait
 	w.Poll()
 
 	shot := testPNG(t, 12, 12, color.White)

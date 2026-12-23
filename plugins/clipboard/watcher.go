@@ -37,16 +37,22 @@ type Watcher struct {
 
 	OnChange func()
 
+	wait func(time.Duration)
+
 	mu     sync.Mutex
 	primed bool
 	last   int64
 }
 
+// コピーに気づいてから、中身を見るまでの待ち時間。番号はクリップボードを空にした時点で進み、
+// 中身や「残さない」印は、そのあとで1つずつ載る。
+const settleDelay = 100 * time.Millisecond
+
 func NewWatcher(pb Pasteboard, store *Store, interval time.Duration) *Watcher {
 	if interval <= 0 {
 		interval = 500 * time.Millisecond
 	}
-	return &Watcher{pb: pb, store: store, interval: interval}
+	return &Watcher{pb: pb, store: store, interval: interval, wait: time.Sleep}
 }
 
 func (w *Watcher) Run(ctx context.Context) {
@@ -77,15 +83,15 @@ func (w *Watcher) Poll() bool {
 }
 
 // capture は、番号 n のコピーを履歴に残す。
-// 「履歴に残さない」の確認と中身の読み出しは別々の呼び出しなので、そのあいだに
-// パスワードなどがコピーされると、確認を通っていない中身を読んでしまう。
-// そこで残す直前に番号が n のままかを確かめ、変わっていたら捨てる（次の Poll が読み直す）。
+// 残す直前にもう一度 mayUse で確かめ、だめなら捨てる（別のコピーに変わったのなら、次の Poll が読む）。
 func (w *Watcher) capture(n int64) bool {
+	// 待つあいだに別のアプリへ切り替わることがあるので、コピー元は先に見ておく。
+	app := w.pb.FrontmostApp()
+	w.wait(settleDelay)
 	info := w.pb.Contents()
 	if info.Concealed {
 		return false
 	}
-	app := w.pb.FrontmostApp()
 	opts := w.store.opts
 
 	var text string
@@ -95,7 +101,7 @@ func (w *Watcher) capture(n int64) bool {
 
 	if info.HasImage && !isTextCopy(info, text) {
 		if png := w.pb.ReadImagePNG(opts.MaxImageBytes, maxImagePixels); len(png) > 0 {
-			if !w.unchanged(n) {
+			if !mayUse(w.pb, n) {
 				return false
 			}
 			if ok, err := w.store.AddImage(png, app); ok && err == nil {
@@ -105,19 +111,24 @@ func (w *Watcher) capture(n int64) bool {
 	}
 	if info.HasFileURL {
 		if paths := w.pb.ReadFilePaths(); len(paths) > 0 {
-			if !w.unchanged(n) {
+			if !mayUse(w.pb, n) {
 				return false
 			}
 			return w.store.AddText(strings.Join(paths, "\n"), app)
 		}
 	}
-	if !w.unchanged(n) {
+	if !mayUse(w.pb, n) {
 		return false
 	}
 	return w.store.AddText(text, app)
 }
 
-func (w *Watcher) unchanged(n int64) bool { return w.pb.ChangeCount() == n }
+// mayUse は、番号 n のときに読んだ中身を使ってよいかを、読んだあとで確かめる。
+// 「残さない」印の確認と中身の読み出しは別々の呼び出しなので、そのあいだに別のコピーに変わることも、
+// 同じコピーに印が足されることもある。印を足しても番号は変わらないので、両方を見る。
+func mayUse(pb Pasteboard, n int64) bool {
+	return !pb.Contents().Concealed && pb.ChangeCount() == n
+}
 
 // Excel や Word、Keynote などは文字をコピーしても見た目の画像を一緒に載せるので、
 // 画像を優先すると表のセルが画像として記録されてしまう。そこで
