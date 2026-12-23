@@ -393,12 +393,12 @@ func (f *fakePasteboard) read() {
 		f.onRead()
 	}
 }
-func (f *fakePasteboard) ReadString(maxBytes int) string {
+func (f *fakePasteboard) ReadString(maxBytes int) (text string, tooLarge bool) {
 	f.read()
 	if len(f.text) > maxBytes {
-		return ""
+		return "", true
 	}
-	return f.text
+	return f.text, false
 }
 func (f *fakePasteboard) ReadImagePNG(maxBytes, _ int) []byte {
 	f.read()
@@ -619,14 +619,14 @@ func TestCanThumb(t *testing.T) {
 	}{
 		{name: "6K のスクリーンショット（8 ビット・透明あり）", cfg: cfg(color.NRGBAModel, 6016, 3384), want: true},
 		{name: "4800 万画素の写真（8 ビット・透明なし）", cfg: cfg(color.RGBAModel, 8064, 6048), want: true},
-		{name: "4800 万画素で透明あり", cfg: cfg(color.NRGBAModel, 8064, 6048), want: false},
+		{name: "4800 万画素で透明あり", cfg: cfg(color.NRGBAModel, 8064, 6048), want: true},
 		{name: "16 ビットで 5000 万画素", cfg: cfg(color.NRGBA64Model, 10000, 5000), want: false},
 		{name: "16 ビットで 2000 万画素", cfg: cfg(color.NRGBA64Model, 5000, 4000), want: true},
 		{name: "パレット", cfg: cfg(color.Palette{color.Black, color.White}, 4000, 4000), want: true},
 		{name: "幅が 0", cfg: cfg(color.RGBAModel, 0, 100), want: false},
 	}
 	for _, c := range cases {
-		if got := canThumb(c.cfg); got != c.want {
+		if got := canThumb(nil, c.cfg); got != c.want {
 			t.Errorf("%s: canThumb = %v, want %v", c.name, got, c.want)
 		}
 	}

@@ -75,7 +75,8 @@ void ml_pb_get_info(ml_pb_info *out) {
     }
 }
 
-char *ml_pb_read_string(size_t max_bytes) {
+char *ml_pb_read_string(size_t max_bytes, int *too_large) {
+    *too_large = 0;
     @autoreleasepool {
         NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
         if (s == nil) {
@@ -83,6 +84,7 @@ char *ml_pb_read_string(size_t max_bytes) {
         }
         // UTF-16 の1単位は UTF-8 で1バイト以上になるので、length が上限を超えていれば UTF-8 でも超える。
         if (s.length > max_bytes || [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > max_bytes) {
+            *too_large = 1;
             return NULL;
         }
         return ml_strdup(s);
@@ -112,6 +114,11 @@ void *ml_pb_read_png(size_t max_bytes, size_t max_pixels, size_t *out_len) {
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         NSData *png = [pb dataForType:NSPasteboardTypePNG];
+        // 大きすぎる PNG のときは、ほかの種類も見に行かない。macOS は PNG から TIFF を作って渡すので、
+        // 見に行くだけで、その PNG が展開されてしまう。
+        if (png.length > 0 && !ml_image_fits(png, max_pixels)) {
+            return NULL;
+        }
         if (png.length == 0) {
             png = nil;
             for (NSString *type in ml_image_types()) {
@@ -170,7 +177,7 @@ long ml_pb_write_string(const char *utf8) {
     }
 }
 
-long ml_pb_write_png(const void *bytes, size_t len) {
+long ml_pb_write_png(const void *bytes, size_t len, size_t max_pixels) {
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         if (bytes == NULL || len == 0) {
@@ -182,6 +189,9 @@ long ml_pb_write_png(const void *bytes, size_t len) {
             return -1;
         }
         // PNG を受け取らないアプリ向けに TIFF も載せておく。
+        if (!ml_image_fits(png, max_pixels)) {
+            return (long)pb.changeCount;
+        }
         NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:png];
         NSData *tiff = [rep TIFFRepresentationUsingCompression:NSTIFFCompressionLZW factor:1.0];
         if (tiff.length > 0) {
