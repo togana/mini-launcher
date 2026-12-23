@@ -204,7 +204,7 @@ jobs:
           # 自己署名の証明書は「信頼されていない」扱いなので、名前ではなく SHA-1 で指定する。
           hash="$(security find-certificate -c "$SIGNING_IDENTITY" -Z "$keychain" | awk '/^SHA-1 hash:/ {print $3}')"
           if [[ -z "$hash" ]]; then
-            echo "::error::キーチェーンに「$SIGNING_IDENTITY」の証明書がありません。"
+            echo "::error::キーチェーンに「${SIGNING_IDENTITY}」の証明書がありません。"
             exit 1
           fi
           echo "CODESIGN_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
