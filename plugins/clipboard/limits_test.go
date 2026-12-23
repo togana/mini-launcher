@@ -172,6 +172,15 @@ func TestSetLimits(t *testing.T) {
 	same(t, "list", len(list(s)), 4)
 }
 
+func TestSizeLimitAllowsExactlyTheLimit(t *testing.T) {
+	s := openStore(t, t.TempDir(), Options{MaxBytes: 10})
+	s.AddText("aaaa", "")
+	s.AddText("bbbbbb", "")
+	same(t, "10 of 10 bytes", list(s), []string{"bbbbbb", "aaaa"})
+	s.AddText("c", "")
+	same(t, "11 of 10 bytes", list(s), []string{"c", "bbbbbb"})
+}
+
 func TestUsage(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, dir, Options{})

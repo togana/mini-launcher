@@ -12,6 +12,7 @@ const (
 
 	defaultHistoryMax  = 1000
 	defaultHistoryDays = 0
+	defaultHistoryMB   = 1024 // 1 GB
 
 	windowWidth  = 720
 	windowHeight = 440

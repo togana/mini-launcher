@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -88,8 +89,14 @@ func FileSize(bytes int64) string {
 		return Thousands(int(bytes)) + " B"
 	case bytes < 1024*1024:
 		return Thousands(int((bytes+512)/1024)) + " KB"
+	case bytes < 1024*1024*1024:
+		return tenths(bytes, 1024*1024) + " MB"
 	default:
-		tenths := (bytes*10 + 512*1024) / (1024 * 1024)
-		return Thousands(int(tenths/10)) + "." + string(rune('0'+tenths%10)) + " MB"
+		return tenths(bytes, 1024*1024*1024) + " GB"
 	}
+}
+
+func tenths(bytes, unit int64) string {
+	n := (bytes*10 + unit/2) / unit
+	return Thousands(int(n/10)) + "." + strconv.Itoa(int(n%10))
 }

@@ -31,24 +31,31 @@ const (
 )
 
 type Entry struct {
-	ID     string    `json:"id"`
-	Kind   Kind      `json:"kind"`
-	Text   string    `json:"text,omitempty"`
-	Width  int       `json:"width,omitempty"`
-	Height int       `json:"height,omitempty"`
-	Bytes  int       `json:"bytes"`
-	Hash   string    `json:"hash"`
-	App    string    `json:"app,omitempty"`
-	Time   time.Time `json:"time"`
+	ID     string `json:"id"`
+	Kind   Kind   `json:"kind"`
+	Text   string `json:"text,omitempty"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	Bytes  int    `json:"bytes"`
+	// 縮小版の大きさ。これを数えていなかったころの記録では 0。
+	ThumbBytes int       `json:"thumbBytes,omitempty"`
+	Hash       string    `json:"hash"`
+	App        string    `json:"app,omitempty"`
+	Time       time.Time `json:"time"`
 }
 
+func (e Entry) size() int64 { return int64(e.Bytes) + int64(e.ThumbBytes) }
+
+// Limits は、履歴に残す量の上限。MaxBytes と MaxAge は、0 なら上限なし。
 type Limits struct {
 	MaxEntries int
+	MaxBytes   int64
 	MaxAge     time.Duration
 }
 
 type Options struct {
 	MaxEntries    int
+	MaxBytes      int64
 	MaxAge        time.Duration
 	MaxTextBytes  int
 	MaxImageBytes int
@@ -61,9 +68,8 @@ func (o *Options) fill() {
 	if o.MaxEntries <= 0 {
 		o.MaxEntries = 200
 	}
-	if o.MaxAge < 0 {
-		o.MaxAge = 0
-	}
+	o.MaxBytes = max(o.MaxBytes, 0)
+	o.MaxAge = max(o.MaxAge, 0)
 	if o.MaxTextBytes <= 0 {
 		o.MaxTextBytes = 1 << 20
 	}
@@ -95,7 +101,7 @@ type Store struct {
 
 func Open(dir string, opts Options) (*Store, error) {
 	opts.fill()
-	s := &Store{dir: dir, opts: opts, limits: Limits{MaxEntries: opts.MaxEntries, MaxAge: opts.MaxAge}}
+	s := &Store{dir: dir, opts: opts, limits: Limits{opts.MaxEntries, opts.MaxBytes, opts.MaxAge}}
 	for _, d := range []string{dir, s.imageDir(), s.thumbDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -211,7 +217,7 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := Entry{
-		ID: newID(), Kind: KindImage, Width: cfg.Width, Height: cfg.Height, Bytes: len(pngData),
+		ID: newID(), Kind: KindImage, Width: cfg.Width, Height: cfg.Height, Bytes: len(pngData), ThumbBytes: len(thumb),
 		Hash: hash, App: app, Time: s.now(),
 	}
 	// 縮小版を作っているあいだに、同じ画像がほかから入ることがある。
@@ -260,10 +266,16 @@ func (s *Store) insertLocked(e Entry) {
 	s.commitLocked(drop)
 }
 
+// split は、新しい順に並んだ項目を、上限に収まるものと消すものに分ける。
+// 合計サイズを一度超えたら、それより古いものは小さくても残さない（途中だけが抜けた履歴にしない）。
 func split(entries []Entry, l Limits, now time.Time) (keep, drop []Entry) {
+	var total int64
 	for _, e := range entries {
 		expired := l.MaxAge > 0 && now.Sub(e.Time) > l.MaxAge
-		if expired || len(keep) >= l.MaxEntries {
+		if !expired {
+			total += e.size()
+		}
+		if expired || len(keep) >= l.MaxEntries || (l.MaxBytes > 0 && total > l.MaxBytes) {
 			drop = append(drop, e)
 		} else {
 			keep = append(keep, e)
@@ -306,9 +318,8 @@ func (s *Store) SetLimits(l Limits, remove bool) (removes int, applied bool) {
 	if l.MaxEntries <= 0 {
 		l.MaxEntries = s.limits.MaxEntries
 	}
-	if l.MaxAge < 0 {
-		l.MaxAge = 0
-	}
+	l.MaxBytes = max(l.MaxBytes, 0)
+	l.MaxAge = max(l.MaxAge, 0)
 	_, drop := split(s.entries, l, s.now())
 	if len(drop) > 0 && !remove {
 		return len(drop), false

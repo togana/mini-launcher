@@ -62,6 +62,7 @@ func TestThousandsAndFileSize(t *testing.T) {
 	sizes := map[int64]string{
 		0: "0 B", 1023: "1,023 B", 1024: "1 KB", 1536: "2 KB", 246784: "241 KB",
 		1024 * 1024: "1.0 MB", 1024*1024 + 512*1024: "1.5 MB", 12*1024*1024 + 400*1024: "12.4 MB",
+		1024 * 1024 * 1024: "1.0 GB", 1536 * 1024 * 1024: "1.5 GB",
 	}
 	for n, want := range sizes {
 		if got := FileSize(n); got != want {

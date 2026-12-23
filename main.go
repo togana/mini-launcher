@@ -55,16 +55,17 @@ func main() {
 	config := settings.Open(filepath.Join(dataDir, "settings.json"))
 
 	history, err := clipboard.New(clipboard.Config{
-		Dir:               filepath.Join(dataDir, "clipboard"),
-		Settings:          config,
-		Pasteboard:        clipboard.System(),
-		AppName:           appName,
-		DefaultMaxEntries: defaultHistoryMax,
-		DefaultKeepDays:   defaultHistoryDays,
-		Hotkey:            defaultHotkeyClipboard,
-		PollInterval:      pollInterval,
-		ExpireInterval:    expireInterval,
-		MaxResults:        maxResults,
+		Dir:                 filepath.Join(dataDir, "clipboard"),
+		Settings:            config,
+		Pasteboard:          clipboard.System(),
+		AppName:             appName,
+		DefaultMaxEntries:   defaultHistoryMax,
+		DefaultKeepDays:     defaultHistoryDays,
+		DefaultMaxMegabytes: defaultHistoryMB,
+		Hotkey:              defaultHotkeyClipboard,
+		PollInterval:        pollInterval,
+		ExpireInterval:      expireInterval,
+		MaxResults:          maxResults,
 	})
 	if err != nil {
 		log.Fatal(err)

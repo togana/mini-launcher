@@ -201,7 +201,7 @@ func TestStoreWritesHistoryFileInReleasedShape(t *testing.T) {
 	delete(got[0], "hash")
 
 	want := []map[string]any{
-		{"kind": "image", "width": 30.0, "height": 20.0, "bytes": float64(len(shot)), "app": "Preview", "time": "2026-12-01T09:02:00Z"},
+		{"kind": "image", "width": 30.0, "height": 20.0, "bytes": float64(len(shot)), "thumbBytes": float64(len(shot)), "app": "Preview", "time": "2026-12-01T09:02:00Z"},
 		{"kind": "text", "text": "hello", "bytes": 5.0, "hash": "306f89347195cc05509ddca47462e259", "app": "Safari", "time": "2026-12-01T09:01:00Z"},
 		{"kind": "text", "text": "no app", "bytes": 6.0, "hash": "585c4c4b869662a0176d5d025b968b91", "time": "2026-12-01T09:00:00Z"},
 	}
