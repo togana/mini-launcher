@@ -130,7 +130,7 @@ async function driver(h: History, observe: Observe) {
       });
       observe(`shot ${i + 1}`, { sizes, hidden: hidden(), canvas: { width: screen.canvas.width, height: screen.canvas.height } });
     }
-    screen.key("Escape", { code: "Escape" });
+    backend.emit("editor-close", undefined);
     flush();
     observe("closed", { width: widthOf(), ratio: frame.style.getPropertyValue("aspect-ratio"), hidden: hidden() });
   } finally {

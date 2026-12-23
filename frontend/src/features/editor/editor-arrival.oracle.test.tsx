@@ -226,6 +226,8 @@ async function driver(h: History, observe: Observe) {
     settledAt.set(k, Date.now() + LOAD_MS);
     return new Promise((resolve, reject) => loads.push({ k, resolve, reject }));
   });
+  // esc はコピーしてから閉じる。ここでは、コピーがその場で終わるようにする（途中のことは editor-images.oracle.test.tsx が見る）。
+  const toBlob = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["png"], { type: "image/png" })));
   try {
     screen = await openEditor(backend, null);
     const s = screen;
@@ -262,6 +264,8 @@ async function driver(h: History, observe: Observe) {
       } else if (op === "esc") s.key("Escape", { code: "Escape" });
       else if (op === "close") backend.emit("editor-close", undefined);
       flush();
+      // 時計を進めずに、esc のコピーを終わらせる。
+      await vi.advanceTimersByTimeAsync(0);
       if (before !== null && imageOn() === null) blankAt = Date.now();
       await vi.advanceTimersByTimeAsync(ms);
       flush();
@@ -274,6 +278,7 @@ async function driver(h: History, observe: Observe) {
     globalThis.requestAnimationFrame = realFrame;
     Object.assign(backend.handlers, { EditorShot, EditorReady, EditorClose });
     decode.mockRestore();
+    toBlob.mockRestore();
     errors.mockRestore();
     vi.useRealTimers();
   }
@@ -398,7 +403,7 @@ oracleProperty({
       "esc か Go からの「閉じる」で、画像が出ていれば、空の画面が描かれてから、その番号で EditorClose を呼ぶ。画像を受け取れていなければ、Go がいま出している画像を聞いて、その番号で呼ぶ。ただし、聞いているあいだに画像が届いたら閉じず、Go が何も出していないか、聞けなければ、何もしない。どの番号でも、呼ぶのは 1 回だけ。",
     authority:
       "editor.test.tsx「画像を受け取れていない画面でも、…で、Go がいま出している画像を閉じてもらう」「画像を受け取れていない画面で esc を続けて押しても、EditorClose は 1 回だけ」「画像を受け取れていなくて、Go も何も出していなければ、esc では何もしない」「Go にいま出している画像を聞いているあいだに画像が届いたら、その画像は閉じない」「Go にいま出している画像を聞けなかったら、何もしない」「閉じている途中にもう一度 esc を押しても、EditorClose は 1 回だけ」",
-    limits: "本物の Go は、閉じるとウィンドウごと捨てる。ここでは、閉じたあとの画面にも次の画像を渡して、続きを見る。",
+    limits: "esc のコピーは、その場で成功するとする（返事を待つあいだと、失敗したときは、コピーの返事の法則が受け持つ）。本物の Go は、閉じるとウィンドウごと捨てる。ここでは、閉じたあとの画面にも次の画像を渡して、続きを見る。",
   },
   histories: histories([
     prefixed("closed unseen, twice", ["asked twice", "closed unseen"], steps("lose", "esc", "close", "answer", "answer")),

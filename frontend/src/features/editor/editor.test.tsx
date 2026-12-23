@@ -1859,6 +1859,7 @@ describe("コピー", () => {
     "⌘C": () => letter("C", { metaKey: true }),
     "メニューの「コピー」": menuCopy,
     "コピーのボタン": () => screen.click(screen.$("#copy")!),
+    esc: () => screen.key("Escape"),
   };
 
   test.each(Object.keys(triggers))("%s で、注釈を焼き込んだ元の大きさの画像を送り、送り終えてから閉じる", async (name) => {
@@ -2063,7 +2064,7 @@ describe("コピー", () => {
     screen.key("Enter");
     await screen.settle(() => expect(backend.posts).toHaveLength(1));
 
-    screen.key("Escape");
+    backend.emit("editor-close", undefined);
 
     await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
     expect(backend.aborted).toEqual([backend.posts[0]]);
@@ -2077,6 +2078,40 @@ describe("コピー", () => {
     expect(backend.aborted).toHaveLength(1);
   });
 
+  test("送っている最中の esc では、送るのをやめず、送り終えてから閉じる", async () => {
+    const sending = deferred<Response>();
+    backend.respond = () => sending.promise;
+    await annotate();
+
+    screen.key("Escape");
+    screen.key("Escape", { repeat: true });
+    await screen.settle(() => expect(backend.posts).toHaveLength(1));
+    expect(screen.key("Escape").defaultPrevented).toBe(true);
+    await screen.idle();
+    expect(backend.posts).toHaveLength(1);
+    expect(backend.aborted).toEqual([]);
+    expect(calls("EditorClose")).toEqual([]);
+
+    sending.resolve(ok());
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+    expect(backend.aborted).toEqual([]);
+  });
+
+  // このウィンドウには閉じるボタンがないので、コピーが失敗し続けても esc で出られるようにする。
+  test("コピーできなかった理由が出ているあいだの esc は、コピーせずに閉じる", async () => {
+    await annotate();
+    backend.respond = () => new Response("だめ", { status: 500 });
+    screen.key("Escape");
+    await screen.settle(() => expect(screen.hints()).toBe("だめ"));
+    expect(calls("EditorClose")).toEqual([]);
+    expect(drawn()).toHaveLength(2);
+
+    screen.key("Escape");
+
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+    expect(backend.posts).toHaveLength(1);
+  });
+
   test("送る画像を作っている最中に閉じたら、送らない", async () => {
     let finish = () => {};
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => {
@@ -2085,7 +2120,7 @@ describe("コピー", () => {
     await annotate();
     screen.key("Enter");
 
-    screen.key("Escape");
+    backend.emit("editor-close", undefined);
     await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
     finish();
     await screen.idle();
@@ -2186,7 +2221,7 @@ describe("閉じる", () => {
     "Go からの「閉じる」（ウィンドウの閉じるボタン）": () => backend.emit("editor-close", undefined),
   };
 
-  test.each(Object.keys(closers))("%s で、画面を空にしてから、開いたときの番号で EditorClose を呼ぶ", async (name) => {
+  test("Go からの「閉じる」で、コピーせず、画面を空にしてから、開いたときの番号で EditorClose を呼ぶ", async () => {
     const seen: unknown[] = [];
     backend.handlers.EditorClose = (token) => {
       seen.push({ token, src: src(), size: size(), drawn: drawn(), undo: screen.canUndo() });
@@ -2200,7 +2235,7 @@ describe("閉じる", () => {
     screen.key("Escape");
     await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
 
-    closers[name]();
+    backend.emit("editor-close", undefined);
 
     // 空にした画面が描かれるのを待つので、その場では呼ばない。
     expect(calls("EditorClose")).toEqual([]);
@@ -2283,7 +2318,7 @@ describe("閉じる", () => {
   test("閉じている途中にもう一度 esc を押しても、EditorClose は 1 回だけ", async () => {
     screen = await openEditor(backend);
 
-    screen.key("Escape");
+    backend.emit("editor-close", undefined);
     screen.key("Escape");
     backend.emit("editor-close", undefined);
 
@@ -2309,7 +2344,7 @@ describe("閉じる", () => {
   test("閉じたあとは、キーも Go からの「閉じる」も効かない。EditorClose は 1 回だけ", async () => {
     // 閉じたあとの esc と「閉じる」は Go にいま出している画像を聞くが、Go はもう何も出していない。
     screen = await openEditor(backend);
-    screen.key("Escape");
+    backend.emit("editor-close", undefined);
     await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
 
     const events = [screen.key("Enter"), letter("C", { metaKey: true }), menuCopy()];

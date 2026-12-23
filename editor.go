@@ -144,7 +144,7 @@ func (e *editor) close(token int) {
 }
 
 // owns は、window がいま使っている注釈のウィンドウかどうかを返す。閉じるときのフックが、利用者が閉じようと
-// したのか（esc と同じく画面に閉じてもらう）、捨てるために閉じているのかを見分けるのに使う。
+// したのか（画面に閉じてもらう）、捨てるために閉じているのかを見分けるのに使う。
 func (e *editor) owns(window *application.WebviewWindow) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
