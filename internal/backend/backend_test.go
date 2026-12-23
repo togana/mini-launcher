@@ -54,11 +54,12 @@ type fullPlugin struct {
 	cleared int
 }
 
-func (f *fullPlugin) Clear() {
+func (f *fullPlugin) Clear() error {
 	if f.info.ID == "notes" {
 		panic("broken notes")
 	}
 	f.cleared++
+	return nil
 }
 
 func (f *fullPlugin) Preview(id string) (plugins.Preview, error) {

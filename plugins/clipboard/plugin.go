@@ -58,6 +58,9 @@ var (
 	keepDaysChoices   = []int{1, 3, 7, 14, 30, 90, 180, 365, 0}
 )
 
+// 形がずれると、メニューから「すべて消去」が黙って消える。
+var _ plugins.Clearer = (*Plugin)(nil)
+
 type retention struct {
 	MaxEntries int `json:"maxEntries"`
 	KeepDays   int `json:"keepDays"`
@@ -144,7 +147,7 @@ func (p *Plugin) Run(entryID, _ string) error {
 func (p *Plugin) Preview(entryID string) (plugins.Preview, error) {
 	e, ok := p.Store.Get(entryID)
 	if !ok {
-		return plugins.Preview{}, errors.New("履歴に見つかりません")
+		return plugins.Preview{}, errNotFound
 	}
 	var preview plugins.Preview
 	if e.App != "" {
@@ -165,15 +168,13 @@ func (p *Plugin) Preview(entryID string) (plugins.Preview, error) {
 }
 
 func (p *Plugin) Remove(entryID string) error {
-	if !p.Store.Delete(entryID) {
-		return errors.New("履歴に見つかりません")
-	}
-	return nil
+	return p.Store.Delete(entryID)
 }
 
-func (p *Plugin) Clear() {
-	p.Store.Clear()
+func (p *Plugin) Clear() error {
+	err := p.Store.Clear()
 	p.changed()
+	return err
 }
 
 func (p *Plugin) ReadText() (text string, ok bool) {

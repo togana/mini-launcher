@@ -351,7 +351,11 @@ func ClearItems(b *Backend) []MenuItem {
 		if c, ok := b.plugins[i].(plugins.Clearer); ok {
 			items = append(items, MenuItem{
 				Label: info.Name + "をすべて消去",
-				Run:   func() { _ = guard(info.ID, func() error { c.Clear(); return nil }) },
+				Run: func() {
+					if err := guard(info.ID, c.Clear); err != nil {
+						log.Printf("%sを消去できませんでした: %v", info.Name, err)
+					}
+				},
 			})
 		}
 	}

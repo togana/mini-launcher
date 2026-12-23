@@ -214,7 +214,7 @@ func TestStoreDeleteClearTouch(t *testing.T) {
 		t.Fatalf("after Touch = %v, want %v", got, want)
 	}
 
-	if !s.Delete(imgID) || s.Delete("nope") {
+	if s.Delete(imgID) != nil || s.Delete("nope") == nil {
 		t.Error("Delete returned the wrong result")
 	}
 	if exists(s.ImagePath(imgID)) {

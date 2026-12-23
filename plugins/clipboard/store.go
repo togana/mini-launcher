@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,6 +79,11 @@ func (o *Options) fill() {
 // 4800 万画素のカメラの写真が収まる大きさにしてある。
 const maxImagePixels = 50_000_000
 
+var (
+	errNotFound = errors.New("履歴に見つかりません")
+	errNotSaved = errors.New("履歴を保存できなかったので、消していません。")
+)
+
 type Store struct {
 	dir  string
 	opts Options
@@ -96,14 +102,12 @@ func Open(dir string, opts Options) (*Store, error) {
 		}
 	}
 	data, err := os.ReadFile(s.indexPath())
-	readable := true
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, &s.entries); err != nil {
-			readable = false
 			s.entries = nil
 			if err := atomicfile.SetAside(s.indexPath()); err != nil {
 				return nil, err
@@ -111,27 +115,30 @@ func Open(dir string, opts Options) (*Store, error) {
 			log.Printf("履歴を読めなかったので history.json.broken に移しました: %v", err)
 		}
 	}
-	if s.applyLimitsLocked() > 0 {
-		s.saveLocked()
-	}
-	// 一覧が読めなかったときは、どの画像も一覧に載っていないように見える。
-	// そこで片付けると、.broken から戻せたはずの画像まで消してしまう。
-	if readable {
+	keep, drop := split(s.entries, s.limits, s.now())
+	s.entries = keep
+	// 減らした一覧を保存できなければ、ファイルの一覧にはまだ載っている画像があるので、片付けない。
+	if len(drop) == 0 || s.commitLocked(drop) == nil {
 		s.removeOrphans()
 	}
 	return s, nil
 }
 
+// now は、壁時計の時刻だけを返す。
+// time.Now に付いてくる経過時間の目盛りは Mac のスリープ中に止まるので、
+// 残したまま引き算すると、眠っていた分だけ履歴の期限が延びてしまう。
 func (s *Store) now() time.Time {
+	now := time.Now
 	if s.opts.Now != nil {
-		return s.opts.Now()
+		now = s.opts.Now
 	}
-	return time.Now()
+	return now().Round(0)
 }
 
-func (s *Store) indexPath() string { return filepath.Join(s.dir, "history.json") }
-func (s *Store) imageDir() string  { return filepath.Join(s.dir, "images") }
-func (s *Store) thumbDir() string  { return filepath.Join(s.dir, "thumbs") }
+func (s *Store) indexPath() string  { return filepath.Join(s.dir, "history.json") }
+func (s *Store) brokenPath() string { return s.indexPath() + ".broken" }
+func (s *Store) imageDir() string   { return filepath.Join(s.dir, "images") }
+func (s *Store) thumbDir() string   { return filepath.Join(s.dir, "thumbs") }
 
 var idPattern = regexp.MustCompile(`^[a-z0-9]{1,40}$`)
 
@@ -163,7 +170,8 @@ func (s *Store) AddText(text, app string) bool {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.bumpLocked(hash, app) {
+	if i := s.findLocked(hash); i >= 0 {
+		s.bumpLocked(i, app)
 		return true
 	}
 	s.insertLocked(Entry{
@@ -184,52 +192,69 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	hash := hashOf(KindImage, pngData)
 
 	s.mu.Lock()
-	if s.bumpLocked(hash, app) {
+	if i := s.findLocked(hash); i >= 0 && s.hasImage(s.entries[i]) {
+		s.bumpLocked(i, app)
 		s.mu.Unlock()
 		return true, nil
 	}
 	s.mu.Unlock()
 
-	id := newID()
-	if err := os.WriteFile(s.ImagePath(id), pngData, 0o600); err != nil {
-		return false, err
-	}
+	// 時間がかかるので、ほかの操作を待たせないようにロックの外で作る。
+	var thumb []byte
 	if canThumb(cfg) {
-		if thumb, err := makeThumb(pngData, s.opts.ThumbSide); err == nil {
-			_ = os.WriteFile(s.ThumbPath(id), thumb, 0o600)
-		}
+		thumb, _ = makeThumb(pngData, s.opts.ThumbSide)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.insertLocked(Entry{
-		ID: id, Kind: KindImage, Width: cfg.Width, Height: cfg.Height, Bytes: len(pngData),
+	e := Entry{
+		ID: newID(), Kind: KindImage, Width: cfg.Width, Height: cfg.Height, Bytes: len(pngData),
 		Hash: hash, App: app, Time: s.now(),
-	})
+	}
+	// 縮小版を作っているあいだに、同じ画像がほかから入ることがある。
+	// 画像のファイルだけが無くなった項目も、ここで書き直して元に戻す。
+	i := s.findLocked(hash)
+	if i >= 0 {
+		e = s.entries[i]
+	}
+	if err := atomicfile.Write(s.ImagePath(e.ID), pngData, 0o600); err != nil {
+		return false, err
+	}
+	if thumb != nil {
+		_ = atomicfile.Write(s.ThumbPath(e.ID), thumb, 0o600)
+	}
+	if i >= 0 {
+		s.bumpLocked(i, app)
+	} else {
+		s.insertLocked(e)
+	}
 	return true, nil
 }
 
-func (s *Store) bumpLocked(hash, app string) bool {
-	for i, e := range s.entries {
-		if e.Hash != hash {
-			continue
-		}
-		e.Time = s.now()
-		if app != "" {
-			e.App = app
-		}
-		copy(s.entries[1:i+1], s.entries[:i])
-		s.entries[0] = e
-		s.saveLocked()
-		return true
+func (s *Store) hasImage(e Entry) bool {
+	info, err := os.Stat(s.ImagePath(e.ID))
+	return err == nil && info.Size() == int64(e.Bytes)
+}
+
+func (s *Store) findLocked(hash string) int {
+	return slices.IndexFunc(s.entries, func(e Entry) bool { return e.Hash == hash })
+}
+
+func (s *Store) bumpLocked(i int, app string) {
+	e := s.entries[i]
+	e.Time = s.now()
+	if app != "" {
+		e.App = app
 	}
-	return false
+	copy(s.entries[1:i+1], s.entries[:i])
+	s.entries[0] = e
+	_ = s.saveLocked()
 }
 
 func (s *Store) insertLocked(e Entry) {
-	s.entries = append([]Entry{e}, s.entries...)
-	s.applyLimitsLocked()
-	s.saveLocked()
+	keep, drop := split(append([]Entry{e}, s.entries...), s.limits, s.now())
+	s.entries = keep
+	s.commitLocked(drop)
 }
 
 func split(entries []Entry, l Limits, now time.Time) (keep, drop []Entry) {
@@ -246,14 +271,24 @@ func split(entries []Entry, l Limits, now time.Time) (keep, drop []Entry) {
 
 func (s *Store) applyLimitsLocked() int {
 	keep, drop := split(s.entries, s.limits, s.now())
-	if len(drop) == 0 {
-		return 0
+	if len(drop) > 0 {
+		s.entries = keep
+		s.commitLocked(drop)
 	}
-	s.entries = keep
+	return len(drop)
+}
+
+// commitLocked は、一覧を保存してから、一覧から外した項目の画像を消す。
+// 先に画像を消すと、保存できなかったときや途中で落ちたときに、画像の無い項目が一覧に戻ってくる。
+// 保存できなければ画像は残り、次に開いたときに片付く。
+func (s *Store) commitLocked(drop []Entry) error {
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
 	for _, e := range drop {
 		s.removeFiles(e)
 	}
-	return len(drop)
+	return nil
 }
 
 func (s *Store) Limits() Limits {
@@ -276,20 +311,14 @@ func (s *Store) SetLimits(l Limits, remove bool) (removes int, applied bool) {
 		return len(drop), false
 	}
 	s.limits = l
-	if s.applyLimitsLocked() > 0 {
-		s.saveLocked()
-	}
+	s.applyLimitsLocked()
 	return len(drop), true
 }
 
 func (s *Store) Expire() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := s.applyLimitsLocked()
-	if n > 0 {
-		s.saveLocked()
-	}
-	return n
+	return s.applyLimitsLocked()
 }
 
 func (s *Store) Usage() (entries int, bytes int64) {
@@ -314,7 +343,7 @@ func (s *Store) removeFiles(e Entry) {
 	}
 }
 
-func (s *Store) saveLocked() {
+func (s *Store) saveLocked() error {
 	data, err := json.MarshalIndent(s.entries, "", " ")
 	if err == nil {
 		err = atomicfile.Write(s.indexPath(), data, 0o600)
@@ -322,21 +351,43 @@ func (s *Store) saveLocked() {
 	if err != nil {
 		log.Printf("履歴を保存できませんでした: %v", err)
 	}
+	return err
+}
+
+// leftovers は、保存の途中で落ちたときに残る、履歴の一覧の書きかけ。
+func (s *Store) leftovers() []string {
+	files, _ := filepath.Glob(s.indexPath() + ".*.tmp")
+	return files
+}
+
+func (s *Store) imageFiles() []string {
+	var files []string
+	for _, dir := range []string{s.imageDir(), s.thumbDir()} {
+		found, _ := os.ReadDir(dir)
+		for _, f := range found {
+			files = append(files, filepath.Join(dir, f.Name()))
+		}
+	}
+	return files
 }
 
 func (s *Store) removeOrphans() {
-	known := map[string]bool{}
-	for _, e := range s.entries {
-		known[e.ID+".png"] = true
-	}
-	for _, dir := range []string{s.imageDir(), s.thumbDir()} {
-		files, _ := os.ReadDir(dir)
-		for _, f := range files {
-			info, err := f.Info()
-			if known[f.Name()] || err != nil || time.Since(info.ModTime()) < time.Minute {
-				continue
+	stale := s.leftovers()
+	// 読めなかった一覧があるうちは、一覧に無い画像も、そこから戻せるかもしれないので残す。
+	if _, err := os.Stat(s.brokenPath()); errors.Is(err, os.ErrNotExist) {
+		known := map[string]bool{}
+		for _, e := range s.entries {
+			known[e.ID+".png"] = true
+		}
+		for _, file := range s.imageFiles() {
+			if !known[filepath.Base(file)] {
+				stale = append(stale, file)
 			}
-			_ = os.Remove(filepath.Join(dir, f.Name()))
+		}
+	}
+	for _, file := range stale {
+		if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) >= time.Minute {
+			_ = os.Remove(file)
 		}
 	}
 }
@@ -360,13 +411,15 @@ func (s *Store) List(query string, limit int) []Entry {
 	return out
 }
 
+func (s *Store) indexLocked(id string) int {
+	return slices.IndexFunc(s.entries, func(e Entry) bool { return e.ID == id })
+}
+
 func (s *Store) Get(id string) (Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, e := range s.entries {
-		if e.ID == id {
-			return e, true
-		}
+	if i := s.indexLocked(id); i >= 0 {
+		return s.entries[i], true
 	}
 	return Entry{}, false
 }
@@ -374,36 +427,46 @@ func (s *Store) Get(id string) (Entry, bool) {
 func (s *Store) Touch(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, e := range s.entries {
-		if e.ID == id {
-			s.bumpLocked(e.Hash, "")
-			return
-		}
+	if i := s.indexLocked(id); i >= 0 {
+		s.bumpLocked(i, "")
 	}
 }
 
-func (s *Store) Delete(id string) bool {
+// Delete は、消したことを保存できなければ、消さずに失敗を返す。
+// 一覧からだけ消すと、次に開いたときに黙って戻ってくる。
+func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, e := range s.entries {
-		if e.ID == id {
-			s.entries = append(s.entries[:i], s.entries[i+1:]...)
-			s.removeFiles(e)
-			s.saveLocked()
-			return true
-		}
+	i := s.indexLocked(id)
+	if i < 0 {
+		return errNotFound
 	}
-	return false
+	before := s.entries
+	s.entries = slices.Concat(before[:i], before[i+1:])
+	if err := s.commitLocked(before[i : i+1]); err != nil {
+		s.entries = before
+		return errNotSaved
+	}
+	return nil
 }
 
-func (s *Store) Clear() {
+// Clear は、一覧に載っていないもの（読めなかった一覧、書きかけ、片付け前の画像）も含めて消す。
+func (s *Store) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, e := range s.entries {
-		s.removeFiles(e)
-	}
+	before := s.entries
 	s.entries = nil
-	s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.entries = before
+		return err
+	}
+	var failed error
+	for _, file := range slices.Concat([]string{s.brokenPath()}, s.leftovers(), s.imageFiles()) {
+		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
 }
 
 func (s *Store) Len() int {
