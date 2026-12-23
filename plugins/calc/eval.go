@@ -113,8 +113,9 @@ func lex(src string) []token {
 		case strings.IndexByte("+-*/^%(),", c) >= 0:
 			switch c {
 			case '(':
-				afterName := len(tokens) > 0 && tokens[len(tokens)-1].kind == tokName
-				calls = append(calls, afterName)
+				// mod は名前で書く演算子なので、続く括弧は引数ではない。
+				call := len(tokens) > 0 && tokens[len(tokens)-1].kind == tokName && tokens[len(tokens)-1].text != "mod"
+				calls = append(calls, call)
 			case ')':
 				if len(calls) > 0 {
 					calls = calls[:len(calls)-1]
