@@ -3,7 +3,7 @@
 # 依存の更新は check が通れば入れてよい。
 #
 # Wails が入っている PR だけは自動マージしない。assets/update-window.html（Wails の更新の窓を写したもの）を、
-# 元の窓と見比べてから手でマージする。
+# 元の窓と見比べてから手でマージする。予約は PR が変わっても残るので、変わるたびに取り消してから決め直す。
 #
 # この workflow にはアクション（uses:）を足さない。Dependabot がそのアクションを上げる PR を作ると、
 # 新しい版が、check もマージも待たずに、書き込みトークンを持ってここで動いてしまうため。
@@ -13,6 +13,11 @@ name: dependabot-automerge
 on:
   pull_request:
     types: [opened, reopened, synchronize]
+
+# 続けて push されたら、前の回を止める。前の回が古い差分を見て、あとから予約し直さないように。
+concurrency:
+  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -29,6 +34,11 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           ACTION: ${{ github.event.action }}
         run: |
+          # Wails のない PR に、あとから Wails が加わることがある。先に取り消しておけば、途中で失敗しても予約は残らない。
+          reserved="$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [[ "$reserved" == true ]]; then
+            gh pr merge "$PR_URL" --disable-auto
+          fi
           # 差分を読めなければ、Wails が入っているか分からないので、予約せずに失敗させる。
           diff="$(gh pr diff "$PR_URL")"
           if [[ -z "$diff" ]]; then
@@ -38,7 +48,7 @@ jobs:
           # 足した行と消した行だけを見る（前後の行に Wails が写っているだけの PR は止めない）。
           if grep -E '^[+-].*(wailsapp/wails|@wailsio/)' <<<"$diff"; then
             echo "Wails が入っているので、自動マージしません。"
-            if [[ "$ACTION" == opened ]]; then
+            if [[ "$ACTION" == opened || "$reserved" == true ]]; then
               gh pr comment "$PR_URL" --body "Wails が上がるので自動マージしません。assets/update-window.html と、Wails の pkg/updater/assets/window.html を見比べてからマージしてください。"
             fi
             exit 0
