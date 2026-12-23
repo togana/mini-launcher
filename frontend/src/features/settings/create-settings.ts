@@ -31,6 +31,8 @@ export function createSettings(views: () => View[]) {
   const recording = () => take()?.id ?? null;
 
   let session = 0;
+  // 警告を見せているあいだに届いて、まだ読み直していない知らせがあるか。
+  let missed = false;
   // Go への頼みは、前の返事を待って1つずつ送る。待つ間に行や警告が変わることがあるので、
   // 何への操作かは、押したとき（enqueue の前）に決めておく。
   let queue: Promise<void> = Promise.resolve();
@@ -77,6 +79,7 @@ export function createSettings(views: () => View[]) {
 
   async function reload() {
     const mine = session;
+    missed = false;
     const next = await api.settings();
     if (mine !== session) return;
     setView(next);
@@ -105,15 +108,21 @@ export function createSettings(views: () => View[]) {
     reset();
   }
 
+  // 確かめている途中で中身を動かさないよう、警告を見せているあいだは、消えるまで待つ。
   function refresh() {
-    if (view() && !recording() && !pending()) enqueue(reload);
+    if (view()) enqueue(() => (pending() ? void (missed = true) : reload()));
+  }
+
+  function dismiss() {
+    setPending(null);
+    if (missed) enqueue(reload);
   }
 
   function select(i: number) {
     const next = Math.max(0, Math.min(i, rows().length - 1));
     if (next === index()) return;
     setSelected(next);
-    setPending(null);
+    dismiss();
     setNotice("");
     flush();
   }
@@ -121,7 +130,6 @@ export function createSettings(views: () => View[]) {
   function startRecording(row: Row) {
     setTake({ id: row.id });
     setHeld([]);
-    setPending(null);
     setNotice("");
     flush();
     enqueue(() => api.suspendShortcuts());
@@ -171,7 +179,7 @@ export function createSettings(views: () => View[]) {
     const mine = session;
     setNotice("");
     if (value === row.value) {
-      setPending(null);
+      dismiss();
       flush();
       return;
     }
@@ -229,13 +237,15 @@ export function createSettings(views: () => View[]) {
         return;
       }
       setPending(null);
+      let failure = "";
       try {
         await api.resetShortcut(row.id);
-        setNotice("");
       } catch (err) {
-        setNotice(errorText(err));
+        failure = errorText(err);
       }
-      if (mine === session) await reload();
+      if (mine !== session) return;
+      setNotice(failure);
+      await reload();
     });
   }
 
@@ -257,7 +267,7 @@ export function createSettings(views: () => View[]) {
       else if (row?.kind === "shortcut") startRecording(row);
     } else if (key === "Backspace" || key === "Delete") resetSelected();
     else if (key === "Escape" && pending()) {
-      setPending(null);
+      dismiss();
       flush();
     } else return false;
     return true;
