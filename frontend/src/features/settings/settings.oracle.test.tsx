@@ -1,12 +1,14 @@
 /*
-この oracle は、設定画面のキーの約束を受け持つ。キーは、押したときに画面に見えていた行・値・警告に効く。
-Go の返事が遅れているあいだに何を押しても変わらない。受け持つコードは create-settings.ts#createSettings。
+この oracle は、設定画面のキーとマウスの約束を受け持つ。どちらも、押したときに画面に見えていた行・値・警告に効く。
+Go の返事が遅れているあいだに何をしても、閉じて開き直しても、変わらない。受け持つコードは create-settings.ts#createSettings。
 
 ```ts
 → → ↓（1 つ目の → の返事が来る前に）   // → 2 つとも、→ を押した行の値を変える。↓ の先の行は変えない
 ← ↓（← の返事が来る前に）              // → 「履歴が消えます」と返ってきても、もう確かめない
 ← ← ↵（200 件の警告しか見えていない）   // → 50 件への変更を、確かめ済みとして送らない
 ⌘V esc ↵（⌘V の返事が来る前に）        // → 次の記録は、前の記録の返事では終わらない
+⌫ esc、開き直す（⌫ の返事が来る前に）   // → 断られても、開き直した画面には理由を出さない
+← のあと、履歴が増える                  // → 警告を esc でやめたら、増えたあとの件数が出ている
 ```
 
 なぜ「履歴が消える変更」の警告は、見てから ↵ を押したものだけに効かないといけないのか。↵ のあとでは、消えた履歴は戻らない。
@@ -15,8 +17,9 @@ Go への頼みは 1 つずつ順に送り、前の返事を待つ。そのあ�
 
 - 押したときの行（pressed row）: Go に何を頼むか
 - 見えているもの（shown state）: 行、値、警告、キー案内
+- 落ち着いたあと（settled state）: 履歴の件数と、グローバルショートカットを止めているか
 
-モデルは、押したキーを「どの行の、どの警告への操作か」にして順に並べ、Go の返事のたびに 1 つずつ進める。
+モデルは、押したキーとクリックを「どの行の、どの警告への操作か」にして順に並べ、Go の返事のたびに 1 つずつ進める。
 */
 import fc from "fast-check";
 import { vi } from "vitest";
@@ -31,7 +34,14 @@ import { backend } from "../../test/setup";
 const KEYS = ["up", "down", "left", "right", "enter", "backspace", "escape", "chord"] as const;
 type Key = (typeof KEYS)[number];
 // answer は、待たせている Go の返事を 1 つ返す。fail は、断られるか、保存できない。
-type Op = Key | "answer" | "fail";
+// news は、履歴が 1 件増えた知らせ。reopen は、閉じて、すぐに開き直す。
+// click は、行の番号と、行のどこを押すか（less は ‹、more は ›、confirm は「消して変更」）。hover は、マウスをその行へ動かす。
+const PARTS = ["row", "less", "more", "confirm"] as const;
+type Part = (typeof PARTS)[number];
+type Mouse = `click ${number} ${Part}` | `hover ${number}`;
+type Op = Key | "answer" | "fail" | "news" | "reopen" | Mouse;
+const CLICKS = [0, 1, 2, 3].flatMap((row) => PARTS.filter((part) => row > 1 || part === "row").map((part): Op => `click ${row} ${part}`));
+const HOVERS = [0, 1, 2, 3].map((row): Op => `hover ${row}`);
 // start は、はじめに選んでおく行。count と days は、はじめの値の番号。
 type History = { start: number; count: number; days: number; ops: Op[] };
 const opArb: fc.Arbitrary<Op> = fc.oneof(
@@ -39,6 +49,9 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 4, arbitrary: fc.constantFrom<Op>("enter", "backspace", "escape", "chord") },
   { weight: 3, arbitrary: fc.constant<Op>("answer") },
   { weight: 1, arbitrary: fc.constant<Op>("fail") },
+  { weight: 3, arbitrary: fc.constantFrom<Op>(...CLICKS) },
+  { weight: 1, arbitrary: fc.constantFrom<Op>(...HOVERS) },
+  { weight: 1, arbitrary: fc.constantFrom<Op>("news", "reopen") },
 );
 const MAX_OPS = 12;
 const historyArb: fc.Arbitrary<History> = fc.record({
@@ -86,10 +99,15 @@ type Intent =
   | { t: "record"; take: Take; keys: string };
 type Asked = { method: "SetOption" | "SetShortcut" | "ResetShortcut"; args: unknown[] };
 type Shown = { row: number; rows: string[]; note: string; hints: string };
-type Expected = { calls: Asked[]; shown: Shown[] };
+// Go の返事を待っているあいだは、まだ決まらないので null。
+type Settled = { summary: string; suspended: boolean } | null;
+type Expected = { calls: Asked[]; shown: Shown[]; settled: Settled[] };
+const summaryOf = (count: number) => `クリップボード履歴 ${count} 件`;
 const STATES = [
   "moved before the answer", "warning arrives after moving", "enter before the next warning", "confirmed", "next recording gets an old answer",
   "failed after moving", "reset before the answer", "stepped twice", "recorded", "recording refused", "warning put away", "failed past a warning",
+  "reopened before the answer", "refused after reopening", "news during a warning", "news while recording",
+  "clicked away from a recording", "clicked the confirm button", "pointer left a warning", "first pointer move",
 ] as const;
 
 function simulate(h: History): Expected & { states: string[] } {
@@ -100,11 +118,14 @@ function simulate(h: History): Expected & { states: string[] } {
   let notice = "";
   let take: Take | null = null;
   const waiting: Intent[] = [];
-  let asked: { intent: Intent; row: number; value: number | string; sure: boolean } | null = null;
+  // old は、頼んだあとに開き直したもの。返事が来るまで、開き直した画面には何も出ない。
+  let asked: { intent: Intent; row: number; value: number | string; sure: boolean; old: boolean } | null = null;
+  let news = 0;
+  let armed = false;
   const calls: Asked[] = [];
 
   const ask = (intent: Intent, at: number, value: number | string, sure: boolean, method: Asked["method"], args: unknown[]) => {
-    asked = { intent, row: at, value, sure };
+    asked = { intent, row: at, value, sure, old: false };
     calls.push({ method, args });
   };
   const choose = (intent: Intent, at: number, value: number, sure: boolean) => {
@@ -137,8 +158,14 @@ function simulate(h: History): Expected & { states: string[] } {
   };
   const answer = (ok: boolean) => {
     if (!asked) return;
-    const { intent, row: at, value, sure } = asked;
+    const { intent, row: at, value, sure, old } = asked;
     asked = null;
+    if (old) {
+      // 前の回の返事。Go が変えた値だけが残る。
+      if (!ok) states.add("refused after reopening");
+      else if (sure || !ROWS[at].choices || value > values[at]) values[at] = value;
+      return;
+    }
     if (at !== row) states.add(ok ? "moved before the answer" : "failed after moving");
     if (intent.t === "record") {
       if (ok) values[at] = value;
@@ -162,6 +189,62 @@ function simulate(h: History): Expected & { states: string[] } {
       if (intent.t === "reset") notice = "";
     }
   };
+  const select = (next: number) => {
+    if (next === row) return;
+    row = next;
+    warning = null;
+    notice = "";
+  };
+  const record = () => {
+    take = { row };
+    notice = "";
+  };
+  const reopen = () => {
+    if (asked) {
+      states.add("reopened before the answer");
+      asked.old = true;
+    }
+    waiting.length = 0;
+    row = 0;
+    warning = take = null;
+    notice = "";
+    armed = false;
+  };
+  const step = (by: 1 | -1) => {
+    if (asked && ROWS[row].choices) states.add("stepped twice");
+    waiting.push({ t: "step", row, by });
+  };
+  const mouse = (op: Mouse) => {
+    const [kind, at, part] = op.split(" ") as ["click" | "hover", string, Part];
+    const to = Number(at);
+    if (kind === "hover") {
+      // 開いて最初の 1 回は、動いたとみなさない。
+      if (!armed) states.add("first pointer move");
+      else if (!take) {
+        if (warning && to !== row) states.add("pointer left a warning");
+        select(to);
+      }
+      armed = true;
+      return;
+    }
+    const { choices } = ROWS[to];
+    const by = part === "less" ? -1 : 1;
+    if (part === "confirm" && warning?.row !== to) return; // ボタンが出ていない
+    if ((part === "less" || part === "more") && choices![choices!.indexOf(warning?.row === to ? warning.value : (values[to] as number)) + by] === undefined) return; // 押せない
+    if (take) {
+      take = null;
+      notice = "";
+      if (to !== row) states.add("clicked away from a recording");
+      select(to);
+      return;
+    }
+    select(to);
+    if (part === "confirm") {
+      states.add("clicked the confirm button");
+      waiting.push({ t: "confirm", warning: warning! });
+    } else if (part !== "row") step(by);
+    else if (!choices) record();
+  };
   const press = (key: Key) => {
     if (take) {
       if (key === "escape") {
@@ -171,20 +254,12 @@ function simulate(h: History): Expected & { states: string[] } {
       return;
     }
     if (key === "up" || key === "down") {
-      const next = Math.max(0, Math.min(ROWS.length - 1, row + (key === "up" ? -1 : 1)));
-      if (next === row) return;
-      row = next;
-      warning = null;
-      notice = "";
+      select(Math.max(0, Math.min(ROWS.length - 1, row + (key === "up" ? -1 : 1))));
     } else if (key === "left" || key === "right") {
-      if (asked && ROWS[row].choices) states.add("stepped twice");
-      waiting.push({ t: "step", row, by: key === "left" ? -1 : 1 });
+      step(key === "left" ? -1 : 1);
     } else if (key === "enter") {
       if (warning) waiting.push({ t: "confirm", warning });
-      else if (!ROWS[row].choices) {
-        take = { row };
-        notice = "";
-      }
+      else if (!ROWS[row].choices) record();
     } else if (key === "backspace") {
       if (asked) states.add("reset before the answer");
       waiting.push({ t: "reset", row });
@@ -195,6 +270,7 @@ function simulate(h: History): Expected & { states: string[] } {
     // 記録していないときの ⌘V は、何にも使わない。
   };
   const look = (): Shown => {
+    if (asked?.old) return { row: -1, rows: [], note: "", hints: "esc閉じる" };
     const { choices, note, default: to } = ROWS[row];
     const hints = take
       ? "esc取り消し"
@@ -213,15 +289,26 @@ function simulate(h: History): Expected & { states: string[] } {
     };
   };
 
+  const settled: Settled[] = [];
   const shown = opsOf(h).map((op) => {
     if (op === "answer" || op === "fail") answer(op === "answer");
-    else press(op);
+    else if (op === "reopen") reopen();
+    else if (op === "news") {
+      news++;
+      if (warning) states.add("news during a warning");
+      if (take) states.add("news while recording");
+    } else if (!asked?.old) {
+      if (isMouse(op)) mouse(op);
+      else press(op);
+    }
     pump();
+    settled.push(asked ? null : { summary: summaryOf(news), suspended: take !== null });
     return look();
   });
-  return { calls, shown, states: [...states] };
+  return { calls, shown, settled, states: [...states] };
 }
 // 最後に、待たせている返事をすべて返す。1 つの操作が Go に頼むのは、多くても 1 回。
+const isMouse = (op: Op): op is Mouse => op.includes(" ");
 const opsOf = (h: History): Op[] => [...h.ops, ...h.ops.map((): Op => "answer")];
 
 // ── ドライバー ─────────────────────────────────────────────
@@ -245,7 +332,7 @@ async function driver(h: History, observe: Observe) {
     choices: row.choices!.map((v) => ({ value: v, label: `${v}${row.unit}` })),
   });
   // Go の代わり。設定を持ち、変更の返事は、返せと言われるまで待たせる。
-  const state: SettingsView = { ...structuredClone(SETTINGS), options: [choice(ROWS[2], COUNTS[h.count]), choice(ROWS[3], DAYS[h.days])] };
+  const state: SettingsView = { ...structuredClone(SETTINGS), summary: summaryOf(0), options: [choice(ROWS[2], COUNTS[h.count]), choice(ROWS[3], DAYS[h.days])] };
   const held: ((ok: boolean) => void)[] = [];
   const hold = <T,>(answer: () => T) =>
     new Promise<T>((resolve, reject) => held.push((ok) => (ok ? resolve(answer()) : reject(new Error(REFUSED)))));
@@ -270,20 +357,37 @@ async function driver(h: History, observe: Observe) {
     screen.key(name, init);
     await screen.idle();
   };
+  // 出ていないものや、押せないボタンは、押しても何も起きない。
+  const mouse = (op: Mouse, i: number) => {
+    const [kind, at, part] = op.split(" ");
+    const row = screen.settingRows()[Number(at)];
+    if (!row) return;
+    if (kind === "hover") return screen.move(row, 10, 100 + i);
+    const target = { row, less: row.querySelector("[data-step='-1']"), more: row.querySelector("[data-step='1']"), confirm: row.querySelector("[data-confirm]") }[part as Part];
+    if (target && !(target as HTMLButtonElement).disabled) screen.click(target);
+  };
+  let news = 0;
   try {
     for (let i = 0; i < h.start; i++) await press("down");
     backend.forget();
     for (const [i, op] of opsOf(h).entries()) {
       if (op === "answer" || op === "fail") {
         held.shift()?.(op === "answer");
-        await screen.idle();
-      } else if (op !== "escape" || !screen.hints().includes("閉じる")) await press(op); // 取り消すものがない esc は画面を閉じるので、押さない。
+      } else if (op === "news") {
+        state.summary = summaryOf(++news);
+        backend.emit("changed", "clipboard");
+      } else if (op === "reopen") screen.show("settings");
+      else if (isMouse(op)) mouse(op, i);
+      else if (op !== "escape" || !screen.hints().includes("閉じる")) await press(op); // 取り消すものがない esc は画面を閉じるので、押さない。
+      await screen.idle();
       observe(`op ${i + 1}`, {
         row: screen.settingRows().findIndex((r) => r.getAttribute("aria-selected") === "true"),
         rows: screen.settingRows().map((r) => r.textContent),
         note: screen.note(),
         hints: screen.hints(),
       });
+      const stops = backend.calls.filter((c) => /^(Suspend|Resume)Shortcuts$/.test(c.method));
+      observe(`settled ${i + 1}`, held.length ? null : { summary: screen.text("#usage-amount"), suspended: stops.at(-1)?.method === "SuspendShortcuts" });
     }
     observe("calls", backend.calls.filter((c) => /^(SetOption|SetShortcut|ResetShortcut)$/.test(c.method)).map(({ method, args }) => ({ method, args })));
     observe("errors", errors.mock.calls.map((args) => args.map(String).join(" ")));
@@ -315,13 +419,20 @@ const LIST = [
   constructed("a failure after moving", ["failed after moving"], { start: 2, count: 0, days: 0 }, ["right", "up", "fail"]),
   constructed("a warning put away", ["warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "escape", "enter"]),
   constructed("a failure past a warning", ["failed past a warning"], { start: 2, count: 2, days: 1 }, ["left", "answer", "left", "fail"]),
+  constructed("a refusal after reopening", ["reopened before the answer", "refused after reopening"], { start: 1, count: 1, days: 1 }, ["backspace", "reopen", "fail"]),
+  constructed("accepted after reopening", ["reopened before the answer"], { start: 2, count: 0, days: 1 }, ["right", "right", "reopen", "answer", "down"]),
+  constructed("news during a warning", ["news during a warning", "warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "escape"]),
+  constructed("news while recording", ["news while recording"], { start: 0, count: 1, days: 1 }, ["enter", "news", "escape"]),
+  constructed("a click away from a recording", ["clicked away from a recording", "next recording gets an old answer"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "click 1 row", "click 1 row", "answer"]),
+  constructed("the confirm button", ["clicked the confirm button", "confirmed"], { start: 0, count: 2, days: 1 }, ["click 2 less", "answer", "click 2 confirm", "answer"]),
+  constructed("the pointer leaves a warning", ["first pointer move", "pointer left a warning"], { start: 2, count: 1, days: 1 }, ["hover 0", "left", "answer", "hover 3", "enter"]),
   constructed("recorded after a refusal", ["recording refused", "recorded"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "fail", "chord", "answer"]),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
 const AUTHORITY =
-  "settings.test.tsx「ほかの行へ移ると取り消す」「確かめが要る値は保存せず、変更後の値と警告と「消して変更」を出す」「↵ で確かめ済みとして保存する」「⌫ で既定の値に戻す」「Go に断られたら理由を出して、記録を続ける」「esc は記録だけを取り消す」「保存に失敗したら理由を出し、値は Go の持つものに戻す」; plugin.go の SetOption の confirmed（確かめるまで変えない）";
+  "settings.test.tsx「ほかの行へ移ると取り消す」「確かめが要る値は保存せず、変更後の値と警告と「消して変更」を出す」「↵ で確かめ済みとして保存する」「⌫ で既定の値に戻す」「Go に断られたら理由を出して、記録を続ける」「esc は記録だけを取り消す」「保存に失敗したら理由を出し、値は Go の持つものに戻す」「記録中にほかの行を押すと、記録をやめてその行を選ぶ」「記録中はマウスを動かしても行を移らない」「記録中に画面が閉じたら、グローバルショートカットを戻す」; plugin.go の SetOption の confirmed（確かめるまで変えない）";
 const LIMITS =
-  "キーだけを見る（マウスは同じ関数を通る）。返事を待たせるのは変更だけで、読み直しはすぐに返る。返事を待つあいだに閉じて開き直すことは、扱わない。Go に送ったあとで esc を押しても、送ったショートカットは取り消せない。";
+  "返事を待たせるのは変更だけで、読み直しはすぐに返る。前の返事を待つあいだに閉じたら、まだ Go に送っていない変更は送らない。押しているあいだの修飾キーの表示は見ない。Go に送ったあとで esc を押しても、送ったショートカットは取り消せない。";
 const shared = {
   resolve: (h: History) => h,
   model: simulate,
@@ -337,7 +448,7 @@ oracleProperty({
   owns: ["src/features/settings/create-settings.ts#createSettings"],
   law: {
     statement:
-      "設定画面で押したどのキーも、Go への頼みは、押したときに選んでいた行についてだけ。前の返事を待つあいだに行を移っても、移った先の行は変えない。「消して変更」の ↵ は、押したときに見えていた警告の変更にだけ効き、その警告がもう出ていなければ何も頼まない。記録したキーは、そのとき記録していた行にだけ、記録が続いていれば割り当てる。頼みは押した順に、1 つずつ送る。",
+      "設定画面で押したどのキーもクリックも、Go への頼みは、押したときに選んでいたか、クリックした行についてだけ。前の返事を待つあいだに行を移っても、移った先の行は変えない。「消して変更」の ↵ とボタンは、押したときに見えていた警告の変更にだけ効き、その警告がもう出ていなければ何も頼まない。記録したキーは、そのとき記録していた行にだけ、記録が続いていれば割り当てる。頼みは押した順に、1 つずつ送る。",
     authority: AUTHORITY,
     limits: LIMITS,
   },
@@ -358,7 +469,7 @@ oracleProperty({
   owns: ["src/features/settings/create-settings.ts#createSettings"],
   law: {
     statement:
-      "設定画面は、いつも、選んでいる行と、Go が持っている値を出す。確かめを待つ値と警告が出るのは、返事が来たときにその行を選んでいるあいだだけで、ほかの行へ移るか esc で消える。記録は、その記録で押したキーを Go が受けたときと esc でだけ終わり、前の記録への返事では、終わりも、断られた理由を出しもしない。変更に失敗した理由は、ほかの行へ移っていても出す。",
+      "設定画面は、いつも、選んでいる行と、Go が持っている値を出す。確かめを待つ値と警告が出るのは、返事が来たときにその行を選んでいるあいだだけで、ほかの行へ移るか esc で消える。閉じて開き直したら、前の回に頼んだことの警告も、断られた理由も出さない。記録は、その記録で押したキーを Go が受けたときと esc でだけ終わり、前の記録への返事では、終わりも、断られた理由を出しもしない。変更に失敗した理由は、ほかの行へ移っていても出す。",
     authority: AUTHORITY,
     limits: LIMITS,
   },
@@ -373,5 +484,29 @@ oracleProperty({
   calibrations: [
     { name: "移った先で、前の行の警告が出る", law: "shown state", history: { constructed: "a warning for a row left behind" }, corrupt: corrupt("op 3", (v) => ({ ...v, note: warningOf(ROWS[2], 50) })) },
     { name: "前の記録の返事で、次の記録が終わる", law: "shown state", history: { constructed: "a second recording" }, corrupt: corrupt("op 5", (v) => ({ ...v, hints: "↵キーを変更⇥ランチャーesc閉じる" })) },
+  ],
+});
+
+oracleProperty({
+  ...shared,
+  id: "settled state",
+  owns: ["src/features/settings/create-settings.ts#createSettings"],
+  law: {
+    statement:
+      "設定画面は、Go の返事を待っていなければ、いつも、Go が最後に知らせた履歴の件数を出す。警告を出しているときも、記録しているときに届いた知らせも、捨てない。グローバルショートカットを止めているのは、記録しているあいだだけで、記録を esc、クリック、閉じることのどれでやめても、戻す。",
+    authority: AUTHORITY,
+    limits: LIMITS,
+  },
+  histories: histories(),
+  check: (_h, trace, expected) => {
+    for (const [i, want] of expected.settled.entries()) {
+      const verdict = differs(`settled ${i + 1}`, "settled state", valueAt(trace, `settled ${i + 1}`), want, "件数が古いか、ショートカットの止め方が、記録しているかどうかと合わない");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [
+    { name: "警告が出ているあいだの知らせを捨てる", law: "settled state", history: { constructed: "news during a warning" }, corrupt: corrupt("settled 4", (v) => ({ ...v, summary: summaryOf(0) })) },
+    { name: "記録をやめても、ショートカットを戻さない", law: "settled state", history: { constructed: "news while recording" }, corrupt: corrupt("settled 3", (v) => ({ ...v, suspended: true })) },
   ],
 });
