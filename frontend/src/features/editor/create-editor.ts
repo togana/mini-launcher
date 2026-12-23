@@ -536,6 +536,10 @@ export function createEditor() {
     else await close();
   }
 
+  // esc でやめるものがないときは、コピーして閉じる。コピーできなかった理由が出ていたら、コピーせずに閉じる
+  // （このウィンドウには閉じるボタンがないので、コピーが失敗し続けても出られるようにする）。
+  const finish = () => (flashText() && !busy ? close() : copy());
+
   function textKeydown(event: KeyboardEvent) {
     // 日本語入力の変換中は、Enter と Esc を IME に任せる（WebKit は確定の Enter で isComposing が false になる）。
     if (event.isComposing || event.keyCode === 229) return;
@@ -575,7 +579,7 @@ export function createEditor() {
     else if (command && event.code === "KeyZ") event.shiftKey ? redo() : undo();
     else if (plain && !event.shiftKey && event.key === "Enter") {
       if (!event.repeat) copy();
-    } else if (plain && event.key === "Escape") draft || drag ? cancelDraft() : selected() !== null ? select(null) : close();
+    } else if (plain && event.key === "Escape") draft || drag ? cancelDraft() : selected() !== null ? select(null) : finish();
     else if (plain && (event.key === "Backspace" || event.key === "Delete")) selected() !== null ? remove(selected()!) : undo();
     else if (plain && !event.shiftKey && picked) setTool(picked.id);
     else if (plain && !event.shiftKey && COLORS[digit]) pickColor(COLORS[digit].value);
