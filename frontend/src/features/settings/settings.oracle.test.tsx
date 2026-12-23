@@ -99,8 +99,8 @@ type Intent =
   | { t: "record"; take: Take; keys: string };
 type Asked = { method: "SetOption" | "SetShortcut" | "ResetShortcut"; args: unknown[] };
 type Shown = { row: number; rows: string[]; note: string; hints: string };
-// Go の返事を待っているあいだは、まだ決まらないので null。
-type Settled = { summary: string; suspended: boolean } | null;
+// Go の返事を待っているあいだは、まだ決まらないので null。警告を見せているあいだは読み直さないので、件数は null。
+type Settled = { summary: string | null; suspended: boolean } | null;
 type Expected = { calls: Asked[]; shown: Shown[]; settled: Settled[] };
 const summaryOf = (count: number) => `クリップボード履歴 ${count} 件`;
 const STATES = [
@@ -302,7 +302,7 @@ function simulate(h: History): Expected & { states: string[] } {
       else press(op);
     }
     pump();
-    settled.push(asked ? null : { summary: summaryOf(news), suspended: take !== null });
+    settled.push(asked ? null : { summary: warning ? null : summaryOf(news), suspended: take !== null });
     return look();
   });
   return { calls, shown, settled, states: [...states] };
@@ -387,7 +387,7 @@ async function driver(h: History, observe: Observe) {
         hints: screen.hints(),
       });
       const stops = backend.calls.filter((c) => /^(Suspend|Resume)Shortcuts$/.test(c.method));
-      observe(`settled ${i + 1}`, held.length ? null : { summary: screen.text("#usage-amount"), suspended: stops.at(-1)?.method === "SuspendShortcuts" });
+      observe(`settled ${i + 1}`, held.length ? null : { summary: screen.hints().includes("消して変更") ? null : screen.text("#usage-amount"), suspended: stops.at(-1)?.method === "SuspendShortcuts" });
     }
     observe("calls", backend.calls.filter((c) => /^(SetOption|SetShortcut|ResetShortcut)$/.test(c.method)).map(({ method, args }) => ({ method, args })));
     observe("errors", errors.mock.calls.map((args) => args.map(String).join(" ")));
@@ -430,7 +430,7 @@ const LIST = [
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
 const AUTHORITY =
-  "settings.test.tsx「ほかの行へ移ると取り消す」「確かめが要る値は保存せず、変更後の値と警告と「消して変更」を出す」「↵ で確かめ済みとして保存する」「⌫ で既定の値に戻す」「Go に断られたら理由を出して、記録を続ける」「esc は記録だけを取り消す」「保存に失敗したら理由を出し、値は Go の持つものに戻す」「記録中にほかの行を押すと、記録をやめてその行を選ぶ」「記録中はマウスを動かしても行を移らない」「記録中に画面が閉じたら、グローバルショートカットを戻す」; plugin.go の SetOption の confirmed（確かめるまで変えない）";
+  "settings.test.tsx「ほかの行へ移ると取り消す」「確かめが要る値は保存せず、変更後の値と警告と「消して変更」を出す」「↵ で確かめ済みとして保存する」「⌫ で既定の値に戻す」「Go に断られたら理由を出して、記録を続ける」「esc は記録だけを取り消す」「保存に失敗したら理由を出し、値は Go の持つものに戻す」「記録中にほかの行を押すと、記録をやめてその行を選ぶ」「記録中はマウスを動かしても行を移らない」「記録中に画面が閉じたら、グローバルショートカットを戻す」「設定画面を出している間は、どのビューの知らせでも読み直す」「確かめを待つ間は、Go から変更の知らせが来ても読み直さない」; plugin.go の SetOption の confirmed（確かめるまで変えない）";
 const LIMITS =
   "返事を待たせるのは変更だけで、読み直しはすぐに返る。前の返事を待つあいだに閉じたら、まだ Go に送っていない変更は送らない。押しているあいだの修飾キーの表示は見ない。Go に送ったあとで esc を押しても、送ったショートカットは取り消せない。";
 const shared = {
@@ -493,7 +493,7 @@ oracleProperty({
   owns: ["src/features/settings/create-settings.ts#createSettings"],
   law: {
     statement:
-      "設定画面は、Go の返事を待っていなければ、いつも、Go が最後に知らせた履歴の件数を出す。警告を出しているときも、記録しているときに届いた知らせも、捨てない。グローバルショートカットを止めているのは、記録しているあいだだけで、記録を esc、クリック、閉じることのどれでやめても、戻す。",
+      "設定画面は、Go の返事を待っていなければ、いつも、Go が最後に知らせた履歴の件数を出す。警告を見せているあいだは読み直さず、そのあいだに届いた知らせは、警告が消えたら（やめても、ほかの行へ移っても、変えても）出す。グローバルショートカットを止めているのは、記録しているあいだだけで、記録を esc、クリック、閉じることのどれでやめても、戻す。",
     authority: AUTHORITY,
     limits: LIMITS,
   },
