@@ -58,7 +58,7 @@ fi
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 
-echo "できました: $APP（$VERSION）"
+echo "できました: ${APP}（${VERSION}）"
 
 if [[ -n "$RELEASE" ]]; then
 	# 名前に darwin と CPU の種類（Go での呼び方）を入れる。自動アップデートは、この2つで自分に合う zip を選ぶ。
@@ -67,7 +67,7 @@ if [[ -n "$RELEASE" ]]; then
 	arm64) ;;
 	x86_64) ARCH="amd64" ;;
 	*)
-		echo "CPU の種類「$ARCH」のリリースは作れません。" >&2
+		echo "CPU の種類「${ARCH}」のリリースは作れません。" >&2
 		exit 1
 		;;
 	esac

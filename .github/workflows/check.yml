@@ -52,7 +52,7 @@ jobs:
           go_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
           js_version="$(node -p "require('./frontend/package.json').dependencies['@wailsio/runtime']")"
           if [[ "${go_version#v}" != "$js_version" ]]; then
-            echo "::error::Wails の版がそろっていません（go.mod: $go_version、frontend/package.json の @wailsio/runtime: $js_version）。"
+            echo "::error::Wails の版がそろっていません（go.mod: ${go_version}、frontend/package.json の @wailsio/runtime: ${js_version}）。"
             exit 1
           fi
 
