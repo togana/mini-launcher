@@ -11,6 +11,7 @@ export const LINE_HEIGHT = 1.3;
 export const fontOf = (size: number) => `${FONT_WEIGHT} ${size}px ${FONT_FAMILY}`;
 // 文字の縁取りの太さ（文字の大きさに対する割合）。
 export const OUTLINE = 0.14;
+const OVERHANG = 10;
 
 // 明るい色の文字には暗い縁を、暗い色の文字には白い縁を付けて、どんな背景でも読めるようにする。
 export function outlineOf(color: string) {
@@ -78,9 +79,12 @@ function drawLabel(ctx: CanvasRenderingContext2D, t: Label) {
   const descent = metrics.fontBoundingBoxDescent ?? t.size * 0.12;
   const line = t.size * LINE_HEIGHT;
   const first = t.y + (line - (ascent + descent)) / 2 + ascent;
-  const lines = t.text.split("\n");
-  lines.forEach((text, i) => ctx.strokeText(text, t.x, first + i * line));
-  lines.forEach((text, i) => ctx.fillText(text, t.x, first + i * line));
+  // 画像の外の行は描かない。積み重なる記号は行からはみ出すので、外の行も OVERHANG 行までは描く。
+  const start = Math.max(0, Math.floor(-t.y / line) - OVERHANG);
+  const end = Math.max(0, Math.ceil((ctx.canvas.height - t.y) / line) + OVERHANG);
+  const lines = t.text.split("\n").slice(start, end);
+  lines.forEach((text, i) => ctx.strokeText(text, t.x, first + (start + i) * line));
+  lines.forEach((text, i) => ctx.fillText(text, t.x, first + (start + i) * line));
 }
 
 export function drawShape(ctx: CanvasRenderingContext2D, shape: Shape) {
@@ -178,7 +182,7 @@ export function drawHandles(ctx: CanvasRenderingContext2D, shape: Shape, r: numb
 export function drawSelection(ctx: CanvasRenderingContext2D, shape: Shape, r: number) {
   if (shape.kind !== "text") return drawHandles(ctx, shape, r);
   const pad = r;
-  const width = textWidth(ctx, shape.text, shape.size) + pad * 2;
+  const width = labelWidth(ctx, shape) + pad * 2;
   const height = shape.text.split("\n").length * shape.size * LINE_HEIGHT + pad * 2;
   ctx.save();
   ctx.lineWidth = r * 0.35;
@@ -217,7 +221,7 @@ export function hits(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y: 
     if (x < left - reach || x > right + reach || y < top - reach || y > bottom + reach) return false;
     return !(x > left + reach && x < right - reach && y > top + reach && y < bottom - reach);
   }
-  const width = textWidth(ctx, shape.text, shape.size);
+  const width = labelWidth(ctx, shape);
   const height = shape.text.split("\n").length * shape.size * LINE_HEIGHT;
   return x >= shape.x - slack && x <= shape.x + width + slack && y >= shape.y - slack && y <= shape.y + height + slack;
 }
@@ -228,5 +232,13 @@ export function textWidth(ctx: CanvasRenderingContext2D, text: string, size: num
   ctx.font = fontOf(size);
   const width = Math.max(...text.split("\n").map((line) => ctx.measureText(line).width));
   ctx.restore();
+  return width;
+}
+
+// 置いたテキストの幅。マウスが動くたびに要るので、一度測ったら覚えておく（図形は、変えるたびに新しく作られる）。
+const widths = new WeakMap<Label, number>();
+function labelWidth(ctx: CanvasRenderingContext2D, label: Label) {
+  const width = widths.get(label) ?? textWidth(ctx, label.text, label.size);
+  widths.set(label, width);
   return width;
 }

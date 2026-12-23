@@ -60,6 +60,8 @@ const NUDGE = 3;
 // 動かしている間、つかんだ場所を画像の端からこれだけ内側にとどめる（画面の px）。
 // つかんだ場所の近くは必ず見えているので、外に出しきって見失うことがない。
 const EDGE = 16;
+// 貼り付けたあとの入力欄に入れる文字の数の上限。長すぎると、幅を測るあいだ画面が止まる。絵文字も1文字と数える。
+const PASTE_LIMIT = 10_000;
 
 // ウィンドウが隠れていると描画が止まるので、待ち時間には上限をつける。
 const painted = () =>
@@ -100,7 +102,8 @@ export function createEditor() {
   const [selected, setSelected] = createSignal<number | null>(null);
   const [editing, setEditing] = createSignal<Editing | null>(null);
   const [typed, setTyped] = createSignal("");
-  const [flashText, setFlashText] = createSignal("");
+  // 帯に出している、できなかった理由。copyFailed は、それがコピーの失敗か。
+  const [flashed, setFlashed] = createSignal<{ text: string; copyFailed: boolean } | null>(null);
 
   // ドラッグ中の、まだ確定していない図形。
   let draft: Shape | null = null;
@@ -119,15 +122,15 @@ export function createEditor() {
   // 入力中の文字の、画面上の大きさ（px）。
   const fontPx = () => SIZES[size()].font;
 
-  function flash(message: string) {
-    setFlashText(message);
+  function flash(text: string, copyFailed: boolean) {
+    setFlashed({ text, copyFailed });
     clearTimeout(flashTimer);
-    flashTimer = window.setTimeout(() => setFlashText(""), 4000);
+    flashTimer = window.setTimeout(() => setFlashed(null), 4000);
   }
 
   function clearFlash() {
     clearTimeout(flashTimer);
-    setFlashText("");
+    setFlashed(null);
   }
 
   // 送っている最中のコピーを手放す。あとで結果が返ってきても、もう何もしない。
@@ -352,6 +355,16 @@ export function createEditor() {
     return { width: textWidth(ctx, typed(), px) + px, height: lines * px * LINE_HEIGHT };
   });
 
+  // 長すぎる貼り付けを、入る前に断る。途中で切って入れると、切れたことに気づかずにコピーしてしまう。
+  function beforeinput(event: InputEvent) {
+    if (event.inputType !== "insertFromPaste") return;
+    const { value, selectionStart, selectionEnd } = input;
+    const next = [value.slice(0, selectionStart), event.data, value.slice(selectionEnd)].join("");
+    if ([...next].length <= PASTE_LIMIT) return;
+    event.preventDefault();
+    flash("貼り付けると1万文字を超えるので、入れませんでした。", false);
+  }
+
   function pointerdown(event: PointerEvent) {
     if (event.button !== 0 || !shot() || busy) return;
     const point = (mouseAt = toImage(event));
@@ -532,13 +545,13 @@ export function createEditor() {
     // 待っている間に閉じたか、次の画像に替わっていたら、ここで終わる。
     if (sending !== mine) return;
     release();
-    if (failure) flash(errorText(failure.reason));
+    if (failure) flash(errorText(failure.reason), true);
     else await close();
   }
 
   // esc でやめるものがないときは、コピーして閉じる。コピーできなかった理由が出ていたら、コピーせずに閉じる
   // （このウィンドウには閉じるボタンがないので、コピーが失敗し続けても出られるようにする）。
-  const finish = () => (flashText() && !busy ? close() : copy());
+  const finish = () => (flashed()?.copyFailed && !busy ? close() : copy());
 
   function textKeydown(event: KeyboardEvent) {
     // 日本語入力の変換中は、Enter と Esc を IME に任せる（WebKit は確定の Enter で isComposing が false になる）。
@@ -662,7 +675,7 @@ export function createEditor() {
     },
     editing,
     typed,
-    flashText,
+    flashText: () => flashed()?.text,
     hints,
     inputBox,
     setTool,
@@ -678,6 +691,7 @@ export function createEditor() {
     dblclick,
     cancelDraft,
     commitText,
+    beforeinput,
     input: () => setTyped(input.value),
     bindCanvas: (el: HTMLCanvasElement) => (canvas = el),
     bindImage: (el: HTMLImageElement) => (image = el),
