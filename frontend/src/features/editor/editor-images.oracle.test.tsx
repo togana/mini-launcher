@@ -4,16 +4,21 @@
 
 ```ts
 ↵ → 返事が来る前に次の画像 → 前のコピーの失敗が届く   // → いまの画像には何も起きない。前のコピーはやめない
-↵ → 返事が来る前に esc                              // → コピーをやめて閉じる
+↵ → 返事が来る前に Go からの「閉じる」                // → コピーをやめて閉じる
+esc → 返事が来る前にもう一度 esc                    // → コピーは続き、返事が来たら閉じる
+esc → 失敗 → 理由が出ているあいだに esc              // → コピーせずに閉じる
 ↵ → 失敗 → 2秒 → ↵ → また失敗 → 2秒                // → 2つ目の理由がまだ出ている（出してから 4 秒）
-esc                                                // → 画面を空にして、それを描いてから、Go に閉じてもらう
+閉じる                                             // → 画面を空にして、それを描いてから、Go に閉じてもらう
 ```
 
 コピーの返事はあとから届く。そのあいだに、次の画像が届く・閉じる・もう一度コピーすることがある。並びは、この出来事を混ぜたもの。
 モデルが持つのは、いまの画像・いまの画像のコピーが返事を待っているか・出ている理由とその時刻・注釈の数・打っている途中か、だけ。
 
 - 返事を待つコピー（copy in flight）: いまの画像のコピーの返事だけが、画面を閉じるか、理由を出す。前の画像のコピーは続くが、
-  その結果は何も変えない。閉じたら、いまの画像のコピーはやめる。理由は、出してから 4 秒だけ出て、閉じるか次の画像で消える。
+  その結果は何も変えない。Go からの「閉じる」で閉じたら、いまの画像のコピーはやめる。理由は、出してから 4 秒だけ出て、閉じるか
+  次の画像で消える。esc は ↵ と同じくコピーするので、返事を待つあいだの esc は何もしない（やめると、esc を2度押しただけで
+  クリップボードに入らない）。ただ、理由が出ているあいだの esc は、コピーせずに閉じる（このウィンドウには閉じるボタンが
+  ないので、コピーが失敗し続けても出られるようにする）。
 - 空にしてから閉じる（blank before closing）: Go に閉じてもらうとき、画面にはもう画像も注釈も打ちかけも理由もなく、
   その空の画面が少なくとも1回は描かれている。
 
@@ -54,6 +59,10 @@ const STATES = [
   "closed while typing",
   "copy while copying",
   "copy while typing",
+  "copied by esc",
+  "esc while copying",
+  "esc while copying over a reason",
+  "esc over a reason",
   "esc while closed",
 ] as const;
 type State = (typeof STATES)[number];
@@ -132,8 +141,15 @@ function simulate({ ops }: History): Planned[] {
       [image, typing, shapes, copying, reason] = [++latest, false, 0, null, null];
     } else if (op === "esc") {
       if (image === null) states.push("esc while closed");
-      if (typing) typing = false;
-      else shut();
+      else if (typing) typing = false;
+      else if (copying !== null) states.push(reason ? "esc while copying over a reason" : "esc while copying");
+      else if (reason) {
+        states.push("esc over a reason");
+        shut();
+      } else {
+        states.push("copied by esc");
+        copy();
+      }
     } else if (op === "close") shut();
     now += op === "wait" ? WAIT_MS : GAP_MS;
     if (reason && reason.until <= now) {
@@ -291,16 +307,20 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "コピーの返事を待つあいだに、次の画像が届いても、閉じても、もう一度コピーしようとしても、画面を閉じるか理由を出すのは、いまの画像のコピーの返事だけ。前の画像のコピーはやめずに続け、その返事は、成功でも失敗でも、いまの画像を変えない。いまの画像のコピーが返事を待つあいだは、重ねて送らず、描けない。返事の前に閉じたら、そのコピーをやめる。失敗の理由は、いちばん新しいものを、出してから 4 秒だけ出し、閉じるか次の画像が届いたら消す。",
+      "コピーの返事を待つあいだに、次の画像が届いても、閉じても、もう一度コピーしようとしても、画面を閉じるか理由を出すのは、いまの画像のコピーの返事だけ。前の画像のコピーはやめずに続け、その返事は、成功でも失敗でも、いまの画像を変えない。いまの画像のコピーが返事を待つあいだは、重ねて送らず、描けない。返事の前に Go から「閉じる」が届いたら、そのコピーをやめて閉じる。esc は、↵ と同じくコピーし、返事を待つあいだは何もしない。失敗の理由が出ているあいだの esc は、コピーせずに閉じる。失敗の理由は、いちばん新しいものを、出してから 4 秒だけ出し、閉じるか次の画像が届いたら消す。",
     authority:
-      "editor.test.tsx「次の画像が届いても、前の画像の送信はやめない。その結果は、失敗でも、いまの画像には出さない」「前の画像の送信が終わっても、いまの画像を送っている最中は、重ねて送らない」「送っている最中は、もう一度コピーしようとしても送らず、描くこともできない」「送っている最中に閉じたら、送るのをやめる。そのあとの画像は、ふつうにコピーできる」「閉じたあとに送信の失敗が返ってきても、理由を出さない。次の画像にも出ない」「理由が出ているあいだにもう一度失敗したら、そこから 4 秒出す」「コピーの失敗の理由が出ていても、次の画像が届いたら消す」「コピーの失敗の理由が出ていても、閉じると消える」",
+      "editor.test.tsx「次の画像が届いても、前の画像の送信はやめない。その結果は、失敗でも、いまの画像には出さない」「前の画像の送信が終わっても、いまの画像を送っている最中は、重ねて送らない」「送っている最中は、もう一度コピーしようとしても送らず、描くこともできない」「送っている最中に閉じたら、送るのをやめる。そのあとの画像は、ふつうにコピーできる」「送っている最中の esc では、送るのをやめず、送り終えてから閉じる」「コピーできなかった理由が出ているあいだの esc は、コピーせずに閉じる」「閉じたあとに送信の失敗が返ってきても、理由を出さない。次の画像にも出ない」「理由が出ているあいだにもう一度失敗したら、そこから 4 秒出す」「コピーの失敗の理由が出ていても、次の画像が届いたら消す」「コピーの失敗の理由が出ていても、閉じると消える」",
     limits:
       "出来事のあいだは 200ms あける（送る画像を作っている途中や、閉じている途中の出来事は見ない）。理由が 4 秒で消えるのは、前後 50ms 以上離れた時刻で見る。描いた注釈は数だけを見る。",
   },
   histories: histories([
     prefixed("an old failure after the next image", ["next image while copying", "old copy answers"], ["draw", "enter", "next", "draw", "fail"]),
     prefixed("an old success after the next image", ["next image while copying", "old copy answers"], ["enter", "next", "enter", "ok", "enter", "ok"]),
-    prefixed("closed while copying", ["closed while copying", "esc while closed"], ["draw", "enter", "esc", "esc", "next", "enter", "ok"]),
+    prefixed("closed while copying", ["closed while copying", "esc while closed"], ["draw", "enter", "close", "esc", "next", "enter", "ok"]),
+    prefixed("copied by esc", ["copied by esc"], ["draw", "esc", "ok"]),
+    prefixed("esc twice", ["esc while copying"], ["draw", "esc", "esc", "ok"]),
+    prefixed("esc after a failure", ["esc over a reason"], ["esc", "fail", "esc"]),
+    prefixed("esc while copying again after a failure", ["esc while copying over a reason"], ["enter", "fail", "enter", "esc", "ok"]),
     prefixed("two failures", ["copy fails", "copy fails twice in 4 seconds", "reason expires"], ["enter", "fail", "wait", "enter", "fail", "wait", "wait"]),
     prefixed("a failure, then the next image fails too", ["next image over a reason"], ["enter", "fail", "wait", "next", "enter", "fail", "wait"]),
     prefixed("a failure, closed, then the next image fails too", ["closed over a reason"], ["enter", "fail", "wait", "esc", "next", "enter", "fail", "wait"]),
@@ -321,6 +341,9 @@ oracleProperty({
     { name: "2つ目の理由が、1つ目の理由の 4 秒で消える", law: "copy in flight", history: { constructed: "two failures" }, corrupt: corrupt("step 6", { reason: "" }) },
     { name: "理由が、4 秒たっても消えない", law: "copy in flight", history: { constructed: "two failures" }, corrupt: corrupt("step 7", { reason: reasonOf(1) }) },
     { name: "返事を待つあいだの ↵ で、重ねて送る", law: "copy in flight", history: { constructed: "copy while copying" }, corrupt: corrupt("step 4", { posts: [1, 1] }) },
+    { name: "esc で、コピーせずに閉じる", law: "copy in flight", history: { constructed: "copied by esc" }, corrupt: corrupt("step 2", { image: null, shapes: 0, closed: [0], posts: [] }) },
+    { name: "返事を待つあいだの esc で、コピーをやめて閉じる", law: "copy in flight", history: { constructed: "esc twice" }, corrupt: corrupt("step 3", { image: null, shapes: 0, closed: [0], aborted: [0] }) },
+    { name: "理由が出ているのに、esc でまたコピーする", law: "copy in flight", history: { constructed: "esc after a failure" }, corrupt: corrupt("step 3", { image: 0, closed: [], posts: [0, 0] }) },
   ],
 });
 
@@ -337,7 +360,7 @@ oracleProperty({
     limits: "ウィンドウが隠れていて、フレームが進まないときは見ない。画像を受け取れていないまま閉じるときも見ない。",
   },
   histories: histories([
-    prefixed("closed over a shape", [], ["draw", "esc"]),
+    prefixed("closed over a shape", [], ["draw", "close"]),
     prefixed("closed while typing", ["closed while typing"], ["type", "close"]),
     prefixed("closed over a reason", ["closed over a reason"], ["enter", "fail", "esc"]),
     prefixed("closed by a copy", ["copy closes"], ["draw", "enter", "ok"]),

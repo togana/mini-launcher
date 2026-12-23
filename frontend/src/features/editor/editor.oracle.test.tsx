@@ -51,9 +51,9 @@
 - マウスを置いたまま: つかめるものの上にマウスを置いたまま、キーで取り消す・やり直すなどして図形が変わったら、まだ下にある
   ものの案内とカーソルは残り、もうなければ消える（create-editor.ts の rehover の説明）。
 - 閉じ方とコピー: どんな操作の並びでも、途中で閉じず、何も送らない。並びのあとの ↵・⌘C（メニューのコピーとしても）・帯の
-  コピーのボタンは、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じ、esc は送らずに1回だけ閉じる。
+  コピーのボタン・esc は、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じる。
   押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のもの（引いている・動かしている・形を変えている途中のもの、
-  打ちかけ、選んでいる図形）だけをやめ、どれもないときだけ閉じる（docs/usage.md の操作表、editor.test.tsx の esc のテスト）。
+  打ちかけ、選んでいる図形）だけをやめ、どれもないときだけコピーして閉じる（docs/usage.md の操作表、editor.test.tsx の esc のテスト）。
 - 帯で選ばれているもの: どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの（A・R・T か道具の
   ボタン、1〜6 か色のボタン、太さのボタン。はじめは矢印・赤・中）。図形を選んでも、取り消しても、次の画像が届いても変わらず、
   打っているあいだの A・R・T・1〜6 では替わらない（editor.test.tsx の帯のテスト）。
@@ -990,11 +990,10 @@ oracleProperty({
   ],
 });
 
-// 閉じ方とコピーの法則のモデル: どの閉じ方か（コピーするか）と、esc で何かをやめた操作の番号。
+// 閉じ方とコピーの法則のモデル: esc で何かをやめた操作の番号。どの閉じ方でも、コピーしてから閉じる。
 const ESC_LABELS = ["esc while drawing", "esc while dragging", "esc while reshaping", "esc while typing", "esc while retyping"];
-type Closing = { copies: boolean; escapes: number[] };
+type Closing = { escapes: number[] };
 const closing = (plan: Plan): Closing => ({
-  copies: (plan.history.end ?? "enter") !== "esc",
   escapes: simulate(plan.history).flatMap((s, i) => (s.labels.some((l) => ESC_LABELS.includes(l)) ? [i + 1] : [])),
 });
 type Sent = { closed: number[]; sent: string[] };
@@ -1012,8 +1011,8 @@ function checkClosing(trace: ReadonlyArray<Observation>, expected: Closing): Ver
   }
   const end = valueAt(trace, "end") as (Sent & { latest: number; size: { width: number; height: number } | null }) | undefined;
   if (!end) return violation("end", "閉じなかった", "closing");
-  const want = { closed: [end.latest], sent: expected.copies ? [COPY_POST] : [], size: expected.copies ? { width: SHOT.width, height: SHOT.height } : null };
-  return differs("end", "closing", { closed: end.closed, sent: end.sent, size: end.size }, want, expected.copies ? "コピーを1回送ってから、いまの画像を1回閉じるべき" : "送らずに、いまの画像を1回閉じるべき") ?? pass;
+  const want = { closed: [end.latest], sent: [COPY_POST], size: { width: SHOT.width, height: SHOT.height } };
+  return differs("end", "closing", { closed: end.closed, sent: end.sent, size: end.size }, want, "コピーを1回送ってから、いまの画像を1回閉じるべき") ?? pass;
 }
 
 oracleProperty({
@@ -1025,9 +1024,9 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
-      "どんな操作の並びでも、注釈画面は途中で閉じず、何も送らない。並びのあとに ↵・⌘C（メニューのコピーとして届いても）・帯のコピーのボタンを押すと、注釈を入れた画像を元の解像度で1回だけ送り、いまの画像を1回だけ閉じる。esc はコピーせずに、いまの画像を1回だけ閉じる。押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のものだけをやめる: 引いている・動かしている・形を変えている途中ならそれを（元のままにして）、打っている途中なら打ちかけを（打ち直しなら元の文字のまま）、選んでいれば選ぶのを。どれもないときだけ閉じる。",
+      "どんな操作の並びでも、注釈画面は途中で閉じず、何も送らない。並びのあとに ↵・⌘C（メニューのコピーとして届いても）・帯のコピーのボタン・esc を押すと、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じる。押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のものだけをやめる: 引いている・動かしている・形を変えている途中ならそれを（元のままにして）、打っている途中なら打ちかけを（打ち直しなら元の文字のまま）、選んでいれば選ぶのを。どれもないときだけ、コピーして閉じる。",
     authority:
-      "docs/usage.md「スクリーンショット」の操作表「コピーして閉じる ↵ か ⌘C」「コピーせずに閉じる esc」、「コピーするのは元の解像度の画像です」; editor.test.tsx「押しっぱなしの ↵ と…ではコピーしない」「引いている途中の esc は、引くのをやめるだけで、閉じない」「動かしている途中の esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」「esc は入力をやめるだけで、閉じない。打った文字は残さない」「esc は打ち直すのをやめて、元の文字に戻す」「esc は選ぶのをやめるだけで、閉じない。もう一度押すと閉じる」",
+      "docs/usage.md「スクリーンショット」の操作表「コピーして閉じる ↵ か ⌘C か esc」、「コピーするのは元の解像度の画像です」; editor.test.tsx「押しっぱなしの ↵ と…ではコピーしない」「引いている途中の esc は、引くのをやめるだけで、閉じない」「動かしている途中の esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」「esc は入力をやめるだけで、閉じない。打った文字は残さない」「esc は打ち直すのをやめて、元の文字に戻す」「esc は選ぶのをやめるだけで、閉じない。もう一度押すと閉じる」",
     limits:
       "送るのに失敗した場合と、送っている最中の操作（Go への呼び出しは、テストの Go の代わりでは、いつも成功する）、画像を受け取れていないときの esc、Go からの「閉じる」は並びにない。コピーされる注釈の中身は、コピーの法則が受け持つ。",
   },
@@ -1048,10 +1047,10 @@ oracleProperty({
   check: (_, trace, expected) => checkClosing(trace, expected),
   calibrations: [
     {
-      name: "esc で閉じたのに、コピーを送った",
+      name: "esc で、コピーを送らずに閉じた",
       law: "closing",
       history: { fixed: "closed by esc" },
-      corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as Sent), sent: [COPY_POST] } } : o)),
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as object), sent: [], size: null } } : o)),
     },
     {
       name: "↵ で、縮めて出しているままの大きさの画像を送った",

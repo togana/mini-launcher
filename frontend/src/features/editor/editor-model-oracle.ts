@@ -43,7 +43,7 @@ export type Step = { op: Op; p: number; q: number; r: number; s: number };
 // zoom は表示の倍率（画面の px ÷ 画像のピクセル）。縮めて出している大きな画像では 0.5。
 // end は、並びのあとの閉じ方（閉じ方とコピーの法則だけが使う。ほかの法則は ↵ で閉じる）。
 export type History = { zoom: number; steps: Step[]; end?: End };
-// ↵・⌘C・メニューのコピー（⌘C がメニューの「コピー」として届く）・帯のコピーのボタンはコピーして閉じ、esc はコピーせずに閉じる。
+// ↵・⌘C・メニューのコピー（⌘C がメニューの「コピー」として届く）・帯のコピーのボタン・esc は、どれもコピーして閉じる。
 // held enter は、押しっぱなしの ↵ の繰り返しを先に送ってから（何も起きない）、↵ を押す。
 export const ENDS = ["enter", "command C", "menu copy", "copy button", "esc", "held enter"] as const;
 // failed copy は、↵ のコピーが一度失敗してから（Go が理由を返す）、もう一度 ↵ を押す（コピーの失敗の法則だけが使う）。
