@@ -6,6 +6,8 @@
 #   RELEASE=1 CODESIGN_IDENTITY="…" ./build.sh        リリース用。自動アップデートつきで、dist/ に zip と checksums.txt も作る
 #
 # CODESIGN_KEYCHAIN にキーチェーンのパスを入れると、そこにある証明書で署名する（CI で使う）。
+# BUILD_ONLY=1 を付けると、バイナリ（build/minilauncher）だけを作って終わる。.app にして署名するのは
+# package.sh で、CI のリリースでは別のジョブが動かす（npm などのコードを署名鍵のそばで動かさないため）。
 #
 # 手元用は識別子の末尾に .dev を付けて、名前を「MiniLauncher Dev」にする。リリース版とは別のアプリとして
 # 扱われるので、手元でビルドし直しても、リリース版の「画面収録」などの許可は外れない。
@@ -14,9 +16,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/MiniLauncher.app"
-BIN="minilauncher"
-IDENTITY="${CODESIGN_IDENTITY:--}" # "-" はアドホック署名
 RELEASE="${RELEASE:-}"
 UPDATE_REPOSITORY="${UPDATE_REPOSITORY:-togana/mini-launcher}"
 
@@ -34,19 +33,6 @@ if ! command -v npm >/dev/null || ! node -e 'process.exit(+process.versions.node
 fi
 if ! xcode-select -p >/dev/null 2>&1; then
 	echo "Xcode Command Line Tools が必要です。先に xcode-select --install を実行してください。" >&2
-	exit 1
-fi
-
-VERSION="$(sed -n 's/^const version = "\(.*\)"$/\1/p' version.go)"
-if [[ -z "$VERSION" ]]; then
-	echo "version.go からバージョンを読めませんでした。" >&2
-	exit 1
-fi
-
-# リリース版は、自動アップデートの前後で同じ証明書の署名でないと、macOS が別のアプリとみなして許可を外す。
-# アドホック署名はビルドのたびに変わるので、リリースには使わない。
-if [[ -n "$RELEASE" && "$IDENTITY" == "-" ]]; then
-	echo "RELEASE=1 のときは CODESIGN_IDENTITY に証明書の名前を入れてください（アドホック署名ではリリースしません）。" >&2
 	exit 1
 fi
 
@@ -70,40 +56,11 @@ fi
 echo "画面（frontend/）をビルドしています…"
 (cd frontend && npm ci --no-audit --no-fund && npm run build)
 
-echo "ビルドしています…（$VERSION${RELEASE:+、リリース用}）"
-mkdir -p "$APP/Contents/MacOS"
-go build -tags production -trimpath -buildvcs=false -ldflags="$LDFLAGS" -o "$APP/Contents/MacOS/$BIN" .
+echo "ビルドしています…${RELEASE:+（リリース用）}"
+go build -tags production -trimpath -buildvcs=false -ldflags="$LDFLAGS" -o build/minilauncher .
 
-PLIST="$APP/Contents/Info.plist"
-cp build/Info.plist "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $VERSION" "$PLIST"
-if [[ -z "$RELEASE" ]]; then
-	ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")"
-	/usr/libexec/PlistBuddy \
-		-c "Set :CFBundleIdentifier $ID.dev" \
-		-c "Set :CFBundleName MiniLauncher Dev" \
-		-c "Set :CFBundleDisplayName MiniLauncher Dev" \
-		"$PLIST"
+if [[ -n "${BUILD_ONLY:-}" ]]; then
+	echo "できました: build/minilauncher"
+	exit 0
 fi
-
-SIGN=(codesign --force --deep --sign "$IDENTITY")
-if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then
-	SIGN+=(--keychain "$CODESIGN_KEYCHAIN")
-fi
-"${SIGN[@]}" "$APP"
-codesign --verify --deep --strict "$APP"
-
-echo "できました: $APP"
-
-if [[ -n "$RELEASE" ]]; then
-	# 名前に darwin と CPU の種類（arm64 など）を入れる。自動アップデートは、この2つで自分に合う zip を選ぶ。
-	ZIP="MiniLauncher-darwin-$(go env GOARCH).zip"
-	rm -rf dist
-	mkdir -p dist
-	# 中身は .app だけにする（自動アップデートは、zip の一番上にあるものが1つでないと入れ替えない）。
-	ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP" "dist/$ZIP"
-	(cd dist && shasum -a 256 "$ZIP" >checksums.txt)
-	echo "リリース用: dist/$ZIP と dist/checksums.txt"
-else
-	echo "起動: open $APP"
-fi
+./package.sh
