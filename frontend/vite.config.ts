@@ -7,9 +7,17 @@ import panda from "@pandacss/vite";
 const host = "127.0.0.1";
 const port = 9245;
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [panda(), solid()],
-  server: { host, port, strictPort: true, hmr: { protocol: "ws", host, port } },
+  server: {
+    host,
+    port,
+    strictPort: true,
+    hmr: { protocol: "ws", host, port },
+    // テストは config.go と assets/update-window.html も読む。これがないと、読む先だけを変えたときに、
+    // Vitest のキャッシュのせいで読み込みを断られる。開発サーバーには、ほかのファイルを配らせない。
+    fs: mode === "test" ? { allow: [".."] } : {},
+  },
   build: { outDir: "dist", emptyOutDir: true },
   test: { environment: "happy-dom", setupFiles: ["src/test/setup.ts"], include: ["src/**/*.test.{ts,tsx}"] },
-});
+}));

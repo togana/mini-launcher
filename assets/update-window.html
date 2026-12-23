@@ -2,6 +2,8 @@
 <!--
   自動アップデートの窓。Wails v3.1.0 の pkg/updater/assets/window.html を写して、文言を日本語にしたもの。
   Wails を上げたときは、元のファイルと見比べて、イベントの名前や流れが変わっていないか確かめる。
+  リリースノートのリンクだけは元と変えて、押せない文字で出す。ノートには PR の題名が入り、押すとこの窓が
+  よそのページに変わりうるので、元に戻さない。
 
   元のファイル: MIT License, Copyright (c) 2018-Present Lea Anthony
 -->
@@ -191,8 +193,6 @@ body {
   text-align: left;
 }
 .u__notes th { background: var(--surface-2); font-weight: 600; }
-.u__notes a { color: var(--accent); text-decoration: none; }
-.u__notes a:hover { text-decoration: underline; }
 
 /* === Progress === */
 .u__progress-box {
@@ -484,9 +484,9 @@ body {
      real release notes actually contain — paragraphs, bold, italic, inline
      code, fenced code blocks, bullet/numbered lists, GFM tables, and
      headings. Source is escaped before any HTML substitution so a
-     compromised release note can't inject script tags (links use a fixed
-     rel="noopener" + target="_blank"). Anything outside this subset falls
-     through as literal text. */
+     compromised release note can't inject script tags. Links become plain
+     text with their URL. Anything outside this subset falls through as
+     literal text. */
   function renderMarkdown(src) {
     if (!src) return "";
     function escapeHtml(s) {
@@ -496,7 +496,7 @@ body {
       s = s.replace(/`([^`]+)`/g, function (_, c) { return "<code>" + c + "</code>"; });
       s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
-      s = s.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      s = s.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, "$1（$2）");
       return s;
     }
     var lines = escapeHtml(src).split(/\r?\n/);
