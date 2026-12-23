@@ -4,6 +4,10 @@
 #
 # Wails が入っている PR だけは自動マージしない。assets/update-window.html（Wails の更新の窓を写したもの）を、
 # 元の窓と見比べてから手でマージする。
+#
+# この workflow にはアクション（uses:）を足さない。Dependabot がそのアクションを上げる PR を作ると、
+# 新しい版が、check もマージも待たずに、書き込みトークンを持ってここで動いてしまうため。
+# PR の中身も取り出さず、gh で差分を読むだけにする。
 name: dependabot-automerge
 
 on:
@@ -19,18 +23,21 @@ jobs:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-
       - name: Wails が入っていなければ自動マージを予約する
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-          DEPENDENCIES: ${{ steps.metadata.outputs.dependency-names }}
           ACTION: ${{ github.event.action }}
         run: |
-          if [[ "$DEPENDENCIES" == *wailsapp/wails* || "$DEPENDENCIES" == *@wailsio/* ]]; then
-            echo "Wails が入っているので、自動マージしません: $DEPENDENCIES"
+          # 差分を読めなければ、Wails が入っているか分からないので、予約せずに失敗させる。
+          diff="$(gh pr diff "$PR_URL")"
+          if [[ -z "$diff" ]]; then
+            echo "::error::PR の差分が空なので、自動マージを予約しません。"
+            exit 1
+          fi
+          # 足した行と消した行だけを見る（前後の行に Wails が写っているだけの PR は止めない）。
+          if grep -E '^[+-].*(wailsapp/wails|@wailsio/)' <<<"$diff"; then
+            echo "Wails が入っているので、自動マージしません。"
             if [[ "$ACTION" == opened ]]; then
               gh pr comment "$PR_URL" --body "Wails が上がるので自動マージしません。assets/update-window.html と、Wails の pkg/updater/assets/window.html を見比べてからマージしてください。"
             fi
