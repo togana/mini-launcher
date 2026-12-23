@@ -96,11 +96,14 @@ type Intent =
   | { t: "step"; row: number; by: 1 | -1 }
   | { t: "confirm"; warning: Warning }
   | { t: "reset"; row: number }
-  | { t: "record"; take: Take; keys: string };
+  | { t: "record"; take: Take; keys: string }
+  | { t: "news" }
+  | { t: "read" };
 type Asked = { method: "SetOption" | "SetShortcut" | "ResetShortcut"; args: unknown[] };
 type Shown = { row: number; rows: string[]; note: string; hints: string };
 // Go の返事を待っているあいだは、まだ決まらないので null。警告を見せているあいだは読み直さないので、件数は null。
-type Settled = { summary: string | null; suspended: boolean } | null;
+// reads は、知らせか esc で、設定を読み直した回数。Go の返事を待っているあいだに起きたものは、あとに回るので null。
+type Settled = { summary: string | null; suspended: boolean; reads: number | null } | null;
 type Expected = { calls: Asked[]; shown: Shown[]; settled: Settled[] };
 const summaryOf = (count: number) => `クリップボード履歴 ${count} 件`;
 const STATES = [
@@ -108,6 +111,7 @@ const STATES = [
   "failed after moving", "reset before the answer", "stepped twice", "recorded", "recording refused", "warning put away", "failed past a warning",
   "reopened before the answer", "refused after reopening", "news during a warning", "news while recording",
   "clicked away from a recording", "clicked the confirm button", "pointer left a warning", "first pointer move",
+  "reset refused", "stepped back to the kept value",
 ] as const;
 
 function simulate(h: History): Expected & { states: string[] } {
@@ -122,6 +126,17 @@ function simulate(h: History): Expected & { states: string[] } {
   let asked: { intent: Intent; row: number; value: number | string; sure: boolean; old: boolean } | null = null;
   let news = 0;
   let armed = false;
+  let reads = 0;
+  // 警告を見せているあいだに届いて、待たせている知らせがあるか。
+  let missed = false;
+  const read = () => {
+    reads++;
+    missed = false;
+  };
+  const dismiss = () => {
+    if (warning && missed) waiting.push({ t: "read" });
+    warning = null;
+  };
   const calls: Asked[] = [];
 
   const ask = (intent: Intent, at: number, value: number | string, sure: boolean, method: Asked["method"], args: unknown[]) => {
@@ -130,11 +145,20 @@ function simulate(h: History): Expected & { states: string[] } {
   };
   const choose = (intent: Intent, at: number, value: number, sure: boolean) => {
     notice = "";
-    if (value === values[at]) warning = null;
+    if (value === values[at]) {
+      if (warning) states.add("stepped back to the kept value");
+      dismiss();
+    }
     else ask(intent, at, value, sure, "SetOption", ["clipboard", ROWS[at].id, value, sure]);
   };
   // 前の返事が済んだものから、順に Go に頼む。
   const run = (intent: Intent) => {
+    if (intent.t === "read") read();
+    else if (intent.t !== "news") send(intent);
+    else if (warning) missed = true;
+    else read();
+  };
+  const send = (intent: Exclude<Intent, { t: "news" | "read" }>) => {
     if (intent.t === "step") {
       const { choices } = ROWS[intent.row];
       const from = warning?.row === intent.row ? warning.value : (values[intent.row] as number);
@@ -171,13 +195,18 @@ function simulate(h: History): Expected & { states: string[] } {
       if (ok) values[at] = value;
       if (take === intent.take) {
         states.add(ok ? "recorded" : "recording refused");
-        if (ok) take = null;
+        if (ok) {
+          take = null;
+          waiting.push({ t: "read" });
+        }
         notice = ok ? "" : REFUSED;
       } else if (take) states.add("next recording gets an old answer");
     } else if (!ok) {
       if (warning) states.add("failed past a warning");
-      warning = intent.t === "reset" && !ROWS[at].choices ? warning : null;
+      if (intent.t === "reset" && !ROWS[at].choices) states.add("reset refused");
+      else warning = null;
       notice = REFUSED;
+      read();
     } else if (!sure && ROWS[at].choices && value < values[at]) {
       // ほかの行へ移っていたら、確かめない。
       if (at === row) warning = { row: at, value: value as number };
@@ -187,12 +216,13 @@ function simulate(h: History): Expected & { states: string[] } {
       values[at] = value;
       warning = null;
       if (intent.t === "reset") notice = "";
+      read();
     }
   };
   const select = (next: number) => {
     if (next === row) return;
     row = next;
-    warning = null;
+    dismiss();
     notice = "";
   };
   const record = () => {
@@ -209,6 +239,7 @@ function simulate(h: History): Expected & { states: string[] } {
     warning = take = null;
     notice = "";
     armed = false;
+    missed = false;
   };
   const step = (by: 1 | -1) => {
     if (asked && ROWS[row].choices) states.add("stepped twice");
@@ -234,6 +265,7 @@ function simulate(h: History): Expected & { states: string[] } {
     if (take) {
       take = null;
       notice = "";
+      waiting.push({ t: "read" });
       if (to !== row) states.add("clicked away from a recording");
       select(to);
       return;
@@ -250,6 +282,7 @@ function simulate(h: History): Expected & { states: string[] } {
       if (key === "escape") {
         take = null;
         notice = "";
+        waiting.push({ t: "read" });
       } else waiting.push({ t: "record", take, keys: RECORDED[key]! });
       return;
     }
@@ -265,7 +298,7 @@ function simulate(h: History): Expected & { states: string[] } {
       waiting.push({ t: "reset", row });
     } else if (key === "escape") {
       if (warning) states.add("warning put away");
-      warning = null;
+      dismiss();
     }
     // 記録していないときの ⌘V は、何にも使わない。
   };
@@ -291,18 +324,21 @@ function simulate(h: History): Expected & { states: string[] } {
 
   const settled: Settled[] = [];
   const shown = opsOf(h).map((op) => {
+    const counted = !asked && (op === "news" || op === "escape");
+    reads = 0;
     if (op === "answer" || op === "fail") answer(op === "answer");
     else if (op === "reopen") reopen();
     else if (op === "news") {
       news++;
       if (warning) states.add("news during a warning");
       if (take) states.add("news while recording");
+      if (!asked?.old) waiting.push({ t: "news" });
     } else if (!asked?.old) {
       if (isMouse(op)) mouse(op);
       else press(op);
     }
     pump();
-    settled.push(asked ? null : { summary: warning ? null : summaryOf(news), suspended: take !== null });
+    settled.push(asked ? null : { summary: warning ? null : summaryOf(news), suspended: take !== null, reads: counted ? reads : null });
     return look();
   });
   return { calls, shown, settled, states: [...states] };
@@ -370,7 +406,10 @@ async function driver(h: History, observe: Observe) {
   try {
     for (let i = 0; i < h.start; i++) await press("down");
     backend.forget();
+    const readings = () => backend.argsOf("Settings").length;
     for (const [i, op] of opsOf(h).entries()) {
+      const counted = !held.length && (op === "news" || op === "escape");
+      const before = readings();
       if (op === "answer" || op === "fail") {
         held.shift()?.(op === "answer");
       } else if (op === "news") {
@@ -387,7 +426,7 @@ async function driver(h: History, observe: Observe) {
         hints: screen.hints(),
       });
       const stops = backend.calls.filter((c) => /^(Suspend|Resume)Shortcuts$/.test(c.method));
-      observe(`settled ${i + 1}`, held.length ? null : { summary: screen.hints().includes("消して変更") ? null : screen.text("#usage-amount"), suspended: stops.at(-1)?.method === "SuspendShortcuts" });
+      observe(`settled ${i + 1}`, held.length ? null : { summary: screen.hints().includes("消して変更") ? null : screen.text("#usage-amount"), suspended: stops.at(-1)?.method === "SuspendShortcuts", reads: counted ? readings() - before : null });
     }
     observe("calls", backend.calls.filter((c) => /^(SetOption|SetShortcut|ResetShortcut)$/.test(c.method)).map(({ method, args }) => ({ method, args })));
     observe("errors", errors.mock.calls.map((args) => args.map(String).join(" ")));
@@ -422,6 +461,9 @@ const LIST = [
   constructed("a refusal after reopening", ["reopened before the answer", "refused after reopening"], { start: 1, count: 1, days: 1 }, ["backspace", "reopen", "fail"]),
   constructed("accepted after reopening", ["reopened before the answer"], { start: 2, count: 0, days: 1 }, ["right", "right", "reopen", "answer", "down"]),
   constructed("news during a warning", ["news during a warning", "warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "escape"]),
+  constructed("news, then a step back", ["news during a warning", "stepped back to the kept value"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "right"]),
+  constructed("a warning put away without news", ["warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "escape", "news"]),
+  constructed("a reset refused", ["reset refused"], { start: 1, count: 1, days: 1 }, ["backspace", "fail"]),
   constructed("news while recording", ["news while recording"], { start: 0, count: 1, days: 1 }, ["enter", "news", "escape"]),
   constructed("a click away from a recording", ["clicked away from a recording", "next recording gets an old answer"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "click 1 row", "click 1 row", "answer"]),
   constructed("the confirm button", ["clicked the confirm button", "confirmed"], { start: 0, count: 2, days: 1 }, ["click 2 less", "answer", "click 2 confirm", "answer"]),
@@ -493,7 +535,7 @@ oracleProperty({
   owns: ["src/features/settings/create-settings.ts#createSettings"],
   law: {
     statement:
-      "設定画面は、Go の返事を待っていなければ、いつも、Go が最後に知らせた履歴の件数を出す。警告を見せているあいだは読み直さず、そのあいだに届いた知らせは、警告が消えたら（やめても、ほかの行へ移っても、変えても）出す。グローバルショートカットを止めているのは、記録しているあいだだけで、記録を esc、クリック、閉じることのどれでやめても、戻す。",
+      "設定画面は、Go の返事を待っていなければ、いつも、Go が最後に知らせた履歴の件数を出す。警告を見せているあいだは読み直さず、そのあいだに届いた知らせは、警告が消えたら（やめても、ほかの行へ移っても、変えても）出す。知らせがなければ、警告をやめても読み直さない。グローバルショートカットを止めているのは、記録しているあいだだけで、記録を esc、クリック、閉じることのどれでやめても、戻す。",
     authority: AUTHORITY,
     limits: LIMITS,
   },
@@ -508,5 +550,6 @@ oracleProperty({
   calibrations: [
     { name: "警告が出ているあいだの知らせを捨てる", law: "settled state", history: { constructed: "news during a warning" }, corrupt: corrupt("settled 4", (v) => ({ ...v, summary: summaryOf(0) })) },
     { name: "記録をやめても、ショートカットを戻さない", law: "settled state", history: { constructed: "news while recording" }, corrupt: corrupt("settled 3", (v) => ({ ...v, suspended: true })) },
+    { name: "警告を見せているあいだに読み直す", law: "settled state", history: { constructed: "news during a warning" }, corrupt: corrupt("settled 3", (v) => ({ ...v, reads: 1 })) },
   ],
 });
