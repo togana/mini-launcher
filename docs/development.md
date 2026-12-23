@@ -156,11 +156,12 @@ editor.go            スクリーンショットの注釈のウィンドウ
 config.go            既定値
 version.go           バージョン（tagpr が書き換える）
 update.go            自動アップデート（リリース版だけ）
-assets/              更新の窓（Wails の窓を日本語にしたもの）
+assets/              更新の窓（Wails の窓を日本語にしたもの）と、更新の署名を確かめる公開鍵
 plugins/             各機能（apps, calc, convert, ids, screenshot, clipboard）
 internal/backend/    プラグインを束ねて、画面から呼ばれる処理にする
 internal/hotkeys/    グローバルショートカット
 internal/settings/   設定ファイル
+internal/signedrelease/ 自動アップデートのリリースの署名を確かめる
 internal/native/     macOS の API 呼び出し（Objective-C。ここだけ cgo）
 frontend/            画面（Solid + Panda CSS + Vite。ビルドして Go に埋め込む）
 build.sh             画面とバイナリをビルドして、package.sh を呼ぶ
@@ -215,7 +216,7 @@ package.sh           バイナリを .app にして署名する（RELEASE=1 で�
 | --- | --- |
 | `TAGPR_APP_CLIENT_ID`（variables） | tagpr を動かす自分用の GitHub App の Client ID |
 | `TAGPR_APP_PRIVATE_KEY` | その App の秘密鍵。App の設定画面で作り直せる |
-| `MACOS_SIGNING_P12` | 署名の証明書と秘密鍵（`.p12` を base64 にしたもの） |
+| `MACOS_SIGNING_P12` | 署名の証明書と秘密鍵（`.p12` を base64 にしたもの）。アプリと `checksums.txt` の両方の署名に使う |
 | `MACOS_SIGNING_P12_PASSWORD` | その `.p12` のパスワード |
 
 tagpr を GitHub Actions のトークンではなく App で動かしているのは、リリースの PR でも check が動くようにするためです。
@@ -224,9 +225,16 @@ tagpr を GitHub Actions のトークンではなく App で動かしている�
 
 リリース版は、どの版も同じ自己署名の証明書（`MiniLauncher Release`、2046 年まで有効）で署名します。macOS は許可をアプリと証明書の組で覚えているので、証明書が同じならアップデートしても許可が残ります。
 
-**証明書をなくさないでください。** 作り直すと別のアプリとして扱われ、次の更新で全員の許可が1回外れます。`.p12` とパスワードは、パスワードマネージャーに控えておきます。
+同じ鍵で、リリースの `checksums.txt` にも署名します（`checksums.txt.sig`）。アプリは、埋め込んだ公開鍵 `assets/update-key.pem` で署名を確かめ、`checksums.txt` の版と zip のハッシュが合うときだけ更新します。署名が公開鍵と合わないときは、`release.yml` が公開の前に止まります。
 
-作り直すときは次のようにします（名前は `release.yml` の `SIGNING_IDENTITY` と同じにする）。
+**証明書をなくさないでください。** 配ったアプリは、この鍵で署名したリリースしか受け付けません。なくすと自動では更新できなくなり、全員が手で新しい版を入れ直すことになります。`.p12` とパスワードは、パスワードマネージャーに控えておきます。
+
+前の鍵が残っているうちに取り替えるときは、2回に分けます。どちらの場合も、証明書が変わる版で全員の許可が1回外れます。
+
+1. `assets/update-key.pem` を新しい公開鍵にし、`checksums.txt` の署名だけは前の鍵でする版を出す（いまの `release.yml` は同じ公開鍵で確かめるので、その版だけ、前の公開鍵で確かめるように直す）。
+2. 全員がその版に上がってから、secrets を新しい証明書に替える。1 の版を飛ばした人は、手で入れ直す。
+
+証明書は次のように作ります（名前は `release.yml` の `SIGNING_IDENTITY` と同じにする）。最後の行で、公開鍵も置き換えます。
 
 ```sh
 cat > cert.cnf <<'CNF'
@@ -245,4 +253,5 @@ openssl req -x509 -newkey rsa:3072 -nodes -keyout key.pem -out cert.pem -days 73
 openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -name "MiniLauncher Release" -out signing.p12
 base64 -i signing.p12 | gh secret set MACOS_SIGNING_P12
 gh secret set MACOS_SIGNING_P12_PASSWORD
+openssl x509 -in cert.pem -noout -pubkey > assets/update-key.pem
 ```
