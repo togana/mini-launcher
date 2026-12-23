@@ -400,8 +400,11 @@ func (f *fakePasteboard) ReadString(maxBytes int) (text string, tooLarge bool) {
 	}
 	return f.text, false
 }
-func (f *fakePasteboard) ReadImagePNG(maxBytes, _ int) []byte {
+func (f *fakePasteboard) ReadImagePNG(maxBytes, maxPixels int) []byte {
 	f.read()
+	if cfg, err := png.DecodeConfig(bytes.NewReader(f.png)); err == nil && cfg.Width*cfg.Height > maxPixels {
+		return nil
+	}
 	if len(f.png) > maxBytes {
 		return nil
 	}

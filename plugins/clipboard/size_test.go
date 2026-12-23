@@ -97,6 +97,20 @@ func TestAddImagePixelLimit(t *testing.T) {
 	eq(t, "image files", len(files), 1)
 }
 
+// 注釈の画面は、ここで返した画像をそのまま展開する。
+func TestReadImageRefusesImagesOverThePixelLimit(t *testing.T) {
+	f := newPluginFixture(t, "")
+	for _, c := range []struct {
+		width int
+		want  bool
+	}{{10_000, true}, {10_001, false}} {
+		f.pb.copy(Contents{HasImage: true}, "", rawPNG{width: c.width, height: 5_000, colorType: gray, bits: 1, headerOnly: true}.encode())
+		if data, ok := f.ReadImage(); ok != c.want || (len(data) > 0) != c.want {
+			t.Errorf("width %d: ReadImage = %d bytes, %v; want %v", c.width, len(data), ok, c.want)
+		}
+	}
+}
+
 // 上限がなかったころの履歴には、巨大な縦横の画像が残っていることがある。
 func TestServeHTTPRefusesImagesOverThePixelLimit(t *testing.T) {
 	f := newPluginFixture(t, "")
