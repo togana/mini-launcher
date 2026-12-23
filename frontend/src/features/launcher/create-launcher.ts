@@ -170,9 +170,12 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     if (removed.has(key)) return;
     removed.add(key);
     const mine = visit;
+    const seen = flashTimer;
     let failure = "";
     try {
       await api.remove(item.plugin, item.id);
+      // 待つあいだに出た、あとの失敗の理由は残す。
+      if (flashTimer === seen) clearFlash();
     } catch (err) {
       console.error(err);
       removed.delete(key);
