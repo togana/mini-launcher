@@ -1,5 +1,10 @@
 # Changelog
 
+## [v2026.1223.1](https://github.com/togana/mini-launcher/compare/v2026.1223.0...v2026.1223.1) - 2026-12-23
+
+- fix: 注釈に大量の文字を貼り付けても、画面が固まらないようにする by @togana in https://github.com/togana/mini-launcher/pull/70
+- fix: 更新の窓で、リリースノートのリンクを押せない文字で出す by @togana in https://github.com/togana/mini-launcher/pull/71
+
 ## [v2026.1223.0](https://github.com/togana/mini-launcher/compare/v2026.1222.0...v2026.1223.0) - 2026-12-23
 
 - test: 注釈画面の oracle に、カーソルの法則を足す by @togana in https://github.com/togana/mini-launcher/pull/45
