@@ -21,6 +21,8 @@
 # 使う variables と secrets（docs/development.md の「リリース」を参照）:
 #   TAGPR_APP_CLIENT_ID         tagpr 用の GitHub App の Client ID（variables）
 #   TAGPR_APP_PRIVATE_KEY       その App の秘密鍵（.pem の中身）
+#
+# 次の2つは environment の release に置く。main で動く workflow のジョブしか読めない。
 #   MACOS_SIGNING_P12           署名用の証明書と秘密鍵（.p12 を base64 にしたもの）
 #   MACOS_SIGNING_P12_PASSWORD  その .p12 のパスワード
 name: release
@@ -104,7 +106,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # タグは main のルールで守られていないので、名前だけを信じず、main に入ったコミットを指しているかを見る。
+      # タグの名前だけを信じず、main に入ったコミットを指しているかを見る。
       # 同じ名前のブランチと取り違えないよう、refs/tags/ を付けて引く。
       - id: commit
         name: タグが main のコミットを指し、version.go とそろっているか確かめる
@@ -165,6 +167,10 @@ jobs:
     needs: [target, build]
     if: ${{ !cancelled() && !failure() && needs.build.result == 'success' }}
     runs-on: macos-26
+    # 署名用の secrets はここにある。main 以外のブランチで動かすと、このジョブは始まらずに失敗する。
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: write
     env:
