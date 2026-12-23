@@ -166,6 +166,7 @@ internal/native/     macOS の API 呼び出し（Objective-C。ここだけ cgo
 frontend/            画面（Solid + Panda CSS + Vite。ビルドして Go に埋め込む）
 build.sh             画面とバイナリをビルドして、package.sh を呼ぶ
 package.sh           バイナリを .app にして署名する（RELEASE=1 でリリース用の zip も作る）
+new-signing-cert.sh  リリース用の署名の証明書を作り直す
 .github/             CI、リリース、Dependabot
 ```
 
@@ -210,14 +211,25 @@ package.sh           バイナリを .app にして署名する（RELEASE=1 で�
 - `release` のジョブと `package.sh` には、依存や mise を使う処理を足さないでください。
 - 防げるのは、鍵の持ち出しと、別のものへの署名です。依存が乗っ取られると、アプリの中身（バイナリ）は変えられます。
 
+### リリースのタグの保護
+
+`v*` のタグには、リポジトリのルール（Settings → Rules → Rulesets）をかけています。
+
+- `release tags (immutable)`: 打ったタグは、管理者でも動かしたり消したりできない。
+- `release tags (creation)`: 新しいタグを打てるのは、tagpr の App だけ。
+
+間違えたタグをどうしても消すときは、Settings でルールをいったん無効にし、終わったら戻します。
+
 ### 使っている secrets
 
-| 名前 | 中身 |
-| --- | --- |
-| `TAGPR_APP_CLIENT_ID`（variables） | tagpr を動かす自分用の GitHub App の Client ID |
-| `TAGPR_APP_PRIVATE_KEY` | その App の秘密鍵。App の設定画面で作り直せる |
-| `MACOS_SIGNING_P12` | 署名の証明書と秘密鍵（`.p12` を base64 にしたもの）。アプリと `checksums.txt` の両方の署名に使う |
-| `MACOS_SIGNING_P12_PASSWORD` | その `.p12` のパスワード |
+| 名前 | 置き場所 | 中身 |
+| --- | --- | --- |
+| `TAGPR_APP_CLIENT_ID`（variables） | リポジトリ | tagpr を動かす自分用の GitHub App の Client ID |
+| `TAGPR_APP_PRIVATE_KEY` | リポジトリ | その App の秘密鍵。App の設定画面で作り直せる |
+| `MACOS_SIGNING_P12` | environment の `release` | 署名の証明書と秘密鍵（`.p12` を base64 にしたもの）。アプリと `checksums.txt` の両方の署名に使う |
+| `MACOS_SIGNING_P12_PASSWORD` | environment の `release` | その `.p12` のパスワード |
+
+environment の `release` を使えるのは、`main` で動く workflow だけです。ほかのブランチで workflow を書き換えても、署名鍵は読めません。
 
 tagpr を GitHub Actions のトークンではなく App で動かしているのは、リリースの PR でも check が動くようにするためです。
 
@@ -227,31 +239,17 @@ tagpr を GitHub Actions のトークンではなく App で動かしている�
 
 同じ鍵で、リリースの `checksums.txt` にも署名します（`checksums.txt.sig`）。アプリは、埋め込んだ公開鍵 `assets/update-key.pem` で署名を確かめ、`checksums.txt` の版と zip のハッシュが合うときだけ更新します。署名が公開鍵と合わないときは、`release.yml` が公開の前に止まります。
 
-**証明書をなくさないでください。** 配ったアプリは、この鍵で署名したリリースしか受け付けません。なくすと自動では更新できなくなり、全員が手で新しい版を入れ直すことになります。`.p12` とパスワードは、パスワードマネージャーに控えておきます。
+配ったアプリは、この鍵で署名したリリースしか受け付けません。リリースに使うのは secrets に入れた鍵なので、手元の控えがなくても続けられます。secrets ごとなくしたときは作り直せますが、そのとき使っている人は、全員が手で新しい版を入れ直すことになります。
+
+鍵が漏れると、偽の更新に署名できてしまいます。控えの `.p12` とパスワードは、パスワードマネージャーだけに置きます。
 
 前の鍵が残っているうちに取り替えるときは、2回に分けます。どちらの場合も、証明書が変わる版で全員の許可が1回外れます。
 
 1. `assets/update-key.pem` を新しい公開鍵にし、`checksums.txt` の署名だけは前の鍵でする版を出す（いまの `release.yml` は同じ公開鍵で確かめるので、その版だけ、前の公開鍵で確かめるように直す）。
 2. 全員がその版に上がってから、secrets を新しい証明書に替える。1 の版を飛ばした人は、手で入れ直す。
 
-証明書は次のように作ります（名前は `release.yml` の `SIGNING_IDENTITY` と同じにする）。最後の行で、公開鍵も置き換えます。
+証明書は `./new-signing-cert.sh` で作ります。パスワードを決めて入力すると、次のことをします。
 
-```sh
-cat > cert.cnf <<'CNF'
-[req]
-distinguished_name = dn
-x509_extensions = ext
-prompt = no
-[dn]
-CN = MiniLauncher Release
-[ext]
-basicConstraints = critical, CA:false
-keyUsage = critical, digitalSignature
-extendedKeyUsage = critical, codeSigning
-CNF
-openssl req -x509 -newkey rsa:3072 -nodes -keyout key.pem -out cert.pem -days 7300 -config cert.cnf
-openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -name "MiniLauncher Release" -out signing.p12
-base64 -i signing.p12 | gh secret set MACOS_SIGNING_P12
-gh secret set MACOS_SIGNING_P12_PASSWORD
-openssl x509 -in cert.pem -noout -pubkey > assets/update-key.pem
-```
+- 新しい証明書と鍵を作り、`release` の secrets に入れる。
+- `assets/update-key.pem` を新しい公開鍵に置き換える（この変更は PR で `main` に入れる）。
+- 控え用の `.p12` を `~/Downloads/MiniLauncher-signing.p12` に置く。パスワードと一緒にパスワードマネージャーに入れたら、このファイルは消す。
