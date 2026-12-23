@@ -89,6 +89,7 @@ const STATES = [
   "enter before the result", "enter, then typed on", "enter, then the list changed", "enter on the shown row during a refresh", "moved during a refresh",
   "removed twice", "moved while removing", "removed row's neighbour", "removal ends in another view", "run failed", "remove failed", "old result dropped", "old preview after a change",
   "refused after leaving", "removed again after a refusal", "reopened", "still there while removing",
+  "removal ends the reason", "removal leaves a later reason",
 ] as const;
 
 function simulate(h: History) {
@@ -103,6 +104,8 @@ function simulate(h: History) {
   // 出ている一覧が、どの文字の結果か。開いた・切り替えたばかりで、まだ結果が来ていなければ null。
   let shownFor: string | null = "";
   let flash = "";
+  // 何回目の失敗の理由か。文が同じでも、⌃X を押したときに出ていたものかどうかを見分ける。
+  let reason = 0;
   // 結果を待っている ↵。
   let entered = false;
   // 開くか切り替えるたびに進む。消し終わったときに、まだ同じ所にいるかを見る。
@@ -110,7 +113,7 @@ function simulate(h: History) {
   type Search = { typed: string; rows: string[]; at?: string };
   let searches: Search[] = [];
   let latest: Search | null = null;
-  const removing: { id: string; visit: number; view: View }[] = [];
+  const removing: { id: string; visit: number; view: View; reason: number }[] = [];
   const gone = new Set<string>();
   const refused = new Set<string>();
   type Asked = { id: string; content: string | null; memory: Map<string, string> };
@@ -162,6 +165,7 @@ function simulate(h: History) {
     typed = before;
     find(id);
     flash = FAILED;
+    reason++;
   };
   // 打った文字を替えた。
   const retype = (text: string) => {
@@ -229,8 +233,11 @@ function simulate(h: History) {
       if (answer) {
         const at = data.entries.findIndex((e) => e.id === answer.id);
         const ok = op.t === "removed" && at >= 0;
-        if (ok) data.entries.splice(at, 1);
-        else {
+        if (ok) {
+          data.entries.splice(at, 1);
+          if (flash) states.add(answer.reason === reason ? "removal ends the reason" : "removal leaves a later reason");
+          if (answer.reason === reason) flash = "";
+        } else {
           gone.delete(answer.id);
           refused.add(answer.id);
         }
@@ -241,6 +248,7 @@ function simulate(h: History) {
         if (!ok && answer.visit === visit) {
           states.add("remove failed");
           flash = FAILED;
+          reason++;
         }
       }
     } else if (op.t === "show") {
@@ -278,7 +286,7 @@ function simulate(h: History) {
         if (refused.has(id)) states.add("removed again after a refusal");
         gone.add(id);
         calls.push(["Remove", id]);
-        removing.push({ id, visit, view });
+        removing.push({ id, visit, view, reason });
       }
     }
     return { open, view, typed, rows: [...rows], selected: rows[selected] ?? null, flash, preview: view === "clipboard" ? preview : "" };
@@ -391,7 +399,9 @@ const LIST = [
   constructed("moved while removing", ["moved while removing"], "clipboard", 5, [key("remove"), key("down"), key("down"), reply("removed"), reply("found")]),
   constructed("switched while removing", ["removal ends in another view"], "clipboard", 4, [key("remove"), key("tab"), type("a"), reply("found", 1), key("down"), reply("removed"), reply("found")]),
   constructed("a removal refused", ["remove failed"], "clipboard", 4, [key("down"), key("remove"), reply("unremoved"), reply("found")]),
-  constructed("refused, then removed again", ["removed again after a refusal"], "clipboard", 4, [key("down"), key("remove"), reply("unremoved"), reply("found"), key("remove"), reply("removed"), reply("found")]),
+  constructed("refused, then removed again", ["removed again after a refusal", "removal ends the reason"], "clipboard", 4, [key("down"), key("remove"), reply("unremoved"), reply("found"), key("remove"), reply("removed"), reply("found")]),
+  constructed("run refused, then removed", ["run failed", "removal ends the reason"], "clipboard", 4, [key("down"), key("enter"), reply("found"), key("remove"), reply("removed"), reply("found")]),
+  constructed("a later removal refused first", ["removal leaves a later reason"], "clipboard", 4, [key("remove"), key("down"), key("remove"), reply("unremoved", 1), reply("removed"), reply("found")]),
   constructed("refused after leaving", ["refused after leaving"], "clipboard", 4, [key("remove"), { t: "show", view: "clipboard" }, reply("unremoved"), reply("found")]),
   constructed("the list arrives before the removal", ["still there while removing"], "clipboard", 4, [key("remove"), key("touch"), reply("found")]),
   constructed("reopened", ["reopened"], "clipboard", 3, [{ t: "show", view: "clipboard" }, reply("found")]),
@@ -437,8 +447,8 @@ oracleProperty({
   owns: ["src/features/launcher/create-launcher.ts#createLauncher"],
   law: {
     statement:
-      "一覧に出るのは、いちばんあとに頼んだ検索の結果だけ。文字かビューを替えたか、開いたあとの結果では、先頭を選ぶ。同じ文字のまま検索し直したときは、結果が届いたときに選んでいる行のまま。その行がなくなっていれば先頭を、⌃X で消した行なら、下の、なければ上の、いちばん近い残っている行を選ぶ。実行に失敗すると、打った文字と選んでいた行が戻る。実行か削除に失敗した理由は、行を動かすか、文字かビューを替えるか、閉じるまで出ている。",
-    authority: AUTHORITY,
+      "一覧に出るのは、いちばんあとに頼んだ検索の結果だけ。文字かビューを替えたか、開いたあとの結果では、先頭を選ぶ。同じ文字のまま検索し直したときは、結果が届いたときに選んでいる行のまま。その行がなくなっていれば先頭を、⌃X で消した行なら、下の、なければ上の、いちばん近い残っている行を選ぶ。実行に失敗すると、打った文字と選んでいた行が戻る。実行か削除に失敗した理由は、行を動かすか、文字かビューを替えるか、閉じるか、理由が出ているときに押した ⌃X で消し終わるまで出ている。先に押した ⌃X があとから消し終わっても、理由は残る。",
+    authority: `${AUTHORITY}; 保守する人の決定（2026-12-23）「次の ⌃X で消せたら、前の失敗の文も消す」`,
     limits: LIMITS,
   },
   histories: histories(),
@@ -453,6 +463,8 @@ oracleProperty({
   calibrations: [
     { name: "検索し直すと、頼んだときの行に戻る", law: "kept row", history: { constructed: "moved during a refresh" }, corrupt: corrupt("op 4", (v) => ({ ...v, selected: "c1" })) },
     { name: "真ん中の行を消すと、先頭に飛ぶ", law: "kept row", history: { constructed: "a middle row removed twice" }, corrupt: corrupt("op 6", (v) => ({ ...v, selected: "c1" })) },
+    { name: "次の ⌃X で消せても、前の失敗の理由が残る", law: "kept row", history: { constructed: "refused, then removed again" }, corrupt: corrupt("op 6", (v) => ({ ...v, flash: FAILED })) },
+    { name: "先に押した ⌃X が消し終わると、あとの失敗の理由が消える", law: "kept row", history: { constructed: "a later removal refused first" }, corrupt: corrupt("op 5", (v) => ({ ...v, flash: "" })) },
   ],
 });
 
