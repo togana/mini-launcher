@@ -186,11 +186,14 @@ func TestPluginReadText(t *testing.T) {
 		info Contents
 		text string
 		want string
-		ok   bool
+
+		tooLarge bool
 	}{
-		{"文字", Contents{HasString: true}, "hello", "hello", true},
-		{"前後の空白や改行もそのまま返す", Contents{HasString: true}, " a,b\n", " a,b\n", true},
-		{"文字に見た目用の画像が添えられている", Contents{HasString: true, HasRichText: true, HasImage: true}, "表のセル", "表のセル", true},
+		{"文字", Contents{HasString: true}, "hello", "hello", false},
+		{"前後の空白や改行もそのまま返す", Contents{HasString: true}, " a,b\n", " a,b\n", false},
+		{"文字に見た目用の画像が添えられている", Contents{HasString: true, HasRichText: true, HasImage: true}, "表のセル", "表のセル", false},
+		{"上限ちょうど", Contents{HasString: true}, "0123456789abcdef", "0123456789abcdef", false},
+		{"上限を超える", Contents{HasString: true}, "0123456789abcdefg", "", true},
 		{"何もない", Contents{}, "", "", false},
 		{"画像だけ", Contents{HasImage: true}, "", "", false},
 		{"文字の種類はあるが中身が空", Contents{HasString: true}, "", "", false},
@@ -199,9 +202,9 @@ func TestPluginReadText(t *testing.T) {
 	for _, c := range cases {
 		f.pb.copy(c.info, c.text, nil)
 		reads := f.pb.reads
-		text, ok := f.ReadText()
-		if text != c.want || ok != c.ok {
-			t.Errorf("%s: ReadText() = %q, %v; want %q, %v", c.name, text, ok, c.want, c.ok)
+		text, tooLarge := f.ReadText(16)
+		if text != c.want || tooLarge != c.tooLarge {
+			t.Errorf("%s: ReadText(16) = %q, %v; want %q, %v", c.name, text, tooLarge, c.want, c.tooLarge)
 		}
 		if !c.info.HasString || c.info.Concealed {
 			eq(t, c.name+": pasteboard reads", f.pb.reads, reads)
@@ -329,7 +332,7 @@ func (l *lockedPasteboard) Contents() Contents {
 	defer l.locked()()
 	return l.fakePasteboard.Contents()
 }
-func (l *lockedPasteboard) ReadString(maxBytes int) string {
+func (l *lockedPasteboard) ReadString(maxBytes int) (text string, tooLarge bool) {
 	defer l.locked()()
 	return l.fakePasteboard.ReadString(maxBytes)
 }

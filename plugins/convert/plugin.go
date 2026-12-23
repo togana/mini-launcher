@@ -14,12 +14,13 @@ const (
 )
 
 type Plugin struct {
-	read       func() (text string, ok bool)
+	read       func(maxBytes int) (text string, tooLarge bool)
 	write      func(text string) error
 	converters []Converter
 }
 
-func New(read func() (text string, ok bool), write func(text string) error) *Plugin {
+// New の read は、クリップボードの文字を返す。maxBytes バイトを超えるときは、読まずに tooLarge を返す。
+func New(read func(maxBytes int) (text string, tooLarge bool), write func(text string) error) *Plugin {
 	return &Plugin{read: read, write: write, converters: converters}
 }
 
@@ -41,9 +42,9 @@ func (p *Plugin) Search(query string) []plugins.Item {
 		return nil
 	}
 
-	input, hasInput, prefix := typed, true, "→ "
+	input, tooLarge := p.input(typed)
+	prefix := "→ "
 	if typed == "" {
-		input, hasInput = p.read()
 		prefix = "クリップボード → "
 	}
 
@@ -51,10 +52,10 @@ func (p *Plugin) Search(query string) []plugins.Item {
 	for i, c := range found {
 		items[i] = plugins.Item{ID: c.ID, Title: c.Name, Glyph: glyph, Data: typed}
 		switch {
-		case !hasInput:
+		case tooLarge:
+			items[i].Subtitle = "大きすぎて変換できません（8 MB まで）"
+		case input == "":
 			items[i].Subtitle = "クリップボードに文字がありません"
-		case len(input) > maxInput:
-			items[i].Subtitle = "大きすぎて変換できません（" + plugins.FileSize(int64(len(input))) + "）"
 		case len(input) > maxPreview:
 			items[i].Subtitle = "クリップボードの " + plugins.FileSize(int64(len(input))) + " を変換します"
 		default:
@@ -73,7 +74,6 @@ func (p *Plugin) Search(query string) []plugins.Item {
 }
 
 func (p *Plugin) Run(id, typed string) error {
-	input := typed
 	var c *Converter
 	for i := range p.converters {
 		if p.converters[i].ID == id {
@@ -83,20 +83,26 @@ func (p *Plugin) Run(id, typed string) error {
 	if c == nil {
 		return errors.New("その変換はありません。")
 	}
-	if typed == "" {
-		var ok bool
-		if input, ok = p.read(); !ok {
-			return errors.New("クリップボードに変換できる文字がありません。")
-		}
-	}
-	if len(input) > maxInput {
+	input, tooLarge := p.input(typed)
+	if tooLarge {
 		return errors.New("大きすぎて変換できません（8 MB まで）。")
+	}
+	if input == "" {
+		return errors.New("クリップボードに変換できる文字がありません。")
 	}
 	output, err := c.Convert(input)
 	if err != nil {
 		return err
 	}
 	return p.write(output)
+}
+
+// input は、変換する文字を返す。名前のあとに打った文字があればそれを、なければクリップボードの文字を使う。
+func (p *Plugin) input(typed string) (text string, tooLarge bool) {
+	if typed == "" {
+		return p.read(maxInput)
+	}
+	return typed, len(typed) > maxInput
 }
 
 func (p *Plugin) match(query string) (found []Converter, typed string) {

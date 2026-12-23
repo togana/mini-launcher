@@ -51,9 +51,11 @@ func PasteboardInfo() Info {
 	}
 }
 
-// ReadString は、maxBytes バイトを超える文字列を読まずに "" を返す。
-func ReadString(maxBytes int) string {
-	return goString(C.ml_pb_read_string(limit(maxBytes)))
+// ReadString は、maxBytes バイトを超える文字列を読まずに、"" と tooLarge を返す。
+func ReadString(maxBytes int) (text string, tooLarge bool) {
+	var over C.int
+	text = goString(C.ml_pb_read_string(limit(maxBytes), &over))
+	return text, over != 0
 }
 
 // ReadImagePNG は、PNG にしたときに maxBytes バイトを超える画像と、
@@ -89,11 +91,12 @@ func WriteString(s string) (int64, error) {
 	return written(C.ml_pb_write_string(cs))
 }
 
-func WriteImagePNG(png []byte) (int64, error) {
+// WriteImagePNG は、縦×横が maxPixels 画素を超える画像を、展開せずに PNG だけで載せる。
+func WriteImagePNG(png []byte, maxPixels int) (int64, error) {
 	if len(png) == 0 {
 		return 0, errWrite
 	}
-	return written(C.ml_pb_write_png(unsafe.Pointer(&png[0]), C.size_t(len(png))))
+	return written(C.ml_pb_write_png(unsafe.Pointer(&png[0]), C.size_t(len(png)), limit(maxPixels)))
 }
 
 func FrontmostAppName() string { return goString(C.ml_frontmost_app_name()) }

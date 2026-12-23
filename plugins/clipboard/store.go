@@ -75,7 +75,7 @@ func (o *Options) fill() {
 	}
 }
 
-// クリップボードの画像を PNG にするために展開してよい縦×横の画素数の上限。
+// 扱う画像の縦×横の画素数の上限。これを超える画像は、展開も記録もしない。
 // 4800 万画素のカメラの写真が収まる大きさにしてある。
 const maxImagePixels = 50_000_000
 
@@ -189,6 +189,9 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if !fitsPixels(cfg) {
+		return false, nil
+	}
 	hash := hashOf(KindImage, pngData)
 
 	s.mu.Lock()
@@ -201,7 +204,7 @@ func (s *Store) AddImage(pngData []byte, app string) (bool, error) {
 
 	// 時間がかかるので、ほかの操作を待たせないようにロックの外で作る。
 	var thumb []byte
-	if canThumb(cfg) {
+	if canThumb(pngData, cfg) {
 		thumb, _ = makeThumb(pngData, s.opts.ThumbSide)
 	}
 

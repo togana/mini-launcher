@@ -20,8 +20,8 @@ type Contents struct {
 type Pasteboard interface {
 	ChangeCount() int64
 	Contents() Contents
-	// 上限を超えるものは読まずに、空の値を返す。
-	ReadString(maxBytes int) string
+	// 上限を超えるものは読まずに、空の値を返す。文字は、上限を超えたことも返す。
+	ReadString(maxBytes int) (text string, tooLarge bool)
 	ReadImagePNG(maxBytes, maxPixels int) []byte
 	ReadFilePaths() []string
 	WriteString(s string) (int64, error)
@@ -90,7 +90,7 @@ func (w *Watcher) capture(n int64) bool {
 
 	var text string
 	if info.HasString {
-		text = w.pb.ReadString(opts.MaxTextBytes)
+		text, _ = w.pb.ReadString(opts.MaxTextBytes)
 	}
 
 	if info.HasImage && !isTextCopy(info, text) {

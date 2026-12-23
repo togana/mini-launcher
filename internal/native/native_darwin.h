@@ -19,12 +19,14 @@ typedef struct {
 long ml_pb_change_count(void);
 void ml_pb_get_info(ml_pb_info *out);
 // 上限を超えるものは読まずに NULL を返す。画像は展開する前に縦横の画素数も確かめる。
-char *ml_pb_read_string(size_t max_bytes);
+// 文字が上限を超えていたら、too_large を 1 にする。
+char *ml_pb_read_string(size_t max_bytes, int *too_large);
 void *ml_pb_read_png(size_t max_bytes, size_t max_pixels, size_t *out_len);
 char *ml_pb_read_file_paths(void); // 改行区切り
 // 書き込んだあとの changeCount を返す。書き込めなかったときは -1。
 long ml_pb_write_string(const char *utf8);
-long ml_pb_write_png(const void *bytes, size_t len);
+// ほかのアプリ向けの TIFF も載せる。画素数が上限を超える画像は、展開しないように PNG だけにする。
+long ml_pb_write_png(const void *bytes, size_t len, size_t max_pixels);
 
 // ---- アプリ情報 ----
 char *ml_frontmost_app_name(void);

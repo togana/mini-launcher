@@ -169,7 +169,16 @@ type fixture struct {
 func newFixture() *fixture {
 	f := &fixture{readable: true}
 	f.Plugin = New(
-		func() (string, bool) { f.reads++; return f.clipboard, f.readable && f.clipboard != "" },
+		func(maxBytes int) (text string, tooLarge bool) {
+			f.reads++
+			if !f.readable {
+				return "", false
+			}
+			if len(f.clipboard) > maxBytes {
+				return "", true
+			}
+			return f.clipboard, false
+		},
 		func(text string) error {
 			if f.writeErr != nil {
 				return f.writeErr
@@ -342,7 +351,7 @@ func TestSearchShowsResultOfClipboard(t *testing.T) {
 		t.Errorf("subtitle for large content = %q", got)
 	}
 	f.clipboard = strings.Repeat("x", maxInput+1)
-	if got := f.Search("base64")[0].Subtitle; got != "大きすぎて変換できません（8.0 MB）" {
+	if got := f.Search("base64")[0].Subtitle; got != "大きすぎて変換できません（8 MB まで）" {
 		t.Errorf("subtitle for huge content = %q", got)
 	}
 }

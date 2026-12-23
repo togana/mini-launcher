@@ -1,9 +1,11 @@
 package clipboard
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"math"
 	"net/http"
 	"os"
@@ -177,14 +179,13 @@ func (p *Plugin) Clear() error {
 	return err
 }
 
-func (p *Plugin) ReadText() (text string, ok bool) {
+// ReadText は、いまクリップボードにある文字を返す。maxBytes バイトを超えるときは、読まずに tooLarge を返す。
+func (p *Plugin) ReadText(maxBytes int) (text string, tooLarge bool) {
 	contents := p.cfg.Pasteboard.Contents()
 	if !contents.HasString || contents.Concealed {
 		return "", false
 	}
-	// 変換は利用者が選んだときだけ読むので、履歴と違って大きさの上限を設けない。
-	text = p.cfg.Pasteboard.ReadString(math.MaxInt)
-	return text, text != ""
+	return p.cfg.Pasteboard.ReadString(maxBytes)
 }
 
 func (p *Plugin) CopyText(text string) error {
@@ -355,7 +356,8 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data, _ := os.ReadFile(file)
-	if len(data) == 0 {
+	// 画素数の上限がなかったころに記録した画像も、画面に展開させない。
+	if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err != nil || !fitsPixels(cfg) {
 		http.NotFound(w, r)
 		return
 	}
