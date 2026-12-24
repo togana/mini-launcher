@@ -2,8 +2,11 @@
 <!--
   自動アップデートの窓。Wails v3.1.0 の pkg/updater/assets/window.html を写して、文言を日本語にしたもの。
   Wails を上げたときは、元のファイルと見比べて、イベントの名前や流れが変わっていないか確かめる。
-  リリースノートのリンクだけは元と変えて、押せない文字で出す。ノートには PR の題名が入り、押すとこの窓が
-  よそのページに変わりうるので、元に戻さない。
+  リリースノートの描き方は、2 か所だけ元と変えている。
+  ・リンクは、押せない文字で出す。ノートには PR の題名が入り、押すとこの窓がよそのページに変わりうるので、
+    元に戻さない。
+  ・HTML コメント 1 つだけの行は、空行として扱う（行頭が ``` のコードブロックの中は除く）。GitHub が自動で
+    作るノートは 1 行目がそうなっていて、元のままだと、その行が文字で出る。
 
   元のファイル: MIT License, Copyright (c) 2018-Present Lea Anthony
 -->
@@ -485,12 +488,32 @@ body {
      code, fenced code blocks, bullet/numbered lists, GFM tables, and
      headings. Source is escaped before any HTML substitution so a
      compromised release note can't inject script tags. Links become plain
-     text with their URL. Anything outside this subset falls through as
-     literal text. */
+     text with their URL. Outside fenced code blocks, a line that is only
+     one HTML comment counts as a blank line (GitHub's generated notes start
+     with one). A fence is known only when its line starts with three
+     backticks: inside a ~~~ fence, an indented fence or indented code, such
+     a line counts as blank too. Anything outside this subset falls through
+     as literal text. */
   function renderMarkdown(src) {
     if (!src) return "";
     function escapeHtml(s) {
       return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    // True for a line that is empty or white space only, and for a line that
+    // is one HTML comment with nothing but white space around it. The line
+    // is already escaped, so a comment opens with "&lt;!--". It ends where a
+    // browser ends it: at once when "&gt;" or "-&gt;" follows the opening (so
+    // "&lt;!--&gt;" is a whole comment), otherwise at the first "--&gt;" or
+    // "--!&gt;" after the opening. Here that has to be where the line ends: a
+    // comment with anything after it, or one left open, stays on screen as
+    // text.
+    function blank(s) {
+      s = s.trim();
+      if (s === "") return true;
+      if (s.indexOf("&lt;!--") !== 0) return false;
+      var rest = s.slice("&lt;!--".length);
+      var close = /^-?&gt;|--!?&gt;/.exec(rest);
+      return close !== null && close.index + close[0].length === rest.length;
     }
     function inline(s) {
       s = s.replace(/`([^`]+)`/g, function (_, c) { return "<code>" + c + "</code>"; });
@@ -549,11 +572,11 @@ body {
         continue;
       }
       // Blank line — paragraph break
-      if (L.trim() === "") { i++; continue; }
-      // Paragraph (collect contiguous non-empty lines)
+      if (blank(L)) { i++; continue; }
+      // Paragraph (collect contiguous non-blank lines)
       var para = [L];
       i++;
-      while (i < lines.length && lines[i].trim() !== "" && !/^[-*]\s/.test(lines[i]) && !/^\d+\.\s/.test(lines[i]) && !/^\|.*\|$/.test(lines[i]) && !/^#{1,6}\s/.test(lines[i]) && !/^```/.test(lines[i])) {
+      while (i < lines.length && !blank(lines[i]) && !/^[-*]\s/.test(lines[i]) && !/^\d+\.\s/.test(lines[i]) && !/^\|.*\|$/.test(lines[i]) && !/^#{1,6}\s/.test(lines[i]) && !/^```/.test(lines[i])) {
         para.push(lines[i]); i++;
       }
       out.push("<p>" + inline(para.join(" ")) + "</p>");
