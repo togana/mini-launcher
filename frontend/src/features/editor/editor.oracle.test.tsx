@@ -286,14 +286,17 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     // マウスがいまある場所（画面の px と、画像の px）。
     let pointer: [number, number] | null = null;
     let spot: [number, number] = [0, 0];
+    const outside = () => spot[0] < 0 || spot[1] < 0 || spot[0] > shot.width || spot[1] > shot.height;
     // いまの案内とカーソルと、マウスをいったん外へ出してから同じ場所へ戻したときのもの。
+    // その場所が画像の外なら、戻しても canvas の上には来ないので、出たまま。
     const reread = (checkpoint: string) => {
       if (!pointer) return;
       const shown = pointing(opened);
       // 動きごとに反映させる（本物のマウスの動きは、1つずつ別のイベントとして届く）。
       opened.moveTo(-40, -40);
       flush();
-      opened.moveTo(...pointer);
+      if (outside()) opened.leave();
+      else opened.moveTo(...pointer);
       flush();
       observe(checkpoint, { shown, fresh: pointing(opened), at: spot });
     };
@@ -326,7 +329,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
               spot = [command.x, command.y];
               if (mouse && (command.t === "press" || command.t === "dbl")) opened.moveTo(...pointer);
               // 画像の外で離すと、本物のブラウザは、つかまえていたポインタを放したあとに、canvas から出たと知らせる。
-              left = command.t === "release" && (command.x < 0 || command.y < 0 || command.x > shot.width || command.y > shot.height);
+              left = command.t === "release" && outside();
             }
             const event = run(opened, command, plan.zoom);
             if (command.t === "press") redrawsAtPress = opened.redraws();
@@ -1575,7 +1578,11 @@ oracleProperty({
     { name: "a redo beside the mouse", enters: ["undo", "redo"], prefix: [...ON_FIRST, S("undo"), S("redo")] },
     { name: "an undo under the mouse", enters: ["undo"], prefix: [RECT, S("undo")] },
     { name: "a next image under the mouse", enters: ["next image"], prefix: [RECT, S("next")] },
-  ], [{ name: "a copy with the mouse on a rectangle", history: { zoom: 1, steps: [RECT] } }]),
+  ], [
+    { name: "a copy with the mouse on a rectangle", history: { zoom: 1, steps: [RECT] } },
+    // 線の太い、端の囲い。離した所は画像の外だが、線からはちょうど 6px。
+    { name: "a thick edge rectangle, let go outside the image", history: { zoom: 0.5, steps: [S("draw", 0, 2), S("resize", 0, 0, 2), S("edgePull")] } },
+  ]),
   reached: reachedOf,
   check: (_, trace, expected) => checkResting(trace, expected),
   calibrations: [
@@ -1585,6 +1592,7 @@ oracleProperty({
     { name: "マウスの下の囲いを取り消したのに、角のカーソルが残る", law: "resting", history: { constructed: "an undo under the mouse" }, corrupt: reshown(2, { cursor: "nwse-resize" }) },
     { name: "コピーに失敗してまたつかめるのに、カーソルが十字のまま", law: "resting", history: { fixed: "a copy with the mouse on a rectangle" }, corrupt: reshown("failed", { cursor: "crosshair" }) },
     { name: "送っているあいだはつかめないのに、角のカーソルが残る", law: "resting", history: { fixed: "a copy with the mouse on a rectangle" }, corrupt: reshown("sending", { cursor: "nwse-resize" }) },
+    { name: "画像の外で離したのに、囲いの上にいるときのカーソルが残る", law: "resting", history: { fixed: "a thick edge rectangle, let go outside the image" }, corrupt: reshown(3, { cursor: "move" }) },
   ],
 });
 
