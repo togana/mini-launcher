@@ -312,10 +312,16 @@ function plan(state: State, step: Step, zoom: number): Planned {
     }
     case "tiny": {
       // 図形のない所を押してすぐ離す。描くには短すぎるので、何も起きない。
+      // q が奇数なら、画面で 3px だけ引いて離す（4 で割った余りが 1 なら矢印、3 なら囲い）。
       if (!cells.length) return plan(state, { ...step, op: "nudge" }, zoom);
       const { cx, cy } = origin(cells[p % cells.length]);
-      state.tool = "arrow";
-      return result(["click on empty"], [key("a", "KeyA"), ...click({ x: cx + 100, y: cy + 100 })], "noop");
+      const from = { x: cx + 100, y: cy + 100 };
+      const to = { x: from.x + 3 / zoom, y: from.y };
+      const rect = q % 4 === 3;
+      state.tool = rect ? "rect" : "arrow";
+      const pickTool = rect ? key("r", "KeyR") : key("a", "KeyA");
+      if (q % 2) return result(["tiny drag"], [pickTool, at("press", from), at("move", to), FRAME, at("release", to)], "noop");
+      return result(["click on empty"], [pickTool, ...click(from)], "noop");
     }
     case "nudge": {
       // 図形をつかんで、画面で 2px だけ動かして離す。動かしたことにならない。
@@ -357,7 +363,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
       if (!handled.length) return fallback();
       const shape = pick(handled);
       const i = indexOf(shape);
-      // つまみと、つまみを dx・dy 動かした形。囲いの角は、その角だけが動き、向かいの角はそのまま（shapes.test.ts:103）。
+      // つまみと、つまみを dx・dy 動かした形。囲いの角は、その角だけが動き、向かいの角はそのまま（editor.test.tsx「囲いの角をつかむと、向かいの角を残して大きさが変わる」）。
       let point: { x: number; y: number };
       let make: (dx: number, dy: number) => Shape;
       if (shape.kind === "arrow") {
@@ -802,6 +808,7 @@ export const LABELS = [
   "draw",
   "draw at the edge",
   "click on empty",
+  "tiny drag",
   "nudge",
   "move",
   "moved back",

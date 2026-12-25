@@ -12,17 +12,29 @@ export type Drawn =
 // 注釈ではない、選んだ・つかめることを示す印。knob はつまみの丸（中心と半径）、frame は点線の四角。座標は canvas のピクセル。
 export type Mark = { kind: "knob"; x: number; y: number; r: number } | { kind: "frame"; x: number; y: number; w: number; h: number };
 
+// canvas に出た 1 回ぶんの絵の具。path は、塗るか線を引くかしたときの道すじ（strokeRect・文字・画像なら空で、args に場所がある）。
+// style は、そのときの色・太さ・影・点線のすべて。前に描いたものの設定が残っていれば、ここに出る。
+export type Paint = { op: "fill" | "stroke" | "strokeRect" | "strokeText" | "fillText" | "drawImage"; args: unknown[]; path: { op: string; args: number[] }[]; style: Style };
+const STYLE = {
+  fillStyle: "#000000", strokeStyle: "#000000", lineWidth: 1, lineJoin: "miter", lineDash: [] as number[], lineDashOffset: 0,
+  font: "10px sans-serif", textBaseline: "alphabetic", shadowColor: "rgba(0, 0, 0, 0)", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, globalAlpha: 1,
+};
+export type Style = typeof STYLE;
+const PAINTS = ["fill", "stroke", "strokeRect", "strokeText", "fillText", "drawImage"];
+const STEPS = ["moveTo", "lineTo", "closePath", "arc", "rect"];
+
 type Call = { op: string; args: any[]; state: Record<string, any> };
 
 const sizeOf = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 10);
 
 function createPaper(canvas: HTMLCanvasElement) {
   const calls: Call[] = [];
-  let state: Record<string, any> = { fillStyle: "#000000", strokeStyle: "#000000", lineWidth: 1, font: "10px sans-serif" };
+  let state: Record<string, any> = { ...STYLE };
   const saved: Record<string, any>[] = [];
   const methods: Record<string, (...args: any[]) => unknown> = {
     save: () => saved.push({ ...state }),
     restore: () => (state = saved.pop() ?? state),
+    setLineDash: (dash: number[]) => void (state.lineDash = [...dash]),
     // 文字の幅は、1文字が文字の大きさの半分ということにする。
     measureText: (text: string) => {
       const size = sizeOf(state.font);
@@ -63,7 +75,9 @@ function createPaper(canvas: HTMLCanvasElement) {
         else if (op === "moveTo" || op === "lineTo") points.push(args);
         else if (op === "drawImage") out.push({ kind: "image", source: args[0], at: args.slice(1) });
         else if (op === "strokeRect") {
-          out.push({ kind: "rect", x: args[0], y: args[1], w: args[2], h: args[3], color: state.strokeStyle, width: state.lineWidth });
+          // 幅や高さが負なら、反対側へ引いた同じ四角になる。
+          const [x, y, w, h] = args;
+          out.push({ kind: "rect", x: Math.min(x, x + w), y: Math.min(y, y + h), w: Math.abs(w), h: Math.abs(h), color: state.strokeStyle, width: state.lineWidth });
         } else if (op === "fill" && points.length) {
           const last = points[points.length - 1];
           const tail = [(points[0][0] + last[0]) / 2, (points[0][1] + last[1]) / 2];
@@ -77,6 +91,19 @@ function createPaper(canvas: HTMLCanvasElement) {
           out.push({ kind: "text", text: args[0], x: args[1], y: args[2], color: state.fillStyle, outline, size: sizeOf(state.font) });
         }
       }
+      return out;
+    },
+    // いま canvas に見えているはずのものを、塗るか線を引くかした順に、そのときの設定ごと返す。
+    paints(): Paint[] {
+      const from = calls.map((c) => c.op).lastIndexOf("clearRect") + 1;
+      const out: Paint[] = [];
+      // 道すじは、消しても、beginPath までは残る。
+      let path: Paint["path"] = [];
+      calls.forEach(({ op, args, state }, i) => {
+        if (op === "beginPath") path = [];
+        else if (STEPS.includes(op)) path = [...path, { op, args }];
+        else if (i >= from && PAINTS.includes(op)) out.push({ op: op as Paint["op"], args, path: op === "fill" || op === "stroke" ? path : [], style: state as Style });
+      });
       return out;
     },
     // いま canvas に見えているはずの印を、描かれた順に返す。同じ点線の四角を色を替えて重ねたものは1つと数える。

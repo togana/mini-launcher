@@ -46,7 +46,7 @@ const KEYS: [string, string, KeyboardEventInit?][] = [
   ["menu copy", ""],
 ];
 const keyOf = (name: string, shift = false) => KEYS.findIndex(([k, , init]) => k === name && !!init?.shiftKey === shift);
-// つかむ場所。draw は図形のない所、move は線の上、shape は2点目のつまみ。
+// つかむ場所。draw は図形のない所、move は線の上、shape は2点目のつまみ、shape … first は1点目のつまみ。
 const GRABS = {
   "draw rect": [350, 350],
   "draw arrow": [350, 350],
@@ -54,9 +54,11 @@ const GRABS = {
   "move arrow": [525, 150],
   "shape rect": BOARD.rect.b,
   "shape arrow": BOARD.arrow.b,
+  "shape rect first": BOARD.rect.a,
+  "shape arrow first": BOARD.arrow.a,
 } as const;
 type Grab = keyof typeof GRABS;
-// 引く先。near は、つかんだ所からの画面の px。fold は、図形の1点目からの画面の px（つまみを向かいに重ねる）。at は画像の場所で、外もある。
+// 引く先。near は、つかんだ所からの画面の px。fold は、向かいの点からの画面の px（つまみを向かいに重ねる）。at は画像の場所で、外もある。
 type To = { t: "near" | "fold" | "at"; i: number };
 const NEAR: Point[] = [[0, 0], [2, 0], [3, 0], [0, -3], [4, 0], [-2, 2], [3, 3], [5, -1]];
 const FOLD: Point[] = [[0, 0], [3, 0], [4, 0], [0, 4], [3, 3], [2, 2]];
@@ -70,7 +72,7 @@ const toArb: fc.Arbitrary<To> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ t: fc.constant("at" as const), i: fc.nat(AT.length - 1) }) },
 );
 const historyArb: fc.Arbitrary<History> = fc.record({
-  zoom: fc.constantFrom(1, 0.5),
+  zoom: fc.constantFrom(1, 0.5, 0.37),
   picked: fc.constantFrom(null, ...(Object.keys(PICKS) as Pick[])),
   grab: fc.constantFrom(...(Object.keys(GRABS) as Grab[])),
   off: fc.boolean(),
@@ -80,6 +82,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
   release: fc.option(toArb),
 });
 
+const pullsFirst = (h: History) => h.grab.endsWith("first");
 const kindOf = (h: History) => h.grab.split(" ")[1] as Kind;
 // 押す場所と、引く先の場所（画像のピクセル）。
 const startOf = (h: History): Point => {
@@ -88,7 +91,7 @@ const startOf = (h: History): Point => {
 };
 const pointOf = (h: History, { t, i }: To): Point => {
   if (t === "at") return AT[i];
-  const [from, by] = t === "near" ? [startOf(h), NEAR[i]] : [h.grab.startsWith("draw") ? GRABS[h.grab] : BOARD[kindOf(h)].a, FOLD[i]];
+  const [from, by] = t === "near" ? [startOf(h), NEAR[i]] : [h.grab.startsWith("draw") ? GRABS[h.grab] : BOARD[kindOf(h)][pullsFirst(h) ? "b" : "a"], FOLD[i]];
   return [from[0] + by[0] / h.zoom, from[1] + by[1] / h.zoom];
 };
 // 離す場所。release がなければ、最後に動かした所（動かしていなければ、押した所）で離す。
@@ -105,7 +108,7 @@ const RED = "#ff3b30";
 const FONT = 24;
 const EDGE = 16;
 const STATES = [
-  "drawn", "too small to draw", "moved", "barely moved", "reshaped", "folded away", "moved and came back", "released elsewhere", "released outside", "went outside", "never reported", "pressed without moving there",
+  "drawn", "too small to draw", "moved", "barely moved", "reshaped", "folded away", "moved and came back", "released elsewhere", "released outside", "went outside", "never reported", "pressed without moving there", "too small on the way",
   "keys while drawing", "keys while moving", "keys while reshaping", "keys with another shape picked",
 ] as const;
 type Shape = { kind: Kind; a: Point; b: Point };
@@ -120,10 +123,9 @@ const look = ({ kind, a, b }: Shape, zoom: number): Item => {
   // 短い矢印は、矢じりだけになって根元と先を読めないので、あることだけを見る。
   return Math.hypot(a[0] - b[0], a[1] - b[1]) < 60 ? { kind, color: RED } : { kind, tail: a.map(Math.round), tip: b.map(Math.round), color: RED };
 };
-// 画面に見えるもの。長さ 0 の矢印は、引いている途中でも何も見えない。
-// テキストは、囲いと矢印のあとに置いてあって、いつもそのまま。
+// 画面に見えるもの。テキストは、囲いと矢印のあとに置いてあって、いつもそのまま。
 const looks = (shapes: Shape[], zoom: number) => {
-  const items = shapes.filter((s) => s.kind === "rect" || Math.hypot(s.a[0] - s.b[0], s.a[1] - s.b[1]) > 0).map((s) => look(s, zoom));
+  const items = shapes.map((s) => look(s, zoom));
   return [...items.slice(0, 2), { kind: "text", text: "ab", size: FONT / zoom, color: RED } as Item, ...items.slice(2)];
 };
 const longest = ({ kind, a, b }: Shape) => (kind === "rect" ? Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) : Math.hypot(a[0] - b[0], a[1] - b[1]));
@@ -145,20 +147,24 @@ function simulate(h: History) {
     const by: Point = verb === "move"
       ? [clamp(p[0], inset, SHOT.width - inset) - start[0], clamp(p[1], inset, SHOT.height - inset) - start[1]]
       : [p[0] - start[0], p[1] - start[1]];
-    started ||= Math.hypot(...by) * h.zoom >= 3;
+    started ||= near3(Math.hypot(...by) * h.zoom) >= 3;
     if (!started) return old;
     const shift = (q: Point): Point => [q[0] + by[0], q[1] + by[1]];
     if (verb === "move") return { kind, a: shift(old.a), b: shift(old.b) };
-    const [x, y] = shift(old.b);
-    return { kind, a: old.a, b: [clamp(x, 0, SHOT.width), clamp(y, 0, SHOT.height)] };
+    const [x, y] = shift(pullsFirst(h) ? old.a : old.b);
+    const pulled: Point = [clamp(x, 0, SHOT.width), clamp(y, 0, SHOT.height)];
+    return pullsFirst(h) ? { kind, a: pulled, b: old.b } : { kind, a: old.a, b: pulled };
   };
   const withShape = (s: Shape) => (verb === "draw" ? [...board, s] : board.map((b, i) => (i === index ? s : b)));
   const points = h.path.map((to) => pointOf(h, to));
-  const held = points.map((p) => looks(withShape(shapeAt(p)), h.zoom));
+  // そこで離したときの画面。小さすぎるもの（画面で 4px 未満）は、描いていれば置かれず、形を変えていれば元の形のまま。
+  const tooSmall = (s: Shape) => verb !== "move" && near3(longest(s) * h.zoom) < 4;
+  const shown = (s: Shape) => looks(tooSmall(s) ? board : withShape(s), h.zoom);
+  const held = points.map((p) => shown(shapeAt(p)));
+  const folds = points.some((p) => tooSmall(shapeAt(p)));
   const end = shapeAt(releaseOf(h));
-  const small = longest(end) * h.zoom < 4;
-  const dropped = verb !== "move" && small;
-  const changed = verb === "draw" ? !small : !dropped && JSON.stringify(end) !== JSON.stringify(old);
+  const small = near3(longest(end) * h.zoom) < 4;
+  const changed = !tooSmall(end) && (verb === "draw" || JSON.stringify(end) !== JSON.stringify(old));
   const after = looks(changed ? withShape(end) : board, h.zoom);
   const states: string[] = [
     verb === "draw" ? (small ? "too small to draw" : "drawn") : !started ? "barely moved" : verb === "move" ? "moved" : small ? "folded away" : "reshaped",
@@ -167,6 +173,7 @@ function simulate(h: History) {
     ...(h.path.length === 0 && h.release ? ["never reported"] : []),
     ...(outside(releaseOf(h)) ? ["released outside"] : []),
     ...(points.some(outside) ? ["went outside"] : []),
+    ...(folds ? ["too small on the way"] : []),
     ...(h.jumped ? ["pressed without moving there"] : []),
     ...(h.keys.length ? [{ draw: "keys while drawing", move: "keys while moving", shape: "keys while reshaping" }[verb]] : []),
     ...(h.keys.length && verb !== "draw" && h.picked && h.picked !== kind ? ["keys with another shape picked"] : []),
@@ -295,6 +302,9 @@ const LIST = [
   constructed("a handle, out of the image", ["reshaped", "went outside", "released outside"], { grab: "shape arrow", path: [at(6)], release: at(5) }),
   constructed("a handle, barely moved", ["barely moved", "pressed without moving there"], { grab: "shape rect", jumped: true, path: [near(1)], release: null }),
   constructed("a handle, folded away", ["folded away"], { grab: "shape rect", off: false, path: [at(0)], release: fold(1) }),
+  constructed("a first point, dragged", ["reshaped"], { picked: null, grab: "shape arrow first", path: [at(0)], release: null }),
+  constructed("a first corner, folded away and pulled out again", ["reshaped", "too small on the way"], { picked: null, grab: "shape rect first", off: false, path: [fold(1), fold(2), at(3)], release: null }),
+  constructed("a new shape, small at first", ["drawn", "too small on the way"], { grab: "draw rect", path: [near(0), near(2), near(4), at(0)], release: null }),
   constructed("too small", ["too small to draw"], { grab: "draw rect", path: [near(1)], release: null }),
   constructed("keys while moving another shape", ["keys while moving", "keys with another shape picked"], { picked: "text", grab: "move rect", path: [at(0)], keys: [keyOf("Backspace"), keyOf("="), keyOf("4")], release: null }),
   constructed("undo and redo while drawing", ["keys while drawing"], { picked: "rect", grab: "draw rect", path: [at(0)], keys: [keyOf("z"), keyOf("z", true), keyOf("t")], release: null }),
@@ -316,9 +326,9 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "どんなに引いても、図形は、押した所から離した所までで決まる。途中の道すじや、最後に知らされた場所には左右されない。新しく引けば、押した所から離した所までの図形になる。動かせば、引いたぶんだけ動き、つかんだ所は画像の端から画面の 16px 内側にとどまる。つまみなら、その点だけが引いたぶん動き、画像の外へは出ない。画像の外へ出ても引き続けられ、外で離してもそこで終わる。ただし、画面で 4px に満たない新しい図形は置かず、一度も 3px 以上引かなかったか、4px に満たない大きさに縮めたか、元の所へ戻したときは、何も変わらず、やり直しも残る。引いているあいだも、そこで離したときの形が見える（縮めている途中と、新しい図形は、小さくても見える。長さ 0 の矢印だけは見えない）。引いているあいだは、esc のほかのキーもメニューのコピーも、何もしない。押したあとは、つかんだ図形が選ばれる。",
+      "どんなに引いても、図形は、押した所から離した所までで決まる。途中の道すじや、最後に知らされた場所には左右されない。新しく引けば、押した所から離した所までの図形になる。動かせば、引いたぶんだけ動き、つかんだ所は画像の端から画面の 16px 内側にとどまる。つまみなら、その点だけが引いたぶん動き、画像の外へは出ない。画像の外へ出ても引き続けられ、外で離してもそこで終わる。ただし、画面で 4px に満たない新しい図形は置かず、一度も 3px 以上引かなかったか、4px に満たない大きさに縮めたか、元の所へ戻したときは、何も変わらず、やり直しも残る。引いているあいだも、そこで離したときの画面が見える（4px に満たないあいだは、新しい図形は見えず、縮めている図形は元の形のまま見える）。引いているあいだは、esc のほかのキーもメニューのコピーも、何もしない。押したあとは、つかんだ図形が選ばれる。",
     authority:
-      "editor.test.tsx「離した場所が最後に動かした場所と違っても、離した場所までを図形にする」「動かすときも、離した場所までを動かした先にする」「形を変えるときも、離した場所までを変えた形にする」「画像の外まで引いても、つかんだ場所は端から画面の 16px 内側にとどまる」「つまみは画像の外へは出ない」「画面で 4px に満たない動きは、注釈にしない」「押しただけと、画面で 3px に満たない動きでは動かさず、取り消しの履歴も変えない」「いったん動きはじめたら、元の場所の近くへ戻しても付いてくる」「押しただけ・3px に満たない動き・押してすぐ離したほどの大きさになる変え方では、形を変えず、取り消しの履歴も変えない」「図形をつかむと、その場で案内とカーソルが動かす用になる」「矢印: …」（ポインタの確保）; Decision by togana (GitHub togana), 2026-12-25: 引いている・動かしている・形を変えている途中は、esc のほかのキーもメニューのコピーも、何もしない",
+      "editor.test.tsx「離した場所が最後に動かした場所と違っても、離した場所までを図形にする」「動かすときも、離した場所までを動かした先にする」「形を変えるときも、離した場所までを変えた形にする」「画像の外まで引いても、つかんだ場所は端から画面の 16px 内側にとどまる」「つまみは画像の外へは出ない」「画面で 4px に満たない動きは、注釈にしない」「押しただけと、画面で 3px に満たない動きでは動かさず、取り消しの履歴も変えない」「いったん動きはじめたら、元の場所の近くへ戻しても付いてくる」「押しただけ・3px に満たない動き・押してすぐ離したほどの大きさになる変え方では、形を変えず、取り消しの履歴も変えない」「図形をつかむと、その場で案内とカーソルが動かす用になる」「矢印: …」（ポインタの確保）; Decision by togana (GitHub togana), 2026-12-25: 画面で 4px になるまで、描くときは何も出さず、形を変えるときは元の形のまま見せる; Decision by togana (GitHub togana), 2026-12-25: 引いている・動かしている・形を変えている途中は、esc のほかのキーもメニューのコピーも、何もしない",
     limits: "つかむ所は、画像の端から 16px より内側だけ。画像の外の動きが届くかどうかは、ポインタの確保（setPointerCapture）で決まるとする。画像の画素 60 に満たない矢印は、あることと色だけを見る。帯のボタンは、引いているあいだは押せないものとする（ポインタは canvas が確保している）。途中のキーは、最後に動かしたあとにだけ押す。",
   },
   histories: {
@@ -328,6 +338,11 @@ oracleProperty({
       smallest("draws at exactly 4px", "draw rect", 0.5, near(4)),
       smallest("moves at exactly 3px", "move rect", 0.5, near(2)),
       smallest("reshapes to exactly 4px", "shape arrow", 1, fold(2)),
+      // 割り切れない倍率では、計算に端数が付く。
+      smallest("draws at exactly 4px, uneven zoom", "draw rect", 0.37, near(4)),
+      smallest("moves at exactly 3px, uneven zoom", "move rect", 0.37, near(2)),
+      smallest("moves up by exactly 3px, uneven zoom", "move arrow", 0.37, near(3)),
+      smallest("reshapes to exactly 4px, uneven zoom", "shape arrow", 0.37, fold(2)),
     ],
   },
   check: (h, trace, expected) => {
@@ -356,6 +371,7 @@ oracleProperty({
     { name: "最後に知らされた所までの図形になる", law: "drag ends at release", history: { constructed: "a new shape, released elsewhere" }, corrupt: corrupt("released", (v) => ({ ...v, drawn: [...v.drawn.slice(0, 3), { ...v.drawn[3], w: 70, h: 90 }] })) },
     { name: "画像の外で離すと、図形が置かれない", law: "drag ends at release", history: { constructed: "a new shape, never reported, released outside" }, corrupt: corrupt("released", (v) => ({ ...v, drawn: v.drawn.slice(0, 3) })) },
     { name: "2px の動きで、やり直せなくなる", law: "drag ends at release", history: { constructed: "a handle, barely moved" }, corrupt: corrupt("released", (v) => ({ ...v, redo: false })) },
+    { name: "置けないほど小さい囲いが、引いている途中に見える", law: "drag ends at release", history: { constructed: "a new shape, small at first" }, corrupt: corrupt("held 2", (v) => [...v, { kind: "rect", x: 350, y: 350, w: 3, h: 0, width: 5, color: RED }]) },
     { name: "画像の外まで動かすと、図形も外へ出る", law: "drag ends at release", history: { constructed: "moved out of the image" }, corrupt: corrupt("held 1", (v) => [{ ...v[0], x: -300 }, ...v.slice(1)]) },
   ],
 });

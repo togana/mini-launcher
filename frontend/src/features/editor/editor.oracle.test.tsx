@@ -130,6 +130,7 @@ const AB = TEXTS.indexOf("ab");
 const BLANK = TEXTS.indexOf(" ");
 // 囲いを描く（q = 1）。最初の空いたマスに置く。
 const RECT = S("draw", 0, 1);
+const ARROW = S("draw", 0, 0, 3, 7);
 
 // ── 解決とモデル ───────────────────────────────────────────
 
@@ -815,6 +816,8 @@ oracleProperty({
     { name: "an arrow", enters: ["draw"], prefix: [S("draw", 0, 0, 3, 7)] },
     { name: "a moved rectangle", enters: ["move"], prefix: [RECT, S("move", 0, 0, 3, 5)] },
     { name: "a reshaped rectangle", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1, 3, 5)] },
+    { name: "an arrow pulled by its tail", enters: ["reshape"], prefix: [ARROW, S("reshape", 0, 0, 3, 5)] },
+    { name: "an arrow pulled by its tip", enters: ["reshape"], prefix: [ARROW, S("reshape", 0, 1, 3, 5)] },
     { name: "a recolored rectangle", enters: ["recolor"], prefix: [RECT, S("recolor", 0, 0, 3)] },
     { name: "a resized rectangle", enters: ["resize"], prefix: [RECT, S("resize", 0, 0, 2)] },
     { name: "a text", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
@@ -1374,7 +1377,7 @@ oracleProperty({
     statement:
       "どんな操作の並びの、どの時点でも、キャンバスに出る印は次のものだけで、コピーした画像には印が1つも入らない。選んでいる図形には選んだ印が出る。矢印と囲いはすべての端・角につまみの丸、テキストは文字の行の箱をつまみの半径だけ広げた点線の四角。何も選んでいないときは、マウスの下にあるつかめる矢印・囲いのすべての端・角のつまみだけが出る（帯が「ドラッグ 動かす / 端を動かす / 大きさを変える」と言っているとき）。打っている途中と打ち直している途中は、何も出ない。つまみの丸の半径は、表示の倍率によらず画面で同じ。",
     authority:
-      "editor.test.tsx「選んだ図形は、選んだ印なしでコピーされる」、shapes.ts の drawSelection の説明（矢印と囲いはつまみ、テキストは文字のまわりの点線）、create-editor.ts redraw の説明（選んでいる図形と、マウスの下かつかんでいる図形のつまみ。打ち直しているテキストは描かない）; マウスの下かどうかを帯の案内で決めるのと、半径を画面の 4.5px にしたのは、委ねられた判断",
+      "editor.test.tsx「選んだ図形は、選んだ印なしでコピーされる」、shapes.ts の drawHandles と drawFrame の説明（矢印と囲いはつまみ、テキストは文字のまわりの点線）、create-editor.ts redraw の説明（選んでいる図形と、マウスの下かつかんでいる図形のつまみ。打ち直しているテキストは描かない）; マウスの下かどうかを帯の案内で決めるのと、半径を画面の 4.5px にしたのは、委ねられた判断",
     limits:
       "ドラッグの途中（つかんでいる図形のつまみ）と、図形を選んでいる間にほかの図形へマウスを載せたときの印は見ない。マウスの下の図形がどれかは決めず、並びにある矢印・囲いのどれか1つのつまみの組であればよいとする（どれがマウスの下かは、マウスの下のものの法則とつかめる図形のテストが受け持つ）。テキストの点線の幅は、テストの canvas の測り方（1文字が文字の大きさの半分）で決まる。",
   },
@@ -1673,10 +1676,13 @@ oracleProperty({
     limits:
       "描き直しは次のフレームまで待つ（その前の見た目は問わない）。つまみの丸、選んだ印、マウスの下の印は見ない。途中で元の場所へ戻す並びは、戻した場所で離すので、離す前の最後の動きの場所が同じものとして見る。",
   },
-  histories: generated(["draw", "move", "reshape", "nudge by 3px"], [
+  histories: generated(["draw", "move", "reshape", "nudge by 3px", "tiny drag"], [
     { name: "drawing", enters: ["draw"], prefix: [RECT] },
     { name: "moving", enters: ["move"], prefix: [RECT, S("move", 0, 0, 3, 5)] },
     { name: "reshaping", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1, 3, 5)] },
+    { name: "pulling the tail of an arrow", enters: ["reshape"], prefix: [ARROW, S("reshape", 0, 0, 3, 5)] },
+    { name: "an arrow too small to place", enters: ["tiny drag"], prefix: [S("tiny", 0, 1)] },
+    { name: "a box too small to place", enters: ["tiny drag"], prefix: [RECT, S("tiny", 0, 3)] },
     { name: "moving by 3px", enters: ["nudge by 3px"], prefix: [RECT, S("nudge", 0, 1)] },
   ]),
   reached: reachedOf,
