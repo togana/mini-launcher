@@ -30,6 +30,7 @@ export function createSettings(views: () => View[]) {
 
   const recording = () => take()?.id ?? null;
 
+  // 開くか閉じるたびに進む。
   let session = 0;
   // 警告を見せているあいだに届いて、まだ読み直していない知らせがあるか。
   let missed = false;
@@ -72,9 +73,15 @@ export function createSettings(views: () => View[]) {
     return { list, escape };
   });
 
-  function enqueue(task: () => Promise<void> | void) {
+  // 前の返事が来てから動かす。閉じても、必ず動かす。
+  function always(task: () => Promise<void> | void) {
     queue = queue.then(task).catch((err) => console.error(err));
-    return queue;
+  }
+
+  // 前の返事を待つあいだに閉じたら、開き直していても、もう動かさない。
+  function enqueue(task: () => Promise<void> | void) {
+    const mine = session;
+    always(() => (mine === session ? task() : undefined));
   }
 
   async function reload() {
@@ -104,7 +111,7 @@ export function createSettings(views: () => View[]) {
   }
 
   function close() {
-    if (recording()) enqueue(() => api.resumeShortcuts());
+    if (recording()) stopRecording();
     reset();
   }
 
@@ -140,10 +147,9 @@ export function createSettings(views: () => View[]) {
     setHeld([]);
     setNotice("");
     flush();
-    enqueue(async () => {
-      await api.resumeShortcuts();
-      await reload();
-    });
+    // 止めたショートカットは、待つあいだに閉じても、必ず戻す。
+    always(() => api.resumeShortcuts());
+    enqueue(reload);
   }
 
   function record(event: KeyboardEvent) {
