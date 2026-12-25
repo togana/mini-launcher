@@ -34,12 +34,12 @@ import { backend } from "../../test/setup";
 const KEYS = ["up", "down", "left", "right", "enter", "backspace", "escape", "chord"] as const;
 type Key = (typeof KEYS)[number];
 // answer は、待たせている Go の返事を 1 つ返す。fail は、断られるか、保存できない。
-// news は、履歴が 1 件増えた知らせ。reopen は、閉じて、すぐに開き直す。
+// news は、履歴が 1 件増えた知らせ。reopen は、閉じて、すぐに開き直す。away は、閉じているあいだに返事が 1 つ来てから、開き直す。
 // click は、行の番号と、行のどこを押すか（less は ‹、more は ›、confirm は「消して変更」）。hover は、マウスをその行へ動かす。
 const PARTS = ["row", "less", "more", "confirm"] as const;
 type Part = (typeof PARTS)[number];
 type Mouse = `click ${number} ${Part}` | `hover ${number}`;
-type Op = Key | "answer" | "fail" | "news" | "reopen" | Mouse;
+type Op = Key | "answer" | "fail" | "news" | "reopen" | "away" | Mouse;
 const CLICKS = [0, 1, 2, 3].flatMap((row) => PARTS.filter((part) => row > 1 || part === "row").map((part): Op => `click ${row} ${part}`));
 const HOVERS = [0, 1, 2, 3].map((row): Op => `hover ${row}`);
 // start は、はじめに選んでおく行。count と days は、はじめの値の番号。
@@ -51,7 +51,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 1, arbitrary: fc.constant<Op>("fail") },
   { weight: 3, arbitrary: fc.constantFrom<Op>(...CLICKS) },
   { weight: 1, arbitrary: fc.constantFrom<Op>(...HOVERS) },
-  { weight: 1, arbitrary: fc.constantFrom<Op>("news", "reopen") },
+  { weight: 2, arbitrary: fc.constantFrom<Op>("news", "reopen", "away") },
 );
 const MAX_OPS = 12;
 const historyArb: fc.Arbitrary<History> = fc.record({
@@ -109,7 +109,8 @@ const summaryOf = (count: number) => `クリップボード履歴 ${count} 件`;
 const STATES = [
   "moved before the answer", "warning arrives after moving", "enter before the next warning", "confirmed", "next recording gets an old answer",
   "failed after moving", "reset before the answer", "stepped twice", "recorded", "recording refused", "warning put away", "failed past a warning",
-  "reopened before the answer", "refused after reopening", "news during a warning", "news while recording",
+  "reopened before the answer", "refused after reopening", "answered while closed", "closed with a change behind a reread", "closed while recording",
+  "news during a warning", "news while recording",
   "clicked away from a recording", "clicked the confirm button", "pointer left a warning", "first pointer move",
   "reset refused", "stepped back to the kept value",
 ] as const;
@@ -122,7 +123,7 @@ function simulate(h: History): Expected & { states: string[] } {
   let notice = "";
   let take: Take | null = null;
   const waiting: Intent[] = [];
-  // old は、頼んだあとに開き直したもの。返事が来るまで、開き直した画面には何も出ない。
+  // old は、頼んだあとに閉じたもの。返事が来るまで、開き直した画面には何も出ない。
   let asked: { intent: Intent; row: number; value: number | string; sure: boolean; old: boolean } | null = null;
   let news = 0;
   let armed = false;
@@ -229,11 +230,13 @@ function simulate(h: History): Expected & { states: string[] } {
     take = { row };
     notice = "";
   };
-  const reopen = () => {
-    if (asked) {
-      states.add("reopened before the answer");
-      asked.old = true;
-    }
+  // 閉じたら、まだ頼んでいないことは、もう頼まない。
+  const close = () => {
+    if (asked) asked.old = true;
+    if (take) states.add("closed while recording");
+    // 読み直しの後ろで待っている変更は、送ってしまいやすい。読み直しが先に動くと、閉じて空にした行がまたそろうため。
+    const reread = waiting.findIndex((intent) => intent.t === "read" || intent.t === "news");
+    if (reread >= 0 && waiting.slice(reread).some((intent) => intent.t === "step" || intent.t === "reset")) states.add("closed with a change behind a reread");
     waiting.length = 0;
     row = 0;
     warning = take = null;
@@ -327,8 +330,14 @@ function simulate(h: History): Expected & { states: string[] } {
     const counted = !asked && (op === "news" || op === "escape");
     reads = 0;
     if (op === "answer" || op === "fail") answer(op === "answer");
-    else if (op === "reopen") reopen();
-    else if (op === "news") {
+    else if (op === "reopen") {
+      if (asked) states.add("reopened before the answer");
+      close();
+    } else if (op === "away") {
+      if (asked) states.add("answered while closed");
+      close();
+      answer(true);
+    } else if (op === "news") {
       news++;
       if (warning) states.add("news during a warning");
       if (take) states.add("news while recording");
@@ -416,7 +425,13 @@ async function driver(h: History, observe: Observe) {
         state.summary = summaryOf(++news);
         backend.emit("changed", "clipboard");
       } else if (op === "reopen") screen.show("settings");
-      else if (isMouse(op)) mouse(op, i);
+      else if (op === "away") {
+        backend.emit("close", undefined);
+        await screen.idle();
+        held.shift()?.(true);
+        await screen.idle();
+        screen.show("settings");
+      } else if (isMouse(op)) mouse(op, i);
       else if (op !== "escape" || !screen.hints().includes("閉じる")) await press(op); // 取り消すものがない esc は画面を閉じるので、押さない。
       await screen.idle();
       observe(`op ${i + 1}`, {
@@ -460,6 +475,11 @@ const LIST = [
   constructed("a failure past a warning", ["failed past a warning"], { start: 2, count: 2, days: 1 }, ["left", "answer", "left", "fail"]),
   constructed("a refusal after reopening", ["reopened before the answer", "refused after reopening"], { start: 1, count: 1, days: 1 }, ["backspace", "reopen", "fail"]),
   constructed("accepted after reopening", ["reopened before the answer"], { start: 2, count: 0, days: 1 }, ["right", "right", "reopen", "answer", "down"]),
+  constructed("reopened after leaving a recording", ["closed with a change behind a reread"], { start: 0, count: 0, days: 0 }, ["enter", "left", "click 3 more", "right", "reopen", "answer"]),
+  constructed("reopened after news", ["closed with a change behind a reread"], { start: 2, count: 1, days: 1 }, ["left", "hover 3", "up", "chord", "click 3 less", "news", "right", "news", "up", "reopen", "fail"]),
+  constructed("reopened after leaving a warning", ["closed with a change behind a reread"], { start: 2, count: 2, days: 0 }, ["left", "answer", "news", "left", "up", "click 3 row", "backspace", "reopen", "answer"]),
+  constructed("answered while closed", ["closed with a change behind a reread", "answered while closed"], { start: 2, count: 0, days: 1 }, ["right", "news", "right", "away"]),
+  constructed("reopened while recording", ["closed while recording"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "reopen", "answer"]),
   constructed("news during a warning", ["news during a warning", "warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "escape"]),
   constructed("news, then a step back", ["news during a warning", "stepped back to the kept value"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "right"]),
   constructed("a warning put away without news", ["warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "escape", "news"]),
