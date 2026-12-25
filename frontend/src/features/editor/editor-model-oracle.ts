@@ -35,6 +35,10 @@ export const OPS = [
   "typeKeys",
   "select",
   "modKey",
+  "undoPicked",
+  "beside",
+  "typeOver",
+  "stepNothing",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -102,6 +106,9 @@ const NUDGE = 3;
 const EDGE = 16;
 // 太さの小・中・大で、文字は 16・24・36px（editor.test.tsx:729）。
 const FONTS = [16, 24, 36];
+// 囲いの線の太さ（画面の px。editor.test.tsx の太さのテスト）と、線の縁からつかめる距離。線のすぐ脇を押す場所を決めるのにだけ使う。
+const STROKES = [3, 5, 8];
+const REACH = 6;
 // ⌘+ / ⌘− で1段ずつ変える文字の大きさ（create-editor.ts の FONT_STEPS の説明と editor.test.tsx:1703, :1725）。
 const FONT_STEPS = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 72, 96];
 // テキストは、この大きさまでしか大きくしない（マスからはみ出さないように）。
@@ -217,6 +224,8 @@ export const FREE_KEYS: [string, string, string, Mods[]][] = [
 const ESC = key("Escape", "Escape", { acts: true });
 const FRAME: Command = { t: "frame" };
 const at = (t: "press" | "move" | "release" | "dbl", p: { x: number; y: number }): Command => ({ t, x: p.x, y: p.y });
+// 1 フレームのあいだに 2 回動かすための、途中の場所。
+const between = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const click = (p: { x: number; y: number }) => [at("press", p), at("release", p)];
 
 // ── 並びを、画面への入力と、起きるべきことに直す ─────────────────────────
@@ -293,13 +302,13 @@ function plan(state: State, step: Step, zoom: number): Planned {
         const a = { x: cx + 50 + (r % 11), y: cy + 50 + (s % 101) };
         const b = { x: cx + 130 + (s % 21), y: cy + 50 + (r % 101) };
         state.shapes = [...state.shapes, { kind: "arrow", cell, x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: state.color, size: state.size }];
-        return result(["draw"], [key("a", "KeyA"), at("press", a), at("move", b), FRAME, at("release", b)]);
+        return result(["draw"], [key("a", "KeyA"), at("press", a), at("move", between(a, b)), at("move", b), FRAME, at("release", b)]);
       }
       const edge = kind === "edge";
       const a = { x: edge ? 0 : cx + 40 + (r % 21), y: cy + 40 + (s % 21) };
       const b = { x: a.x + (edge ? 100 : 80) + (s % 21), y: a.y + 80 + (r % 21) };
       state.shapes = [...state.shapes, { kind: "rect", cell, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, color: state.color, size: state.size, edge }];
-      return result([edge ? "draw at the edge" : "draw"], [key("r", "KeyR"), at("press", a), at("move", b), FRAME, at("release", b)]);
+      return result([edge ? "draw at the edge" : "draw"], [key("r", "KeyR"), at("press", a), at("move", between(a, b)), at("move", b), FRAME, at("release", b)]);
     }
     case "tiny": {
       // 図形のない所を押してすぐ離す。描くには短すぎるので、何も起きない。
@@ -340,7 +349,7 @@ function plan(state: State, step: Step, zoom: number): Planned {
         return result(["moved back"], [at("press", g), at("move", to), at("move", g), at("release", g), ESC], "noop");
       }
       if (moves(dx, dy, zoom)) set(i, movedBy(shape, dx, dy));
-      return result(["move"], [at("press", g), at("move", to), FRAME, at("release", to), ESC]);
+      return result(["move"], [at("press", g), at("move", between(g, to)), at("move", to), FRAME, at("release", to), ESC]);
     }
     case "reshape":
     case "reshapeBack": {
@@ -642,6 +651,53 @@ function plan(state: State, step: Step, zoom: number): Planned {
       }
       return result(["modifier key"], [pressed], "noop");
     }
+    case "undoPicked": {
+      // 図形を選んだまま、⌘Z か ⇧⌘Z を押す。取り消すかやり直すと、選ぶのをやめる（editor.test.tsx「取り消すと、選ぶのをやめる」）。
+      // やり直せるものがなければ、何も起きず、選んだまま（esc で選ぶのをやめる）。
+      if (!n) return fallback();
+      const shape = pick(state.shapes);
+      const redo = q % 2 === 1;
+      const stays = redo && !state.future.length;
+      const which = indexOf(shape);
+      const labels = [redo ? "redo while picked" : "undo while picked"];
+      if (redo) redoOnce(labels);
+      else undoOnce(labels);
+      const canUndo = state.past.length > 0;
+      const commands = [...click(grabOf(shape)), key("z", "KeyZ", { meta: true, shift: redo, acts: true }), { t: "peek" } as Command, ...(stays ? [ESC] : [])];
+      const peek: Peek = stays ? { editing: false, selected: shape.kind === "text" ? "text" : "shape", canUndo, which } : { editing: false, selected: null, canUndo };
+      return { ...result(labels, commands, redo ? "redo" : "undo"), peek };
+    }
+    case "beside": {
+      // 囲いの線のすぐ脇で押して、すぐ離す。q が偶数なら、つかめる所で押して、つかめない所で離す（画面で 2px なので動かない）。
+      // 奇数なら、つかめない所で押して、つかめる所で離す（画面で 3px なので描かない）。どちらも、マウスの下にあるものだけが変わる。
+      const rects = state.shapes.filter((x): x is Rect => x.kind === "rect");
+      if (!rects.length) return plan(state, { ...step, op: "draw", q: 1 }, zoom);
+      const shape = pick(rects);
+      const reach = STROKES[shape.size] / 2 + REACH;
+      const off = (d: number) => ({ x: shape.x + (reach + d) / zoom, y: shape.y + shape.h / 2 });
+      if (q % 2 === 0) return result(["slipped off a shape"], [at("press", off(-1)), at("move", off(1)), at("release", off(1)), ESC], "noop");
+      state.tool = "arrow";
+      return result(["slipped onto a shape"], [key("a", "KeyA"), at("press", off(1)), at("move", off(-2)), at("release", off(-2))], "noop");
+    }
+    case "typeOver": {
+      // 文字を打っている途中に、置いた図形（あればつまみ）の上へマウスを動かしてから、esc でやめる。
+      if (!n || !cells.length) return fallback();
+      const shape = pick(state.shapes);
+      const canUndo = state.past.length > 0;
+      const typing = startTyping(TEXTS[s % TEXTS.length]);
+      const px = FONTS[state.size];
+      const over = shape.kind === "rect" ? { x: shape.x + shape.w, y: shape.y + shape.h } : shape.kind === "arrow" ? { x: shape.x2, y: shape.y2 } : grabOf(shape);
+      const box = { x: typing.point.x, top: typing.point.y - (px * LINE) / 2 / zoom, px, color: state.color };
+      return { ...result(["mouse over a shape while typing"], [...typing.commands, at("move", over), { t: "peek" }, ESC], "noop"), peek: { editing: true, selected: null, canUndo, box } };
+    }
+    case "stepNothing": {
+      // 矢印か囲いを選んでいるとき（q が偶数）と、何も選んでいないときの ⌘+ / ⌘−。何も変わらない（editor.test.tsx「矢印や囲いを
+      // 選んでいるとき、何も選んでいないときは、何も変えない」）。
+      const press = stepKey(r % 2 === 1, s);
+      const others = state.shapes.filter((x) => x.kind !== "text");
+      if (q % 2 === 0 && others.length) return result(["text step on a shape"], [...click(grabOf(pick(others))), press, ESC], "noop");
+      return result(["text step on nothing"], [press], "noop");
+    }
     case "typeKeys": {
       // 打っている途中に、道具のキー（A・R・T）と色のキー（1〜6）を押してから ↵ で確定する。キーは入力欄のもので、帯は替わらない
       // （editor.test.tsx「打っているあいだは、道具・色・取り消し・コピーのキーを入力欄に任せる」）。
@@ -809,6 +865,13 @@ export const LABELS = [
   "select a text",
   "modifier key",
   "modifier key on a selection",
+  "undo while picked",
+  "redo while picked",
+  "slipped off a shape",
+  "slipped onto a shape",
+  "mouse over a shape while typing",
+  "text step on a shape",
+  "text step on nothing",
 ] as const;
 
 export const IMAGE = { width: W, height: H, edge: EDGE };

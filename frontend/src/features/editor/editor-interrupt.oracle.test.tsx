@@ -63,7 +63,7 @@ const STROKE = 5;
 type Item = { kind: "rect"; x: number; y: number; w: number; h: number; color: string; width: number } | { kind: "arrow"; tail: number[]; tip: number[]; color: string } | { kind: "text"; text: string };
 // selected は図形を選んでいるか、grabbable は「ドラッグ」の案内が出ているか、closed は閉じたか。
 type Seen = { drawn: Item[]; undo: boolean; redo: boolean; selected: boolean; grabbable: boolean; closed: boolean };
-const STATES = ["drawing", "moving", "reshaping", "far", "barely moved", "text committed", "stays picked", "unpicked", "redo kept", "released after", "by esc", "by cancel"] as const;
+const STATES = ["drawing", "moving", "reshaping", "far", "barely moved", "text committed", "stays picked", "unpicked", "redo kept", "released after", "hint gone with the release", "by esc", "by cancel"] as const;
 
 function simulate(h: History) {
   const width = STROKE / h.zoom;
@@ -79,8 +79,8 @@ function simulate(h: History) {
   // 図形を選んでいるあいだは、つまみの上でだけ案内を出す。
   const grabbable = onShape && !far && !(selected && h.grab.startsWith("move"));
   const seen: Seen = { drawn: board, undo: true, redo, selected, grabbable, closed: false };
-  // 打ち切られたあとの動きは、図形のない所へ動かす。そこには、つかめるものはない。
-  const strayed: Seen = { ...seen, grabbable: seen.grabbable && !h.strays.some((s) => s !== "release") };
+  // 打ち切られたあとの動きも、離すのも、図形のない所。そこには、つかめるものはない。
+  const strayed: Seen = { ...seen, grabbable: seen.grabbable && !h.strays.length };
   const next: Item = { kind: "rect", x: 640, y: 420, w: 60, h: 80, color: RED, width };
   const states: string[] = [
     onShape ? (h.grab.startsWith("move") ? "moving" : "reshaping") : "drawing",
@@ -90,6 +90,7 @@ function simulate(h: History) {
     ...(h.picked !== null && !h.typing ? [selected ? "stays picked" : "unpicked"] : []),
     ...(redo ? ["redo kept"] : []),
     ...(h.strays.includes("release") ? ["released after"] : []),
+    ...(grabbable && h.strays.length && h.strays.every((s) => s === "release") ? ["hint gone with the release"] : []),
   ];
   return { board, held: far && h.framed, seen, strayed, after: [...board, next], states };
 }
@@ -212,6 +213,7 @@ const LIST = [
   constructed("a handle, cancelled while typing", ["reshaping", "text committed"], { grab: "shape arrow", typing: true, moves: [2], framed: true, by: "cancel", strays: [] }),
   constructed("unpicked by the press", ["unpicked"], { grab: "draw arrow", picked: 1, typing: false, moves: [3], framed: false, by: "cancel" }),
   constructed("barely moved", ["barely moved"], { grab: "move arrow", moves: [NEAR], by: "cancel" }),
+  constructed("released off a shape", ["hint gone with the release"], { grab: "move rect", picked: null, moves: [NEAR], by: "cancel", strays: ["release"] }),
   constructed("esc", ["by esc"], { grab: "shape rect", moves: [0], framed: true, by: "esc", strays: ["move", "release"] }),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
@@ -228,7 +230,7 @@ oracleProperty({
     statement:
       "新しく引いている・動かしている・形を変えている途中のどこで、ポインタの操作が打ち切られても（esc で止めても）、すぐに、置いてあった図形は元の場所と形に戻り、引いていた形は消える。取り消しとやり直しの履歴は変わらず、画面も閉じない。そのあとに届く動き・離したこと・画面の外へ出たことでは、何も変わらない。「ドラッグ」の案内は、最後にマウスがあった所に図形があるときだけ出る（図形を選んでいるあいだは、つまみのときだけ）。次に引いた図形は、ふつうに 1 つ置かれ、1 回で取り消せる。押したときに確定した文字と、押したときにやめた選択は、戻らない。",
     authority:
-      "editor.test.tsx「ポインタの操作が打ち切られたら、引いていた形を捨てる」「ポインタの操作が打ち切られたら、動かしていた図形を元に戻す」「引いている途中の esc は、引くのをやめるだけで、閉じない」「動かしている途中の esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」「文字を打っている途中で図形をつかむと、打った文字を確定してから動かす」; create-editor.ts の rehover と hints の説明（「動かせることはカーソルでも分かるので、選んでいるときは出さない」）",
+      "editor.test.tsx「ポインタの操作が打ち切られたら、引いていた形を捨てる」「ポインタの操作が打ち切られたら、動かしていた図形を元に戻す」「引いている途中の esc は、引くのをやめるだけで、閉じない」「動かしている途中の esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」「文字を打っている途中で図形をつかむと、打った文字を確定してから動かす」; create-editor.ts の settle と hints の説明（「動かせることはカーソルでも分かるので、選んでいるときは出さない」）",
     limits: "引いた先は、置いた図形から離れた 4 か所と、つかんだ所のすぐそばだけ。打ち切られたあとのマウスは、図形のない所へだけ動かす。文字は中身だけを見る。",
   },
   histories: { arbitrary: historyArb, states, measured: STATES.filter((s) => !states.includes(s)), runs: 20, fixedSeeds: [1], bases: 1, constructed: LIST, fixed: [] },

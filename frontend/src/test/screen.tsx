@@ -1,5 +1,6 @@
 import { render } from "@solidjs/web";
 import { vi } from "vitest";
+import { css } from "../../styled-system/css";
 import type { EditorShot } from "../api/wails";
 import { App } from "../app/app";
 import { Editor } from "../features/editor/editor";
@@ -107,7 +108,20 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
   canvas.getBoundingClientRect = () => new DOMRect(display.left, display.top, canvas.width * display.zoom, canvas.height * display.zoom);
   // ボタンを押しているあいだの動きには、押しているボタンを添える（ブラウザと同じ）。
   let down = false;
+  const field = $<HTMLTextAreaElement>("#text-input")!;
+  const typing = () => !field.classList.contains(css({ display: "none" }));
+  // その場所のいちばん上にある要素。打っているあいだは、入力欄が canvas の上に重なる。
+  const topAt = (x: number, y: number) => {
+    const { left, top, width, height } = field.style;
+    const [dx, dy] = [x - (parseFloat(left) / 100) * canvas.width * display.zoom, y - (parseFloat(top) / 100) * canvas.height * display.zoom];
+    return typing() && dx >= 0 && dy >= 0 && dx < parseFloat(width) && dy < parseFloat(height) ? field : canvas;
+  };
+  // マウスがいま乗っている要素。替わると、ブラウザは、離れた要素にだけ pointerleave を届ける（親には届かない）。
+  let under: HTMLElement = canvas;
   const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}) => {
+    const target = topAt(x, y);
+    if (target !== under) under.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 7, relatedTarget: target }));
+    under = target;
     const event = new PointerEvent(type, {
       bubbles: true,
       cancelable: true,
@@ -118,8 +132,12 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
       clientY: display.top + y,
       ...init,
     });
-    canvas.dispatchEvent(event);
+    target.dispatchEvent(event);
     return event;
+  };
+  // 見えていない入力欄には、ブラウザはフォーカスを移さない（happy-dom は移してしまう）。
+  field.focus = () => {
+    if (typing()) HTMLElement.prototype.focus.call(field);
   };
   const pressed = (group: string) =>
     [...document.querySelectorAll(`#toolbar [aria-label="${group}"] [aria-pressed=true]`)].map((el) => el.getAttribute("aria-label")).join(",");
@@ -142,6 +160,8 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
     drawn: () => papers.of(canvas).drawn(),
     // 画面の canvas にいま見えているはずの、選んだ・つかめることを示す印。
     marks: () => papers.of(canvas).marks(),
+    // 画面の canvas を、これまでに描き直した回数。
+    redraws: () => papers.of(canvas).calls.filter((c) => c.op === "clearRect").length,
     // コピーのために作られた、いちばん新しい画像。まだ作られていなければ null。
     output() {
       const out = papers.canvases().filter((c) => c !== canvas).at(-1);
@@ -165,7 +185,7 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
     dblclick: (x: number, y: number) =>
       canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: display.left + x, clientY: display.top + y })),
     // マウスが canvas の外へ出る。
-    leave: () => canvas.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 7 })),
+    leave: () => [under, canvas.parentElement!].forEach((el) => el.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 7 }))),
     drag(from: [number, number], to: [number, number]) {
       screen.press(...from);
       screen.moveTo(...to);
