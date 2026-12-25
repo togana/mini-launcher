@@ -28,7 +28,7 @@ export function ShortcutValue(props: { row: ShortcutRow; settings: SettingsContr
 }
 
 export function ChoiceValue(props: { row: ChoiceRow; settings: SettingsController; selected: boolean }) {
-  const waiting = () => props.settings.pending()?.id === props.row.id;
+  const waiting = () => props.settings.pending()?.row.id === props.row.id;
   const shown = () => (waiting() ? props.settings.pending()!.value : props.row.value);
   return (
     <span class={styles.value({ selected: props.selected })}>
