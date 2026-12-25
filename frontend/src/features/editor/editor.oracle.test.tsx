@@ -336,7 +336,11 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
             if (command.t === "key") flush();
             if (command.t === "key" && command.free) free.push(!!event?.defaultPrevented);
             if (command.t === "key" && command.acts) acts.push(!!event?.defaultPrevented);
-            if (mouse && left) opened.leave();
+            if (mouse && left) {
+              // 離したことと、出たことは、別々の知らせとして届く。画面への反映は、知らせのたびに済む。
+              opened.leave();
+              flush();
+            }
           }
         } catch (error) {
           errors.push(String(error));
@@ -910,6 +914,8 @@ const POINTER_FIXED: Fixed[] = [
   { name: "a held corner undone away", history: { zoom: 0.5, steps: [RECT, S("reshapeBack", 0, 3), S("undo")] } },
   // 動かしている途中の esc で、図形が元の場所へ戻った（マウスはそのまま）。
   { name: "esc while dragging an arrow", history: { zoom: 1, steps: [S("draw"), S("escDrag", 0, 0, 0, 8932)] } },
+  // 線の太い、端の囲いを動かしている途中で esc を押し、画像の外で離した（離した所は、線からちょうど 10px）。
+  { name: "esc while dragging, let go outside the image", history: { zoom: 1, steps: [S("draw", 0, 2), S("resize", 0, 0, 2), S("escDrag", 0, 0, 1)] } },
 ];
 oracleProperty({
   id: "pointer",
