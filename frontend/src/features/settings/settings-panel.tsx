@@ -60,8 +60,8 @@ export function SettingsPanel(props: { settings: SettingsController; visible: bo
           )}
         </For>
       </ul>
-      <p id="settings-note" role="status" class={styles.note({ warn: s.note().warn })}>
-        {s.note().text}
+      <p id="settings-note" role="status" class={styles.note({ warn: s.problem() !== "" })}>
+        {s.note()}
       </p>
       <p id="settings-usage" class={footerBar}>
         <span id="usage-amount" class={tabular}>{s.view()?.summary ?? ""}</span>

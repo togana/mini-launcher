@@ -13,7 +13,7 @@ const NOTE_RECORDING = "割り当てたいキーを押してください。⌘ �
 
 // 記録の1回ぶん。取り消して同じ行で記録し直したら、別のものになる。
 type Take = { id: string };
-type Pending = { id: string; value: number; warning: string };
+type Pending = { row: ChoiceRow; value: number; warning: string };
 
 // 行の中で押された場所。値の前後のボタン、「消して変更」のボタン、それ以外。
 export type RowPart = "row" | "less" | "more" | "confirm";
@@ -32,8 +32,8 @@ export function createSettings(views: () => View[]) {
 
   // 開いている1回ぶん。開くたびに別のものになり、閉じているあいだは null。
   let session: object | null = null;
-  // 警告を見せているあいだに届いて、まだ読み直していない知らせがあるか。
-  let missed = false;
+  // 警告を見せているあいだ、待たせている読み直しがあるか。読み直すたびに false に戻る。
+  let missed: boolean;
   // Go への頼みは、前の返事を待って1つずつ送る。待つ間に行や警告が変わることがあるので、
   // 何への操作かは、押したとき（enqueue の前）に決めておく。
   let queue: Promise<void> = Promise.resolve();
@@ -42,17 +42,12 @@ export function createSettings(views: () => View[]) {
   const rows = createMemo(() => buildRows(view(), views()));
   const current = () => rows()[selected()];
 
+  // 目立たせて伝えること。確かめを待つ警告か、断られた理由。
+  const problem = () => pending()?.warning ?? notice();
   const note = createMemo(() => {
     const row = current();
-    if (recording()) {
-      const text = notice() ? `${notice()}\n別のキーを押すか、esc で取り消してください。` : NOTE_RECORDING;
-      return { text, warn: notice() !== "" };
-    }
-    if (pending()) return { text: pending()!.warning, warn: true };
-    if (notice()) return { text: notice(), warn: true };
-    if (!row) return { text: "", warn: false };
-    if (row.kind === "shortcut") return { text: NOTE_SHORTCUT, warn: false };
-    return { text: row.note ?? "", warn: false };
+    if (recording()) return problem() ? `${problem()}\n別のキーを押すか、esc で取り消してください。` : NOTE_RECORDING;
+    return problem() || (row?.kind === "shortcut" ? NOTE_SHORTCUT : row?.note);
   });
 
   const hints = createMemo(() => {
@@ -93,9 +88,7 @@ export function createSettings(views: () => View[]) {
     const mine = session;
     missed = false;
     const next = await api.settings();
-    if (mine !== session) return;
-    setView(next);
-    flush();
+    if (mine === session) setView(next);
   }
 
   function close() {
@@ -106,7 +99,6 @@ export function createSettings(views: () => View[]) {
     setPending(null);
     setNotice("");
     pointer.reset();
-    flush();
   }
 
   // 呼ぶ前に、必ず close で空にしてある（create-panel.ts の showMode）。
@@ -131,6 +123,7 @@ export function createSettings(views: () => View[]) {
     setSelected(next);
     dismiss();
     setNotice("");
+    // クリックでは、すぐあとに、選んだ行の値を変えることがある。
     flush();
   }
 
@@ -138,7 +131,6 @@ export function createSettings(views: () => View[]) {
     setTake({ id: row.id });
     setHeld([]);
     setNotice("");
-    flush();
     enqueue(() => api.suspendShortcuts());
   }
 
@@ -172,36 +164,32 @@ export function createSettings(views: () => View[]) {
         if (take() !== mine) return;
         setNotice(errorText(err));
         setHeld([]);
-        flush();
         return;
       }
       if (take() === mine) stopRecording();
     });
   }
 
-  async function setChoice(row: ChoiceRow, value: number, confirmed: boolean) {
+  // 変更の返事を待つ。確かめが要るなら、その警告を返す。済んだか断られたら、出ている警告を消して、読み直す。
+  async function reply(request: Promise<OptionResult | void>) {
     const mine = session;
-    if (value === row.value) {
-      dismiss();
-      flush();
-      return;
-    }
-    let result: OptionResult | undefined;
     let failure = "";
-    try {
-      result = await api.setOption(row.plugin, row.option, value, confirmed);
-    } catch (err) {
-      failure = errorText(err);
-    }
+    const result = await request.catch((err) => void (failure = errorText(err)));
     if (mine !== session) return;
-    if (result && !result.applied) {
-      if (current().id === row.id) setPending({ id: row.id, value, warning: result.warning });
-      flush();
-      return;
-    }
+    if (result && !result.applied) return result.warning;
     setPending(null);
     if (failure) setNotice(failure);
     await reload();
+  }
+
+  async function setChoice(row: ChoiceRow, value: number, confirmed: boolean) {
+    if (value === row.value) {
+      dismiss();
+      return;
+    }
+    const warning = await reply(api.setOption(row.plugin, row.option, value, confirmed));
+    // 待つあいだにほかの行へ移っていたら、確かめない。
+    if (warning && current().id === row.id) setPending({ row, value, warning });
   }
 
   // 押したときの行の、いまの値。
@@ -212,72 +200,52 @@ export function createSettings(views: () => View[]) {
     change(async () => {
       const row = latest(id);
       if (row?.kind !== "choice") return;
-      const p = pending();
-      const from = p?.id === row.id ? p.value : row.value;
+      const shown = pending();
+      const from = shown?.row.id === row.id ? shown.value : row.value;
       const to = neighbour(row, from, direction);
       if (to !== undefined) await setChoice(row, to, false);
     });
   }
 
-  function confirmPending() {
-    const shown = pending();
-    change(async () => {
-      // 押したときに見えていた警告でなければ、確かめたことにしない。
-      if (!shown || pending() !== shown) return;
-      const row = latest(shown.id);
-      if (row?.kind === "choice") await setChoice(row, shown.value, true);
-    });
+  // 押したときに見えていた警告がもう出ていなければ、確かめたことにしない。
+  function confirmPending(shown: Pending) {
+    change(() => (pending() === shown ? setChoice(shown.row, shown.value, true) : undefined));
   }
 
   function resetSelected() {
     const id = current()?.id;
     change(async () => {
-      const mine = session;
       const row = latest(id);
       if (!row || row.isDefault) return;
-      if (row.kind === "choice") {
-        await setChoice(row, row.default, false);
-        return;
-      }
-      let failure = "";
-      try {
-        await api.resetShortcut(row.id);
-      } catch (err) {
-        failure = errorText(err);
-      }
-      if (mine !== session) return;
-      setPending(null);
-      if (failure) setNotice(failure);
-      await reload();
+      if (row.kind === "choice") await setChoice(row, row.default, false);
+      else await reply(api.resetShortcut(row.id));
     });
   }
 
+  // 使ったキーなら true。
   function keydown(event: KeyboardEvent) {
     if (recording()) {
       record(event);
       return true;
     }
-    if (!view()) return false;
-
     const { key } = event;
     const move = rowStep(event);
     const row = current();
+    const shown = pending();
     if (move) select(selected() + move);
     else if (key === "ArrowLeft") step(-1);
     else if (key === "ArrowRight") step(1);
     else if (key === "Enter") {
-      if (pending()) confirmPending();
+      if (shown) confirmPending(shown);
       else if (row?.kind === "shortcut") startRecording(row);
     } else if (key === "Backspace" || key === "Delete") resetSelected();
-    else if (key === "Escape" && pending()) {
-      dismiss();
-      flush();
-    } else return false;
+    else if (key === "Escape" && shown) dismiss();
+    else return;
     return true;
   }
 
   function keyup(event: KeyboardEvent) {
-    if (recording() && MODIFIER_KEYS.has(event.key)) setHeld(modifiers(event).symbols);
+    if (MODIFIER_KEYS.has(event.key)) setHeld(modifiers(event).symbols);
   }
 
   // i は行の番号。行の外なら -1。
@@ -286,16 +254,15 @@ export function createSettings(views: () => View[]) {
   }
 
   function click(i: number, part: RowPart) {
-    if (i < 0 || !view()) return;
+    if (i < 0) return;
     if (recording()) {
-      const same = rows()[i].id === recording();
       stopRecording();
-      if (!same) select(i);
+      select(i);
       return;
     }
     select(i);
     if (part === "less" || part === "more") step(part === "less" ? -1 : 1);
-    else if (part === "confirm") confirmPending();
+    else if (part === "confirm") confirmPending(pending()!);
     else if (rows()[i].kind === "shortcut") startRecording(rows()[i]);
   }
 
@@ -307,6 +274,7 @@ export function createSettings(views: () => View[]) {
     recording,
     held,
     pending,
+    problem,
     note,
     hints,
     open,
