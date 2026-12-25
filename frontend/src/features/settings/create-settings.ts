@@ -30,8 +30,8 @@ export function createSettings(views: () => View[]) {
 
   const recording = () => take()?.id ?? null;
 
-  // 閉じるたびに進む。
-  let session = 0;
+  // 開いている1回ぶん。開くたびに別のものになり、閉じているあいだは null。
+  let session: object | null = null;
   // 警告を見せているあいだに届いて、まだ読み直していない知らせがあるか。
   let missed = false;
   // Go への頼みは、前の返事を待って1つずつ送る。待つ間に行や警告が変わることがあるので、
@@ -84,6 +84,12 @@ export function createSettings(views: () => View[]) {
     always(() => (mine === session ? task() : undefined));
   }
 
+  // 利用者が頼んだ変更。前に断られた理由は、もう出さない。
+  function change(task: () => Promise<void> | void) {
+    setNotice("");
+    enqueue(task);
+  }
+
   async function reload() {
     const mine = session;
     missed = false;
@@ -95,7 +101,7 @@ export function createSettings(views: () => View[]) {
 
   function close() {
     if (recording()) stopRecording();
-    session++;
+    session = null;
     setView(null);
     setSelected(0);
     setPending(null);
@@ -106,17 +112,18 @@ export function createSettings(views: () => View[]) {
 
   // 呼ぶ前に、必ず close で空にしてある（create-panel.ts の showMode）。
   function open() {
+    session = {};
     enqueue(reload);
   }
 
   // 確かめている途中で中身を動かさないよう、警告を見せているあいだは、消えるまで待つ。
   function refresh() {
-    if (view()) enqueue(() => (pending() ? void (missed = true) : reload()));
+    if (session) enqueue(() => (pending() ? void (missed = true) : reload()));
   }
 
   function dismiss() {
     setPending(null);
-    if (missed) enqueue(reload);
+    if (missed) refresh();
   }
 
   function select(i: number) {
@@ -141,7 +148,7 @@ export function createSettings(views: () => View[]) {
     setNotice("");
     // 止めたショートカットは、待つあいだに閉じても、必ず戻す。
     always(() => api.resumeShortcuts());
-    enqueue(reload);
+    refresh();
   }
 
   function record(event: KeyboardEvent) {
@@ -175,7 +182,6 @@ export function createSettings(views: () => View[]) {
 
   async function setChoice(row: ChoiceRow, value: number, confirmed: boolean) {
     const mine = session;
-    setNotice("");
     if (value === row.value) {
       dismiss();
       flush();
@@ -195,7 +201,7 @@ export function createSettings(views: () => View[]) {
       return;
     }
     setPending(null);
-    setNotice(failure);
+    if (failure) setNotice(failure);
     await reload();
   }
 
@@ -204,7 +210,7 @@ export function createSettings(views: () => View[]) {
 
   function step(direction: number) {
     const id = current()?.id;
-    enqueue(async () => {
+    change(async () => {
       const row = latest(id);
       if (row?.kind !== "choice") return;
       const p = pending();
@@ -216,7 +222,7 @@ export function createSettings(views: () => View[]) {
 
   function confirmPending() {
     const shown = pending();
-    enqueue(async () => {
+    change(async () => {
       // 押したときに見えていた警告でなければ、確かめたことにしない。
       if (!shown || pending() !== shown) return;
       const row = latest(shown.id);
@@ -226,7 +232,7 @@ export function createSettings(views: () => View[]) {
 
   function resetSelected() {
     const id = current()?.id;
-    enqueue(async () => {
+    change(async () => {
       const mine = session;
       const row = latest(id);
       if (!row || row.isDefault) return;
@@ -234,7 +240,6 @@ export function createSettings(views: () => View[]) {
         await setChoice(row, row.default, false);
         return;
       }
-      setPending(null);
       let failure = "";
       try {
         await api.resetShortcut(row.id);
@@ -242,7 +247,8 @@ export function createSettings(views: () => View[]) {
         failure = errorText(err);
       }
       if (mine !== session) return;
-      setNotice(failure);
+      setPending(null);
+      if (failure) setNotice(failure);
       await reload();
     });
   }
