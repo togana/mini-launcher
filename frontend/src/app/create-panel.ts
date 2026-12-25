@@ -1,6 +1,6 @@
 import { createMemo, createSignal, flush, onSettled } from "solid-js";
 import { api, errorText, on, type Item, type View } from "../api/wails";
-import { createLauncher, keyOf } from "../features/launcher/create-launcher";
+import { createLauncher } from "../features/launcher/create-launcher";
 import { createSettings } from "../features/settings/create-settings";
 import { GLYPH_SETTINGS } from "../ui/glyph";
 import type { HintSpec } from "../ui/hints";
@@ -22,7 +22,6 @@ const isSettingsKey = (event: KeyboardEvent) =>
 // キーと Go からのイベントの振り分けを受け持ち、一覧（launcher）と設定（settings）をつなぐ。
 export function createPanel() {
   let input!: HTMLInputElement;
-  let listEl!: HTMLUListElement;
   let settingsList!: HTMLElement;
 
   const [views, setViews] = createSignal<View[]>([]);
@@ -70,13 +69,14 @@ export function createPanel() {
   }
 
   // WebView は隠れている間は描き直さない。そのため空にしてから閉じないと、
-  // 次に開いた瞬間に前回の検索結果が一瞬見えてしまう。
+  // 次に開いた瞬間に前回の検索結果が一瞬見えてしまう。返す関数で、一覧を元に戻せる。
   async function blank() {
     blanked = true;
     input.value = "";
-    launcher.clear();
+    const undo = launcher.clear();
     settings.close();
     await painted();
+    return undo;
   }
 
   async function closePanel() {
@@ -93,7 +93,7 @@ export function createPanel() {
     const typed = input.value;
     const action = api.run(item.plugin, item.id, item.data ?? "");
     action.catch(() => {});
-    await blank();
+    const undo = await blank();
     try {
       await action;
     } catch (err) {
@@ -101,7 +101,7 @@ export function createPanel() {
       blanked = false;
       if (!view()) return;
       input.value = typed;
-      launcher.refresh(keyOf(item));
+      undo();
       launcher.flash(errorText(err));
       return;
     }
@@ -116,10 +116,7 @@ export function createPanel() {
     if (inSettings()) {
       launcher.clear();
       settings.open();
-    } else {
-      listEl.scrollTop = 0;
-      launcher.refresh();
-    }
+    } else launcher.refresh();
     focusTarget().focus();
   }
 
@@ -284,7 +281,6 @@ export function createPanel() {
       activate(launcher.current());
     },
     bindInput: (el: HTMLInputElement) => (input = el),
-    bindList: (el: HTMLUListElement) => (listEl = el),
     bindSettingsList: (el: HTMLElement) => (settingsList = el),
   };
 }

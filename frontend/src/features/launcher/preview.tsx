@@ -4,7 +4,7 @@ import { footerBar, hidden, tabular, truncate } from "../../ui/styles";
 import { ago } from "../../ui/format";
 import type { Shown } from "./create-launcher";
 
-export function Preview(props: { shown: Shown | null; visible: boolean; ref: (el: HTMLElement) => void }) {
+export function Preview(props: { shown?: Shown; visible: boolean; ref: (el: HTMLElement) => void }) {
   const source = () => {
     const shown = props.shown;
     if (!shown) return "";

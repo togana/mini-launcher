@@ -33,16 +33,15 @@ export function App() {
         <ResultList
           items={launcher.items()}
           selected={launcher.selected()}
-          now={launcher.searchedAt()}
+          now={launcher.result().at}
           compact={preview()}
           hidden={panel.inSettings()}
-          ref={panel.bindList}
           onHover={launcher.hover}
           onPick={panel.pick}
         />
         <Preview shown={launcher.shown()} visible={preview()} ref={launcher.bindPreviewBody} />
-        <Show when={launcher.empty() && !panel.inSettings()}>
-          <EmptyMessage text={launcher.empty()} />
+        <Show when={!launcher.items().length && !panel.inSettings() && launcher.result().message}>
+          {(message) => <EmptyMessage text={message()} />}
         </Show>
         <SettingsPanel settings={settings} visible={panel.inSettings()} listRef={panel.bindSettingsList} />
       </main>

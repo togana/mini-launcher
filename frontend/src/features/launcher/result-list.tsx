@@ -9,15 +9,14 @@ import * as row from "../../ui/styles";
 export function ResultList(props: {
   items: Item[];
   selected: number;
-  now: number;
+  now?: number;
   compact: boolean;
   hidden: boolean;
-  ref: (el: HTMLUListElement) => void;
   onHover: (event: MouseEvent, index: number) => void;
   onPick: (index: number) => void;
 }) {
   return (
-    <ul ref={props.ref} id="list" role="listbox" aria-label="検索結果" class={[row.list, { [row.hidden]: props.hidden }]}>
+    <ul id="list" role="listbox" aria-label="検索結果" class={[row.list, { [row.hidden]: props.hidden }]}>
       <For each={props.items} keyed={keyOf}>
         {(item, index) => (
           <li
