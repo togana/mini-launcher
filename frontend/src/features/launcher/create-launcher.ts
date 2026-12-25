@@ -2,6 +2,9 @@ import { createSignal, flush } from "solid-js";
 import { api, errorText, type Item, type PreviewContent, type View } from "../../api/wails";
 import { createPointer } from "../../ui/input";
 
+// 出ている検索の結果。message は、行がないときに出す言葉。at は、結果が届いた時刻（「3分前」などを数えるもと）。
+type Result = { items: Item[]; message?: string; at?: number };
+
 // プレビューに出しているもの。どの行のものかも持つ。
 export type Shown = { content: PreviewContent; item: Item };
 
@@ -11,76 +14,73 @@ export const rowId = (index: number) => "row-" + index;
 // 一覧を出すビュー（ランチャーと履歴）の状態と操作。どのビューを出しているかと、
 // 検索欄の文字と、閉じかけているかどうかは、呼び出し側から受け取る。
 export function createLauncher(options: { view: () => View | undefined; query: () => string; blanked: () => boolean }) {
-  const [items, setItems] = createSignal<Item[]>([]);
+  const [result, setResult] = createSignal<Result>({ items: [] });
   const [selected, setSelected] = createSignal(0);
-  const [empty, setEmpty] = createSignal("");
-  const [flashText, setFlashText] = createSignal("");
-  const [shown, setShown] = createSignal<Shown | null>(null);
-  // 行は使い回すので、「3分前」などは検索し直した時刻で書き直す。
-  const [searchedAt, setSearchedAt] = createSignal(Date.now());
+  // 実行か削除に失敗した理由。文が同じでも、出すたびに別のものとして見分ける。
+  const [reason, setReason] = createSignal<{ text: string }>();
+  const [shown, setShown] = createSignal<Shown>();
 
   let searchSeq = 0;
   let previewSeq = 0;
-  let flashTimer = 0;
   // 最後に検索を頼んだ文字と、出ている一覧がどの文字の結果か。ビューを替えたり開き直したりしたら、どちらも null。
   let asked: string | null = null;
   let shownFor: string | null = null;
   // 結果が届くのを待っている ↵。待つ間に文字かビューが替わるか、閉じるか、開き直したら、やめる。
   let entered: ((item?: Item) => void) | null = null;
-  // 開くか、ビューを替えるか、閉じるたびに進む。
-  let visit = 0;
+  // 開くか、ビューを替えるか、閉じるたびに替わる。
+  let visit = {};
   // ⌃X を押した行。消せなかったら外す。
   const removed = new Set<string | undefined>();
-  let previewBody: HTMLElement | undefined;
+  let previewBody!: HTMLElement;
   let previews = new Map<string, PreviewContent>();
   const pointer = createPointer();
 
+  const items = () => result().items;
   const current = () => items()[selected()];
 
-  function clearFlash() {
-    clearTimeout(flashTimer);
-    setFlashText("");
+  function flash(text: string) {
+    const mine = { text };
+    setReason(mine);
+    setTimeout(() => {
+      if (reason() === mine) setReason(undefined);
+    }, 3000);
   }
 
-  function flash(message: string) {
-    setFlashText(message);
-    clearTimeout(flashTimer);
-    flashTimer = window.setTimeout(() => setFlashText(""), 3000);
-  }
-
-  // 利用者が行を選んだ。
+  // 利用者が、キーかマウスで行を選んだ。
   function select(index: number, scroll = true) {
-    clearFlash();
-    show(index, scroll);
+    setReason(undefined);
+    show(items(), Math.max(0, Math.min(index, items().length - 1)), scroll);
   }
 
-  function show(index: number, scroll = true) {
-    const next = Math.max(0, Math.min(index, items().length - 1));
-    setSelected(next);
+  // 一覧 list の index 番目を選び、プレビューと一緒に描く。
+  // マウスで選んだときは、指している行が動かないように、一覧を送らない。
+  function show(list: Item[], index: number, scroll = true) {
+    setSelected(index);
+    preview(list[index]);
     flush();
-    if (scroll) document.getElementById(rowId(next))?.scrollIntoView({ block: "nearest" });
-    preview(items()[next]);
+    if (scroll) document.getElementById(rowId(index))?.scrollIntoView({ block: "nearest" });
   }
 
   function preview(item?: Item) {
     const seq = ++previewSeq;
-    if (!item || !options.view()?.preview) {
-      setShown(null);
+    if (!item || !options.view()!.preview) {
+      setShown(undefined);
       return;
     }
     const key = keyOf(item)!;
     // 待つ間に忘れることになったら、届いた中身は、新しいほうには覚えない。
     const memory = previews;
     const cached = memory.get(key);
-    if (cached) {
-      showPreview(cached, item);
-      return;
-    }
-    showPreview(item.thumb ? {} : { text: item.title }, item);
+    const last = shown();
+    // 同じ行を取り直すあいだは、前の中身を出したままにする。読んでいる途中で、題に戻ったり、先頭に戻ったりしない。
+    const same = keyOf(last?.item) === key;
+    if (!same) previewBody.scrollTop = 0;
+    setShown({ content: cached ?? (same ? last!.content : item.thumb ? {} : { text: item.title }), item });
+    if (cached) return;
     api.preview(item.plugin, item.id).then(
       (content) => {
         memory.set(key, content);
-        if (seq === previewSeq) showPreview(content, item);
+        if (seq === previewSeq) setShown({ content, item });
       },
       () => {},
     );
@@ -90,76 +90,71 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     previews = new Map();
   }
 
-  function showPreview(content: PreviewContent, item: Item) {
-    setShown({ content, item });
-    flush();
-    if (previewBody && !content.image && content.text !== undefined) previewBody.scrollTop = 0;
-  }
-
   // 新しい一覧で選ぶ行。同じ文字で検索し直しただけなら、いま選んでいる行のまま。
-  function pick(result: Item[], keep?: string) {
+  function pick(next: Item[], keep?: string) {
     // 消した行なら、下の、なければ上の、いちばん近い残っている行にする。
     const at = selected();
     const near = removed.has(keep) ? [...items().slice(at + 1), ...items().slice(0, at).reverse()].map(keyOf) : [];
-    const left = result.map(keyOf);
+    const left = next.map(keyOf);
     return [keep, ...near].map((key) => left.indexOf(key)).find((i) => i >= 0) ?? 0;
   }
 
-  // keep は、一覧を空にしたあとで、選んでおく行を戻すときに渡す。
-  async function search(keep?: string) {
+  async function refresh() {
     const view = options.view();
     if (!view || options.blanked()) return;
     const typed = options.query();
     if (typed !== asked) {
       asked = typed;
       entered = null;
-      clearFlash();
+      setReason(undefined);
     }
     const seq = ++searchSeq;
-    let result: Item[] = [];
-    let failure = "";
+    let next: Item[] = [];
+    let message: string;
     try {
-      result = (await api.search(view.id, typed)) ?? [];
+      next = (await api.search(view.id, typed)) ?? [];
+      const query = typed.trim();
+      message = query ? `「${query}」に一致するものはありません` : view.empty;
     } catch (err) {
       console.error(err);
-      failure = errorText(err);
+      // 失敗を「一致なし」や「まだありません」と同じ文言にすると、あるはずのものが無いように見える。
+      message = `検索できませんでした（${errorText(err)}）`;
     }
     if (seq !== searchSeq) return;
-    const query = typed.trim();
-    const message = () => {
-      // 失敗を「一致なし」や「まだありません」と同じ文言にすると、あるはずのものが無いように見える。
-      if (failure) return `検索できませんでした（${failure}）`;
-      if (result.length > 0) return "";
-      return query ? `「${query}」に一致するものはありません` : view.empty;
-    };
-    const next = pick(result, keep ?? (shownFor === typed ? keyOf(current()) : undefined));
+    const index = pick(next, shownFor === typed ? keyOf(current()) : undefined);
     shownFor = typed;
-    setItems(result);
-    setSearchedAt(Date.now());
-    setEmpty(message());
-    flush();
-    show(next);
+    setResult({ items: next, message, at: Date.now() });
+    show(next, index);
     const run = entered;
     entered = null;
     run?.(current());
   }
 
-  const refresh = (keep?: string) => search(keep).catch((err) => console.error(err));
-
   // ビューを替えたか、開き直したので、次の結果では先頭を選ぶ。
   function restart() {
-    visit++;
+    visit = {};
     asked = shownFor = entered = null;
-    clearFlash();
+    setReason(undefined);
   }
 
+  // 何も出さない。実行に失敗して閉じるのをやめるときは、返した関数で、出ていたものを、送ってあった位置も含めて戻す。
   function clear() {
+    const list = document.getElementById("list")!;
+    const before = { result: result(), selected: selected(), shown: shown(), shownFor, visit, listTop: list.scrollTop, previewTop: previewBody.scrollTop };
     restart();
     searchSeq++;
-    setItems([]);
-    setEmpty("");
-    flush();
+    setResult({ items: [] });
     preview(undefined);
+    return () => {
+      ({ shownFor, visit } = before);
+      setResult(before.result);
+      setShown(before.shown);
+      flush();
+      list.scrollTop = before.listTop;
+      previewBody.scrollTop = before.previewTop;
+      show(items(), before.selected, false);
+      refresh();
+    };
   }
 
   async function remove() {
@@ -170,12 +165,12 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     if (removed.has(key)) return;
     removed.add(key);
     const mine = visit;
-    const seen = flashTimer;
+    const seen = reason();
     let failure = "";
     try {
       await api.remove(item.plugin, item.id);
       // 待つあいだに出た、あとの失敗の理由は残す。
-      if (flashTimer === seen) clearFlash();
+      if (reason() === seen) setReason(undefined);
     } catch (err) {
       console.error(err);
       removed.delete(key);
@@ -191,17 +186,17 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     else entered = run;
   }
 
+  // ボタンを押しているあいだは、プレビューの文字を選んでいる途中かもしれないので、行を替えない。
   function hover(event: MouseEvent, index: number) {
-    if (pointer.moved(event) && index !== selected()) select(index, false);
+    if (pointer.moved(event) && !event.buttons && index !== selected()) select(index, false);
   }
 
   return {
+    result,
     items,
     selected,
-    empty,
-    flashText,
+    flashText: () => reason()?.text ?? "",
     shown,
-    searchedAt,
     current,
     select,
     refresh,
@@ -218,7 +213,6 @@ export function createLauncher(options: { view: () => View | undefined; query: (
     },
     forgetPreviews,
     bindPreviewBody: (el: HTMLElement) => (previewBody = el),
-    inPreviewText: (node: EventTarget | null) =>
-      node instanceof Node && Boolean(previewBody?.querySelector("pre")?.contains(node)),
+    inPreviewText: (target: EventTarget | null) => previewBody.querySelector("pre")?.contains(target as Node),
   };
 }
