@@ -1,4 +1,4 @@
-import { createMemo, createSignal, flush, onSettled } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onSettled } from "solid-js";
 import { api, errorText, on, type EditorShot } from "../../api/wails";
 import type { HintSpec } from "../../ui/hints";
 import { backslash, drawHandles, drawSelection, drawShape, handleAt, handlesOf, hits, LINE_HEIGHT, moved, reshaped, textWidth, type Handle, type Shape } from "./shapes";
@@ -33,22 +33,27 @@ export const FONT_STEPS = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 7
 
 const SIZE_HINT: HintSpec = { kbd: "⌘+ ⌘−", label: "大きさ" };
 
-// 画面の px で now の文字を、1段大きく（step が 1）・小さく（-1）した大きさ。端まで来たら、それ以上は変えない。
-// 段の間の大きさ（縮めて出している画像で置いたものなど）からは、すぐ隣の段へ移る。
+// 画面の px で now の文字を、1段大きく（step が 1）・小さく（-1）した大きさ。端まで来たら、端の段のまま。
+// 倍率で割って掛け直した now には端数が付くので、丸めてから段と比べる。
 export function steppedFont(now: number, step: 1 | -1) {
-  if (step > 0) return FONT_STEPS.find((px) => px > now + 0.5) ?? Math.max(now, FONT_STEPS[FONT_STEPS.length - 1]);
-  return [...FONT_STEPS].reverse().find((px) => px < now - 0.5) ?? Math.min(now, FONT_STEPS[0]);
+  const px = Math.round(now);
+  return step === 1 ? (FONT_STEPS.find((size) => size > px) ?? FONT_STEPS.at(-1)!) : ([...FONT_STEPS].reverse().find((size) => size < px) ?? FONT_STEPS[0]);
 }
 
 // 入力中のテキスト。x・y は画像のピクセルでの左上、zoom は表示の倍率（画面の px ÷ 画像のピクセル）。
-// size は画像のピクセルでの文字の大きさ。index は打ち直している置いたテキストの番号（新しく打っているなら null）。
-type Editing = { x: number; y: number; zoom: number; color: string; size: number; index: number | null };
+// size は画像のピクセルでの文字の大きさ。index は打ち直している置いたテキストの番号（新しく打っているなら、置いたときに付く番号）。
+type Editing = { x: number; y: number; zoom: number; color: string; size: number; index: number };
+
+// 画像の座標での場所と、そのときの表示の倍率（画面の px ÷ 画像のピクセル）。
+type Point = { x: number; y: number; zoom: number };
 
 // つかめる場所。handle がなければ図形ごと、あればそのつまみ。
 type Grab = { index: number; handle: Handle | null };
 
-// つかんでいる図形。x・y はつかんだ場所、to は動かした先や変えた形（まだ動かしていなければ null）。
-type Drag = Grab & { from: Shape; x: number; y: number; zoom: number; to: Shape | null };
+// 押しているあいだのドラッグ。index は動かしている図形の番号で、新しく引いているなら、置いたときに付く番号。
+// picked は、離したあとに選ぶ図形。least より小さくなった図形は置かない（画面の px）。
+// shapeAt は、ポインタがそこにあるときの図形（まだ動かしたことにならなければ undefined）。to は、最後に知らされた場所での図形。
+type Drag = { index: number; picked: number | null; least: number; shapeAt: (point: Point) => Shape | undefined; to?: Shape };
 
 // 図形をつかめる、線からの距離（画面の px）。
 const GRAB = 6;
@@ -57,6 +62,8 @@ const HANDLE = 8;
 const KNOB = 4.5;
 // これより動かすまでは、押しただけとみなす（画面の px）。
 const NUDGE = 3;
+// 描くか形を変えるかして、これより小さくなったものは、押してすぐ離しただけとみなす（画面の px）。
+const LEAST = 4;
 // 動かしている間、つかんだ場所を画像の端からこれだけ内側にとどめる（画面の px）。
 // つかんだ場所の近くは必ず見えているので、外に出しきって見失うことがない。
 const EDGE = 16;
@@ -85,6 +92,7 @@ export type Editor = ReturnType<typeof createEditor>;
 // スクリーンショットに注釈を入れる画面の状態と操作。
 export function createEditor() {
   let canvas!: HTMLCanvasElement;
+  let ctx!: CanvasRenderingContext2D;
   let image!: HTMLImageElement;
   let input!: HTMLTextAreaElement;
 
@@ -96,8 +104,9 @@ export function createEditor() {
   // 取り消しで戻る先と、やり直しで進む先。図形の一覧を、変えるたびに丸ごと残す。
   const [past, setPast] = createSignal<Shape[][]>([]);
   const [future, setFuture] = createSignal<Shape[][]>([]);
-  // マウスの下にある、つかめる図形（とつまみ）。
-  const [hover, setHover] = createSignal<Grab | null>(null);
+  // マウスの下にある、つかめる図形の番号と、つまみ。引いているあいだは、つかんでいるもの。
+  const [over, setOver] = createSignal<number>();
+  const [handle, setHandle] = createSignal<Handle | null>();
   // クリックで選んだ図形の番号。色や太さを替えると、この図形に効く。
   const [selected, setSelected] = createSignal<number | null>(null);
   const [editing, setEditing] = createSignal<Editing | null>(null);
@@ -105,17 +114,13 @@ export function createEditor() {
   // 帯に出している、できなかった理由。copyFailed は、それがコピーの失敗か。
   const [flashed, setFlashed] = createSignal<{ text: string; copyFailed: boolean } | null>(null);
 
-  // ドラッグ中の、まだ確定していない図形。
-  let draft: Shape | null = null;
-  let draftZoom = 1;
   let drag: Drag | null = null;
-  // マウスが最後にあった場所（画像の座標）。canvas から出たら null。
-  let mouseAt: { x: number; y: number; zoom: number } | null = null;
+  // マウスが最後にあった場所。canvas から出たら null。
+  let mouseAt: Point | null = null;
   let frame = 0;
   // これまでに出したか、閉じてもらった画像のうち、いちばん新しい番号（Go は、出すたびに番号を進める）。
   let newest = -1;
-  let busy = false;
-  // 送っている最中のコピー。閉じるか次の画像が来るかして手放したら null に戻す。
+  // 送っている最中のコピー。閉じるか次の画像が来るかして手放したら null に戻す。あとで結果が返ってきても、もう何もしない。
   let sending: AbortController | null = null;
   let flashTimer = 0;
 
@@ -128,143 +133,125 @@ export function createEditor() {
     flashTimer = window.setTimeout(() => setFlashed(null), 4000);
   }
 
-  function clearFlash() {
-    clearTimeout(flashTimer);
-    setFlashed(null);
-  }
-
-  // 送っている最中のコピーを手放す。あとで結果が返ってきても、もう何もしない。
-  function release() {
-    sending = null;
-    busy = false;
-  }
-
   function redraw() {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const held = drag;
+    const list = [...shapes()];
+    if (drag?.to) list[drag.index] = drag.to;
     // 打ち直しているテキストは、入力欄に出ているので描かない。
-    const hidden = editing()?.index ?? -1;
-    const list = shapes().map((shape, i) => (held?.to && i === held.index ? held.to : shape));
-    list.forEach((shape, i) => i !== hidden && drawShape(ctx, shape));
-    if (draft) drawShape(ctx, draft);
+    const at = editing();
+    list.forEach((shape, i) => i !== at?.index && drawShape(ctx, shape));
+    if (at) return;
     // 選んでいる図形と、マウスの下かつかんでいる図形のつまみ。選んでいるテキストは、点線で囲む。
-    const zoom = zoomNow();
-    if (!(zoom > 0)) return;
+    const knob = KNOB / zoomNow();
     const picked = selected();
-    if (picked !== null && list[picked] && picked !== hidden) drawSelection(ctx, list[picked], KNOB / zoom);
-    const active = held?.index ?? hover()?.index ?? -1;
-    if (list[active] && active !== hidden && active !== picked) drawHandles(ctx, list[active], KNOB / zoom);
+    list.forEach((shape, i) => {
+      if (i === picked) drawSelection(ctx, shape, knob);
+      else if (i === over()) drawHandles(ctx, shape, knob);
+    });
   }
 
+  // 次のフレームで描く。それまでに何度呼んでも、描くのは1回だけ。
   function redrawSoon() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(redraw);
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      redraw();
+    });
   }
 
-  // keep が true なら、選んでいる図形をそのまま選んでおく（その図形の色や形だけを変えたとき）。
-  function setAll(next: Shape[], before: Shape[][], after: Shape[][], keep = false) {
-    draft = null;
+  function hoverOn(grab?: Grab) {
+    setOver(grab?.index);
+    setHandle(grab?.handle);
+  }
+
+  // 変えたことを画面に出す。マウスを動かさずに図形が変わることもあるので、マウスの下にあるものも読み直す。
+  function settle() {
+    flush();
+    hoverOn(mouseAt ? grabAt(mouseAt) : undefined);
+    flush();
+    redraw();
+  }
+
+  // 図形と、取り消しで戻る先・やり直しで進む先を、まとめて置き換える。picked は、そのあと選んでおく図形。
+  function setAll(next: Shape[], before: Shape[][], after: Shape[][], picked: number | null) {
     drag = null;
-    if (!keep) setSelected(null);
+    setSelected(picked);
     setShapes(next);
     setPast(before);
     setFuture(after);
-    flush();
-    rehover();
-    redraw();
+    settle();
   }
 
-  // マウスを動かさずに図形が変わったり元の場所へ戻ったりしたら、マウスの下にあるものを読み直す
-  // （もうないものを、案内やカーソルで示し続けない）。何も示していなければ、そのまま。
-  function rehover() {
-    if (hover()) hoverOn(mouseAt && grabAt(mouseAt));
+  const reset = () => setAll([], [], [], null);
+
+  // 図形を変える。何も変わらない変更（動かして元の場所で離した、など）は、取り消しの履歴に積まず、やり直し先も捨てない。
+  // コピーを送っている最中は変えない（送った画像に入らず、閉じると失われる）。
+  function change(next: Shape[], picked: number | null) {
+    if (sending) return;
+    if (JSON.stringify(next) === JSON.stringify(shapes())) setAll(next, past(), future(), picked);
+    else setAll(next, [...past(), shapes()], [], picked);
   }
 
-  const reset = () => setAll([], [], []);
-  // 図形が何も変わらない変更（動かして元の場所で離した、など）は、取り消しの履歴に積まず、やり直し先も捨てない。
-  const change = (next: Shape[], keep = false) =>
-    JSON.stringify(next) === JSON.stringify(shapes()) ? setAll(next, past(), future(), keep) : setAll(next, [...past(), shapes()], [], keep);
-  const add = (shape: Shape) => change([...shapes(), shape]);
-  // index の図形を置き換える（重なりの上下は変えない）。選んでいる図形は、そのまま選んでおく。
-  const replace = (index: number, shape: Shape) => change(shapes().map((s, i) => (i === index ? shape : s)), true);
+  // index の図形を置き換える（重なりの上下は変えない）。index が図形の数と同じなら、いちばん手前に足す。
+  function put(index: number, shape: Shape, picked: number | null) {
+    const next = [...shapes()];
+    next[index] = shape;
+    change(next, picked);
+  }
+
+  const remove = (index: number) => change(shapes().filter((_, i) => i !== index), null);
 
   function select(index: number | null) {
     setSelected(index);
-    flush();
-    redraw();
+    settle();
   }
-
-  // index の図形を消す。
-  const remove = (index: number) => change(shapes().filter((_, i) => i !== index));
 
   function undo() {
     commitText();
     const list = past();
-    if (list.length) setAll(list[list.length - 1], list.slice(0, -1), [...future(), shapes()]);
+    if (list.length && !sending) setAll(list.at(-1)!, list.slice(0, -1), [...future(), shapes()], null);
   }
 
   function redo() {
     commitText();
     const list = future();
-    if (list.length) setAll(list[list.length - 1], [...past(), shapes()], list.slice(0, -1));
+    if (list.length && !sending) setAll(list.at(-1)!, [...past(), shapes()], list.slice(0, -1), null);
   }
 
   // 表示の倍率（画面の px ÷ 画像のピクセル）。
   const zoomNow = () => canvas.getBoundingClientRect().width / canvas.width;
 
-  function toImage(event: MouseEvent) {
+  function toImage(event: MouseEvent): Point {
     const rect = canvas.getBoundingClientRect();
-    const zoom = rect.width / canvas.width;
+    const zoom = zoomNow();
     return { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom, zoom };
   }
 
-  // その場所でつかめる図形（重なっていれば、手前のもの）。図形ごとに、つまみを先に見る。なければ null。
-  function grabAt(point: { x: number; y: number; zoom: number }): Grab | null {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
+  // その場所でつかめる図形（重なっていれば、手前のもの）。図形ごとに、つまみを先に見る。コピーを送っている最中は、何もつかめない。
+  function grabAt(point: Point): Grab | undefined {
+    if (sending) return;
     const list = shapes();
     for (let i = list.length - 1; i >= 0; i--) {
       const handle = handleAt(list[i], point.x, point.y, HANDLE / point.zoom);
       if (handle || hits(ctx, list[i], point.x, point.y, GRAB / point.zoom)) return { index: i, handle };
     }
-    return null;
-  }
-
-  const sameGrab = (a: Grab | null, b: Grab | null) => JSON.stringify(a) === JSON.stringify(b);
-
-  function hoverOn(next: Grab | null) {
-    const now = hover();
-    if (sameGrab(now, next)) return;
-    setHover(next);
-    // つまみは、マウスの下の図形にだけ出す。
-    if (now?.index !== next?.index) redrawSoon();
   }
 
   function beginEditing(at: Editing, text: string) {
+    setSelected(null);
     setEditing(at);
     setTyped(text);
+    // 入力欄が出てからでないと、フォーカスを移せない。
     flush();
     input.value = text;
     input.focus();
     input.select();
+    redraw();
   }
 
-  function startText(point: { x: number; y: number; zoom: number }) {
+  function startText(point: Point) {
     // 押した場所が、1行目の縦の中央になるように置く。
     const y = point.y - (fontPx() * LINE_HEIGHT) / 2 / point.zoom;
-    beginEditing({ x: point.x, y, zoom: point.zoom, color: color(), size: fontPx() / point.zoom, index: null }, "");
-  }
-
-  // 置いたテキストを、入力欄に戻して打ち直す。ほかの図形なら、何もしない。
-  function editText(index: number, zoom: number) {
-    const label = shapes()[index];
-    if (label.kind !== "text") return;
-    hoverOn(null);
-    setSelected(null);
-    beginEditing({ x: label.x, y: label.y, zoom, color: label.color, size: label.size, index }, label.text);
-    redraw();
+    beginEditing({ x: point.x, y, zoom: point.zoom, color: color(), size: fontPx() / point.zoom, index: shapes().length }, "");
   }
 
   function commitText() {
@@ -272,22 +259,14 @@ export function createEditor() {
     if (!at) return;
     const text = input.value.replace(/\s+$/, "");
     setEditing(null);
-    flush();
-    const label: Shape | null = text.trim() ? { kind: "text", x: at.x, y: at.y, text, color: at.color, size: at.size } : null;
-    if (at.index === null) {
-      if (label) add(label);
-      return;
-    }
-    // 文字を全部消して確定したら、そのテキストを消す。
-    if (!label) remove(at.index);
-    else replace(at.index, label);
+    // 文字を全部消して確定したら、そのテキストを消す。新しく打っていたなら、何も入れない。
+    if (text.trim()) put(at.index, { kind: "text", x: at.x, y: at.y, text, color: at.color, size: at.size }, null);
+    else remove(at.index);
   }
 
   function cancelText() {
-    const at = editing();
     setEditing(null);
-    flush();
-    if (at?.index != null) redraw();
+    settle();
   }
 
   // 打っている途中で色や大きさを替えたら、打っている文字もその色・大きさにする。
@@ -300,60 +279,46 @@ export function createEditor() {
 
   function pickSize(index: number) {
     setSize(index);
-    resizeEditing(SIZES[index].font);
+    resizeEditing(() => SIZES[index].font);
     const zoom = zoomNow();
     restyle((shape) =>
       shape.kind === "text" ? { ...shape, size: SIZES[index].font / zoom } : { ...shape, width: SIZES[index].stroke / zoom },
     );
   }
 
-  // 打っている文字を、画面で px の大きさにする。
-  function resizeEditing(px: number) {
-    setEditing((at) => {
-      if (!at) return at;
-      const size = px / at.zoom;
+  // 打っている文字を、resize が返す大きさにする（どちらも画面の px）。
+  function resizeEditing(resize: (px: number) => number) {
+    const resized = (at: Editing): Editing => {
+      const size = resize(at.size * at.zoom) / at.zoom;
       // 新しく打っているときは、押した場所が1行目の縦の中央のままになるように、上端をずらす。
       // 置いたテキストを打ち直しているときは、上端を動かさない。
-      const y = at.index === null ? at.y + ((at.size - size) * LINE_HEIGHT) / 2 : at.y;
+      const y = shapes()[at.index] ? at.y : at.y + ((at.size - size) * LINE_HEIGHT) / 2;
       return { ...at, size, y };
-    });
+    };
+    setEditing((at) => at && resized(at));
   }
 
   // 打っているテキストか、選んでいるテキストの文字を、1段大きく・小さくする。どちらもなければ何もしない。
   function resizeText(step: 1 | -1) {
-    const at = editing();
-    if (at) {
-      resizeEditing(steppedFont(at.size * at.zoom, step));
-      // 続けて押したときに、変えたあとの大きさから数える。
-      flush();
-      return;
-    }
-    const index = selected();
-    const shape = index === null ? null : shapes()[index];
-    if (shape?.kind !== "text") return;
+    const next = (px: number) => steppedFont(px, step);
+    resizeEditing(next);
     const zoom = zoomNow();
-    const next = { ...shape, size: steppedFont(shape.size * zoom, step) / zoom };
-    // 端まで来て変わらなければ、取り消しの履歴を増やさない。
-    if (Math.abs(next.size - shape.size) > 1e-6) replace(index!, next);
+    restyle((shape) => (shape.kind === "text" ? { ...shape, size: next(shape.size * zoom) / zoom } : shape));
   }
 
+  // 選んでいる図形を変える。選んだままにする。
   function restyle(apply: (shape: Shape) => Shape) {
     const index = selected();
-    const shape = index === null ? null : shapes()[index];
-    if (!shape) return;
-    replace(index!, apply(shape));
+    if (index !== null) put(index, apply(shapes()[index]), index);
   }
 
   // 入力欄の大きさ（画面の px）。打った文字に合わせて広げる。
-  const inputBox = createMemo(() => {
-    const at = editing();
-    const ctx = at && canvas.getContext("2d");
-    if (!at || !ctx) return { width: 0, height: 0 };
+  function inputBox(at: Editing) {
     const px = at.size * at.zoom;
     const lines = typed().split("\n").length;
     // 幅は、画面に出ている大きさの文字で測る（システムのフォントは、大きさによって字間が変わる）。
     return { width: textWidth(ctx, typed(), px) + px, height: lines * px * LINE_HEIGHT };
-  });
+  }
 
   // 長すぎる貼り付けを、入る前に断る。途中で切って入れると、切れたことに気づかずにコピーしてしまう。
   function beforeinput(event: InputEvent) {
@@ -365,130 +330,117 @@ export function createEditor() {
     flash("貼り付けると1万文字を超えるので、入れませんでした。", false);
   }
 
+  // 図形のない所から引く、新しい図形。
+  function drawFrom(start: Point) {
+    const style = { color: color(), width: SIZES[size()].stroke / start.zoom };
+    const arrow = tool() === "arrow";
+    return ({ x, y }: Point): Shape =>
+      arrow
+        ? { kind: "arrow", x1: start.x, y1: start.y, x2: x, y2: y, ...style }
+        : { kind: "rect", x: start.x, y: start.y, w: x - start.x, h: y - start.y, ...style };
+  }
+
+  // つかんだ図形を、引いたぶんだけ動かしたもの。はじめから端にある図形は、つかんだ場所より外へ行かないようにするだけで、内側へは飛ばさない。
+  function moveFrom(start: Point, from: Shape) {
+    const inset = EDGE / start.zoom;
+    const keep = (value: number, at: number, size: number) => Math.min(Math.max(value, Math.min(inset, at)), Math.max(size - inset, at)) - at;
+    return pastNudge(start, ({ x, y }) => [keep(x, start.x, canvas.width), keep(y, start.y, canvas.height)], (dx, dy) => moved(from, dx, dy));
+  }
+
+  // つかんだつまみを、引いたぶんだけ動かした形。つまみは、画像の外へは出さない。
+  function reshapeFrom(start: Point, from: Shape, handle: Handle) {
+    const at = handlesOf(from).find((h) => h.handle === handle)!;
+    const keep = (value: number, size: number) => Math.min(Math.max(value, 0), size);
+    return pastNudge(start, ({ x, y }) => [x - start.x, y - start.y], (dx, dy) =>
+      reshaped(from, handle, keep(at.x + dx, canvas.width) - at.x, keep(at.y + dy, canvas.height) - at.y),
+    );
+  }
+
+  // 一度 NUDGE より動かすまでは、動かしたことにしない。動きはじめたら、元の場所の近くへ戻しても付いていく。
+  function pastNudge(start: Point, by: (point: Point) => [number, number], shape: (dx: number, dy: number) => Shape) {
+    let started = false;
+    return (point: Point) => {
+      const [dx, dy] = by(point);
+      started ||= Math.hypot(dx, dy) * start.zoom >= NUDGE;
+      return started ? shape(dx, dy) : undefined;
+    };
+  }
+
   function pointerdown(event: PointerEvent) {
-    if (event.button !== 0 || !shot() || busy) return;
+    if (event.button !== 0 || !shot() || sending) return;
     const point = (mouseAt = toImage(event));
     commitText();
-    // 図形のない所を押したら、選ぶのをやめる（そこから新しく描く）。
-    const grabbed = grabAt(point);
-    if (!grabbed && selected() !== null) select(null);
     // 図形の上で押したら、新しく描かずに、その図形を動かす（つまみなら、形を変える）。
-    const grab = grabbed;
+    const grab = grabAt(point);
     if (grab) {
-      drag = { ...grab, from: shapes()[grab.index], x: point.x, y: point.y, zoom: point.zoom, to: null };
+      const { index, handle } = grab;
+      const from = shapes()[index];
       hoverOn(grab);
-      canvas.setPointerCapture(event.pointerId);
-      return;
+      drag = handle
+        ? { index, picked: index, least: LEAST, shapeAt: reshapeFrom(point, from, handle) }
+        : { index, picked: index, least: 0, shapeAt: moveFrom(point, from) };
+    } else {
+      // 図形のない所を押したら、選ぶのをやめて、そこから新しく描く。描いたばかりの図形は選ばない。
+      select(null);
+      if (tool() === "text") {
+        startText(point);
+        return;
+      }
+      drag = { index: shapes().length, picked: null, least: LEAST, shapeAt: drawFrom(point) };
     }
-    if (tool() === "text") {
-      startText(point);
-      return;
-    }
-    const width = SIZES[size()].stroke / point.zoom;
-    draftZoom = point.zoom;
-    draft =
-      tool() === "arrow"
-        ? { kind: "arrow", x1: point.x, y1: point.y, x2: point.x, y2: point.y, color: color(), width }
-        : { kind: "rect", x: point.x, y: point.y, w: 0, h: 0, color: color(), width };
     canvas.setPointerCapture(event.pointerId);
   }
 
-  // つかんでいる図形・引いている図形を、ポインタの場所まで進める。変わったら true。
-  function follow(point: { x: number; y: number; zoom: number }) {
-    if (drag?.handle) {
-      const handle = drag.handle;
-      // つまみは、画像の外へは出さない。
-      const at = handlesOf(drag.from).find((h) => JSON.stringify(h.handle) === JSON.stringify(handle))!;
-      const dx = Math.min(Math.max(at.x + point.x - drag.x, 0), canvas.width) - at.x;
-      const dy = Math.min(Math.max(at.y + point.y - drag.y, 0), canvas.height) - at.y;
-      if (!drag.to && Math.hypot(point.x - drag.x, point.y - drag.y) * point.zoom < NUDGE) return false;
-      drag.to = reshaped(drag.from, handle, dx, dy);
-      return true;
-    }
-    if (drag) {
-      // はじめから端にある図形は、つかんだ場所より外へ行かないようにするだけで、内側へは飛ばさない。
-      const inset = EDGE / point.zoom;
-      const keep = (value: number, start: number, size: number) =>
-        Math.min(Math.max(value, Math.min(inset, start)), Math.max(size - inset, start));
-      const dx = keep(point.x, drag.x, canvas.width) - drag.x;
-      const dy = keep(point.y, drag.y, canvas.height) - drag.y;
-      if (!drag.to && Math.hypot(dx, dy) * point.zoom < NUDGE) return false;
-      drag.to = moved(drag.from, dx, dy);
-      return true;
-    }
-    if (!draft) return false;
-    if (draft.kind === "arrow") draft = { ...draft, x2: point.x, y2: point.y };
-    else if (draft.kind === "rect") draft = { ...draft, w: point.x - draft.x, h: point.y - draft.y };
-    return true;
-  }
-
   function pointermove(event: PointerEvent) {
-    const point = (mouseAt = toImage(event));
-    if (!drag && !draft) {
-      hoverOn(event.buttons === 0 && !busy ? grabAt(point) : null);
-      return;
-    }
-    if (follow(point)) redrawSoon();
+    mouseAt = toImage(event);
+    if (drag) {
+      drag.to = drag.shapeAt(mouseAt);
+      redrawSoon();
+    } else hoverOn(event.buttons === 0 ? grabAt(mouseAt) : undefined);
   }
 
   function pointerup(event: PointerEvent) {
+    const point = (mouseAt = toImage(event));
+    const held = drag;
+    drag = null;
     // 離した場所は、最後に動いたと知らされた場所と違うことがある。離した場所までを図形にする。
-    follow((mouseAt = toImage(event)));
-    if (drag) {
-      const { index, to, zoom, handle } = drag;
-      drag = null;
-      cancelAnimationFrame(frame);
-      // 押した図形を選ぶ（動かしたり形を変えたりしたあとも、選んだままにする）。
-      setSelected(index);
-      // 形を変えて、押してすぐ離したほどの大きさになったものは、元のままにする。
-      if (to && (!handle || extentOf(to) * zoom >= 4)) replace(index, to);
-      else {
-        flush();
-        redraw();
-      }
-      return;
-    }
-    const shape = draft;
-    if (!shape) return;
-    draft = null;
-    cancelAnimationFrame(frame);
-    // 押してすぐ離しただけのものは、図形にしない。
-    if (extentOf(shape) * draftZoom >= 4) add(shape);
-    else redraw();
+    const to = held?.shapeAt(point);
+    if (!held) settle();
+    else if (to && extentOf(to) * point.zoom >= held.least) put(held.index, to, held.picked);
+    else select(held.picked);
   }
 
-  // ダブルクリックした所に置いたテキストがあれば、打ち直す（どの道具でも）。
+  // ダブルクリックした所に置いたテキストがあれば、打ち直す（どの道具でも）。ほかの図形なら、何もしない。
   function dblclick(event: MouseEvent) {
-    if (!shot() || busy || editing()) return;
     const point = toImage(event);
     const grab = grabAt(point);
-    if (grab) editText(grab.index, point.zoom);
+    if (!grab) return;
+    const { index } = grab;
+    const shape = shapes()[index];
+    if (shape.kind !== "text") return;
+    const { x, y, text, color, size } = shape;
+    beginEditing({ x, y, zoom: point.zoom, color, size, index }, text);
   }
 
   // 描いている途中・動かしている途中のものをやめて、元に戻す。
-  function cancelDraft() {
-    draft = null;
+  function cancelDrag() {
     drag = null;
-    cancelAnimationFrame(frame);
-    rehover();
-    redraw();
+    settle();
   }
 
   // 閉じる。WebView は隠れている間は描き直さないので、空にしてから隠してもらう
   // （そうしないと、次に開いた瞬間に前の画像が一瞬見える）。
   async function close() {
     const current = shot();
-    if (!current) return closeUnseen();
+    if (!current) return void closeUnseen();
     // 閉じたあとでクリップボードが変わらないように、送っている最中のコピーはやめる。
     sending?.abort();
-    release();
+    sending = null;
     setEditing(null);
     setShot(null);
-    setHover(null);
+    setFlashed(null);
     reset();
     image.removeAttribute("src");
-    clearFlash();
-    flush();
     await painted();
     api.editorClose(current.token).catch(console.error);
   }
@@ -508,11 +460,10 @@ export function createEditor() {
     if (next.token <= newest) return;
     newest = next.token;
     // 前の画像のコピーは、送り終えるまで続けさせる。その結果（失敗の理由も）は、この画像には出さない。
-    release();
-    clearFlash();
+    sending = null;
+    setFlashed(null);
     setEditing(null);
     setShot(next);
-    setHover(null);
     reset();
     image.src = next.url;
     await within(image.decode(), 1500);
@@ -524,10 +475,11 @@ export function createEditor() {
   // 注釈を焼き込んだ画像をクリップボードに入れて、閉じる。
   async function copy() {
     const current = shot();
-    if (!current || busy) return;
+    // 引いている途中のものは、まだ注釈になっていない。見えているものと違う画像を送らないように、離すまで待ってもらう。
+    if (!current || sending || drag) return;
     commitText();
-    busy = true;
     const mine = (sending = new AbortController());
+    settle();
     let failure: { reason: unknown } | null = null;
     try {
       const out = document.createElement("canvas");
@@ -544,61 +496,71 @@ export function createEditor() {
     }
     // 待っている間に閉じたか、次の画像に替わっていたら、ここで終わる。
     if (sending !== mine) return;
-    release();
-    if (failure) flash(errorText(failure.reason), true);
-    else await close();
+    sending = null;
+    if (failure) {
+      settle();
+      flash(errorText(failure.reason), true);
+    } else close();
   }
 
-  // esc でやめるものがないときは、コピーして閉じる。コピーできなかった理由が出ていたら、コピーせずに閉じる
-  // （このウィンドウには閉じるボタンがないので、コピーが失敗し続けても出られるようにする）。
-  const finish = () => (flashed()?.copyFailed && !busy ? close() : copy());
+  // esc は、いちばん内側のものだけをやめる。何もなければ、コピーして閉じる。コピーできなかった理由が出ていたら、コピーせずに閉じる
+  // （このウィンドウには閉じるボタンがないので、コピーが失敗し続けても出られるようにする）。コピーを送っている最中は、何もしない。
+  function escape() {
+    if (drag) cancelDrag();
+    else if (sending) return;
+    else if (selected() !== null) select(null);
+    else if (flashed()?.copyFailed) close();
+    else copy();
+  }
 
-  function textKeydown(event: KeyboardEvent) {
-    // 日本語入力の変換中は、Enter と Esc を IME に任せる（WebKit は確定の Enter で isComposing が false になる）。
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape") cancelText();
-    else if (event.key === "Enter" && !event.shiftKey) commitText();
-    else return;
-    event.preventDefault();
+  // 選んだ図形を消す。選んでいなければ、取り消す。
+  function erase() {
+    const index = selected();
+    if (index === null) undo();
+    else remove(index);
+  }
+
+  // キーが何の操作か。注釈の画面のものでないキー（⌘Q など）と、打っている途中に入力欄へ任せるキーは undefined。
+  function actionOf(event: KeyboardEvent): (() => unknown) | undefined {
+    // 日本語入力の変換中は、IME に任せる。
+    if (event.isComposing) return;
+    const command = event.metaKey && !event.ctrlKey && !event.altKey;
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+    // 画像を受け取れていなくても、esc では閉じられるようにする。
+    if (!shot()) return plain && event.key === "Escape" ? close : undefined;
+    // ⌘+ / ⌘−（JIS の ⌘; も ⌘+ とみなす）。ほかに効くものがなくても、WebView の拡大・縮小にはさせない。
+    if (command && (["+", "=", ";"].includes(event.key) || event.code === "Equal")) return () => resizeText(1);
+    if (command && (event.key === "-" || event.code === "Minus")) return () => resizeText(-1);
+    if (editing()) {
+      // WebKit は、変換を確定する Enter で isComposing が false になる。
+      if (event.keyCode === 229) return;
+      if (event.key === "Escape") return cancelText;
+      return event.key === "Enter" && !event.shiftKey ? commitText : undefined;
+    }
+    if (command && event.code === "KeyC") return copy;
+    if (command && event.code === "KeyZ") return event.shiftKey ? redo : undo;
+    if (!plain) return;
+    if (event.key === "Escape") return escape;
+    if (event.key === "Backspace" || event.key === "Delete") return erase;
+    if (event.shiftKey) return;
+    // 押しっぱなしの繰り返しでは、コピーしない。
+    if (event.key === "Enter") return event.repeat ? () => {} : copy;
+    const picked = TOOLS.find((t) => "Key" + t.key === event.code);
+    if (picked) return () => setTool(picked.id);
+    const color = COLORS.find((_, i) => "Digit" + (i + 1) === event.code);
+    return color && (() => pickColor(color.value));
   }
 
   function keydown(event: KeyboardEvent) {
-    const command = event.metaKey && !event.ctrlKey && !event.altKey;
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
-    if (!shot()) {
-      // 画像を受け取れていなくても、esc では閉じられるようにする。
-      if (plain && event.key === "Escape") {
-        event.preventDefault();
-        close();
-      }
-      return;
-    }
-    // ⌘+ / ⌘−（JIS の ⌘; も ⌘+ とみなす）で、文字を大きく・小さくする。
-    const grow = command && (["+", "=", ";"].includes(event.key) || event.code === "Equal");
-    const shrink = command && (event.key === "-" || event.code === "Minus");
-    if ((grow || shrink) && !event.isComposing) {
-      // ほかに効くものがなくても、WebView の拡大・縮小にはさせない。
-      resizeText(grow ? 1 : -1);
-      event.preventDefault();
-      return;
-    }
-    if (editing()) {
-      textKeydown(event);
-      return;
-    }
-    const picked = TOOLS.find((t) => "Key" + t.key === event.code);
-    const digit = /^Digit[1-9]$/.test(event.code) ? Number(event.code.slice(5)) - 1 : -1;
-    if (command && event.code === "KeyC") copy();
-    else if (command && event.code === "KeyZ") event.shiftKey ? redo() : undo();
-    else if (plain && !event.shiftKey && event.key === "Enter") {
-      if (!event.repeat) copy();
-    } else if (plain && event.key === "Escape") draft || drag ? cancelDraft() : selected() !== null ? select(null) : finish();
-    else if (plain && (event.key === "Backspace" || event.key === "Delete")) selected() !== null ? remove(selected()!) : undo();
-    else if (plain && !event.shiftKey && picked) setTool(picked.id);
-    else if (plain && !event.shiftKey && COLORS[digit]) pickColor(COLORS[digit].value);
-    else return;
+    const run = actionOf(event);
+    if (!run) return;
     event.preventDefault();
+    // 引いているあいだは、esc でやめるほかは何もしない（つかんでいない図形が消えたり、帯が替わったりしない）。
+    if (!drag || run === escape) run();
   }
+
+  // マウスの下の図形。
+  const hovered = () => shapes().find((_, i) => i === over());
 
   const hints = createMemo((): { list: HintSpec[]; escape: string } => {
     if (editing()) {
@@ -609,11 +571,11 @@ export function createEditor() {
     const picked = index !== null;
     // 案内は、いちばん小さい注釈のウィンドウ（幅 672px）の1行に収める。
     // 選んでいるときは、取り消しの代わりに、選んだ図形にできることを出す。テキストなら、色の代わりに大きさを出す。
-    if (picked) list.push(shapes()[index]?.kind === "text" ? SIZE_HINT : { kbd: "1〜6", label: "色を変える" }, { kbd: "⌫", label: "消す" });
+    if (picked) list.push(shapes()[index].kind === "text" ? SIZE_HINT : { kbd: "1〜6", label: "色を変える" }, { kbd: "⌫", label: "消す" });
     else if (past().length) list.push({ kbd: "⌘Z", label: "取り消す" });
-    const grab = hover();
-    const shape = grab && shapes()[grab.index];
-    if (grab?.handle) list.push({ kbd: "ドラッグ", label: grab.handle.kind === "end" ? "端を動かす" : "大きさを変える" });
+    const shape = hovered();
+    const grip = handle();
+    if (grip) list.push({ kbd: "ドラッグ", label: grip.kind === "end" ? "端を動かす" : "大きさを変える" });
     // 動かせることはカーソルでも分かるので、選んでいるときは出さない。
     else if (shape && !picked) list.push({ kbd: "ドラッグ", label: "動かす" });
     if (shape?.kind === "text") list.push({ kbd: "ダブルクリック", label: "打ち直す" });
@@ -622,12 +584,15 @@ export function createEditor() {
 
   // 画像の上のカーソル。つまみの上では形を変える向き、図形の上では動かす形にする。
   const pointer = createMemo(() => {
-    const grab = hover();
-    const shape = grab && shapes()[grab.index];
-    if (grab?.handle && shape) return grab.handle.kind === "end" ? "grab" : backslash(shape, grab.handle) ? "nwse" : "nesw";
-    if (shape) return "move";
-    return tool() === "text" ? "text" : "draw";
+    const shape = hovered();
+    const grip = handle();
+    if (!shape) return tool() === "text" ? "text" : "draw";
+    if (!grip) return "move";
+    return grip.kind === "end" ? "grab" : backslash(shape, grip) ? "nwse" : "nesw";
   });
+
+  // つまみは、マウスの下の図形にだけ出す。
+  createEffect(over, redrawSoon);
 
   onSettled(() => {
     api.editorShot().then((current) => current && open(current), console.error);
@@ -665,16 +630,14 @@ export function createEditor() {
     tool,
     color,
     size,
-    shapes,
     canUndo: () => past().length > 0,
     canRedo: () => future().length > 0,
     pointer,
     leave: () => {
       mouseAt = null;
-      hoverOn(null);
+      hoverOn();
     },
     editing,
-    typed,
     flashText: () => flashed()?.text,
     hints,
     inputBox,
@@ -684,16 +647,17 @@ export function createEditor() {
     undo,
     redo,
     copy,
-    close,
     pointerdown,
     pointermove,
     pointerup,
     dblclick,
-    cancelDraft,
-    commitText,
+    cancelDrag,
     beforeinput,
     input: () => setTyped(input.value),
-    bindCanvas: (el: HTMLCanvasElement) => (canvas = el),
+    bindCanvas: (el: HTMLCanvasElement) => {
+      canvas = el;
+      ctx = el.getContext("2d")!;
+    },
     bindImage: (el: HTMLImageElement) => (image = el),
     bindInput: (el: HTMLTextAreaElement) => (input = el),
   };

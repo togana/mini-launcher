@@ -40,11 +40,12 @@ export function Editor() {
     const shot = editor.shot();
     if (!at || !shot) return {};
     const px = at.size * at.zoom;
+    const box = editor.inputBox(at);
     return {
       left: `${(at.x / shot.width) * 100}%`,
       top: `${(at.y / shot.height) * 100}%`,
-      width: `${editor.inputBox().width}px`,
-      height: `${editor.inputBox().height}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
       color: at.color,
       font: `${FONT_WEIGHT} ${px}px/${LINE_HEIGHT} ${FONT_FAMILY}`,
       "text-shadow": outline(px * OUTLINE, outlineOf(at.color)),
@@ -140,7 +141,14 @@ export function Editor() {
       </header>
 
       <main id="stage" class={styles.stage}>
-        <div id="frame" class={[styles.frame, { [styles.hidden]: !editor.shot() }]} style={frameStyle()}>
+        {/* マウスは、canvas だけでなく、その上に重なる入力欄も含めて追う（打ち終えたときに、マウスの下の文字が分かるように）。 */}
+        <div
+          id="frame"
+          class={[styles.frame, { [styles.hidden]: !editor.shot() }]}
+          style={frameStyle()}
+          onPointerMove={editor.pointermove}
+          onPointerLeave={editor.leave}
+        >
           <img ref={editor.bindImage} id="shot" alt="スクリーンショット" draggable={false} class={styles.layer} />
           <canvas
             ref={editor.bindCanvas}
@@ -149,11 +157,9 @@ export function Editor() {
             width={editor.shot()?.width ?? 1}
             height={editor.shot()?.height ?? 1}
             onPointerDown={editor.pointerdown}
-            onPointerMove={editor.pointermove}
             onPointerUp={editor.pointerup}
-            onPointerCancel={editor.cancelDraft}
+            onPointerCancel={editor.cancelDrag}
             onDblClick={editor.dblclick}
-            onPointerLeave={editor.leave}
           />
           <textarea
             ref={editor.bindInput}

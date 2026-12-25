@@ -48,8 +48,9 @@
   したら、案内とカーソルを戻す」）。チェックは、案内とカーソルを読んでから、マウスを外へ出して同じ場所へ戻し、読み直したものと比べる。
 - マウスを置いた所: どんな操作の並びのあとでも、つまみ・線・文字の上にマウスを置けば、必ずその案内・カーソル・つまみが出て、
   囲いの中・何もない所・画像の外では出ない（editor.test.tsx「つかめる図形の上にマウスを置くと…外れると消える」）。
-- マウスを置いたまま: つかめるものの上にマウスを置いたまま、キーで取り消す・やり直すなどして図形が変わったら、まだ下にある
-  ものの案内とカーソルは残り、もうなければ消える（create-editor.ts の rehover の説明）。
+- マウスを置いたまま: マウスを動かさずに、描き終える・取り消す・やり直すなどで図形が変わったら、案内とカーソルは、いまマウスの
+  下にあるものに合う。下に来た図形の案内も、すぐに出る（togana の判断）。
+  コピーを送り始めたときと、失敗したときも同じ（返事を待つあいだは、何もつかめない）。
 - 閉じ方とコピー: どんな操作の並びでも、途中で閉じず、何も送らない。並びのあとの ↵・⌘C（メニューのコピーとしても）・帯の
   コピーのボタン・esc は、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じる。
   押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のもの（引いている・動かしている・形を変えている途中のもの、
@@ -144,6 +145,12 @@ const split = (states: readonly string[]) => ({ states, measured: LABELS.filter(
 // ── ドライバー ─────────────────────────────────────────────
 
 // 画面に見えている注釈。テストと同じく、座標の端数を落とす。
+// 帯のボタンの名前と、道具の絵。
+type Bar = { tools: { name: string; glyph: string }[]; colors: string[]; sizes: string[] };
+const barOf = (screen: EditorScreen): Bar => {
+  const names = (group: string) => [...document.querySelectorAll(`#toolbar [aria-label="${group}"] button`)].map((b) => b.getAttribute("aria-label") ?? "");
+  return { tools: TOOL_IDS.map((id) => ({ name: screen.$("#tool-" + id)?.getAttribute("aria-label") ?? "", glyph: screen.$(`#tool-${id} path`)?.getAttribute("d") ?? "" })), colors: names("色"), sizes: names("太さ") };
+};
 type Look = { view: unknown[]; canUndo: boolean; canRedo: boolean; picked: { tool: string; color: string; size: string }; hints: string; marks: Mark[] };
 const round = <T,>(value: T): T => JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
 const look = (screen: EditorScreen): Look => ({ view: round(screen.drawn()), canUndo: screen.canUndo(), canRedo: screen.canRedo(), picked: screen.picked(), hints: screen.hints(), marks: round(screen.marks()) });
@@ -159,7 +166,14 @@ function run(screen: EditorScreen, command: Command, zoom: number): KeyboardEven
   if (command.t === "press") screen.press(command.x * zoom, command.y * zoom);
   else if (command.t === "move") screen.moveTo(command.x * zoom, command.y * zoom);
   else if (command.t === "release") screen.release(command.x * zoom, command.y * zoom);
-  else if (command.t === "dbl") screen.dblclick(command.x * zoom, command.y * zoom);
+  else if (command.t === "dbl") {
+    // 本物のダブルクリックは、2 回のクリックのあとに届く（1 回目のクリックで、その図形が選ばれる）。
+    for (const _ of [1, 2]) {
+      screen.press(command.x * zoom, command.y * zoom);
+      screen.release(command.x * zoom, command.y * zoom);
+    }
+    screen.dblclick(command.x * zoom, command.y * zoom);
+  }
   else if (command.t === "click") screen.click(screen.$("#" + command.id)!);
   else if (command.t === "write") screen.write(command.text);
   // Solid は書き込みをまとめて反映するので、次の入力の前に反映させる（道具や色を替えたあとなど）。
@@ -195,6 +209,8 @@ const driver = (plan: Plan, observe: Observe) => drive(plan, observe, {});
 // 本物のマウスと同じく、押す前・ダブルクリックの前に、ボタンを押さずにその場所へ動かす。操作のあとごとに、帯の案内とカーソルを読み、
 // マウスをいったん外へ出してから同じ場所へ戻して、もう一度読む（戻したときに、マウスの下にあるものを読み直す）。
 const mouseDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { mouse: true });
+// mouseDriver と同じ。並びのあとに、マウスを動かさずに ↵ でコピーし、返事を待つあいだと、失敗したあとも読む。
+const restingDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { mouse: true, failing: true });
 // 並びの閉じ方（plan.history.end）で閉じる。操作のあとごとに、閉じた回数と送った回数を読む。
 const endingDriver = (plan: Plan, observe: Observe) => drive(plan, observe, { ending: true });
 // 本物のマウスと同じく動かし（mouseDriver と同じ）、観測の前に描き直しのフレームを待つ
@@ -242,7 +258,7 @@ function spotsOf(plan: Plan): Spot[] {
   return [...spots, { name: "何もない所", on: "nothing", at: [200, 200] }, ...spots.slice(0, 1)];
 }
 
-async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false, settle = false, tour = false }: { mouse?: boolean; ending?: boolean; settle?: boolean; tour?: boolean }) {
+async function drive(plan: Plan, observe: Observe, { mouse = false, ending = false, settle = false, tour = false, failing = false }: { mouse?: boolean; ending?: boolean; settle?: boolean; tour?: boolean; failing?: boolean }) {
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
   let current = shot;
   const errors: string[] = [];
@@ -262,10 +278,24 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     screen.display.zoom = plan.zoom;
     // 帯の色ボタン（左から 1〜6）に見えている色。
     observe("palette", [1, 2, 3, 4, 5, 6].map((i) => hex(screen!.$("#color-" + i)?.style.backgroundColor ?? "")));
+    observe("bar", barOf(screen));
     observe("step 0", look(screen));
+    // 押したあとに、画面の canvas を描き直した回数を数える。
+    let redrawsAtPress = 0;
     // マウスがいまある場所（画面の px と、画像の px）。
     let pointer: [number, number] | null = null;
     let spot: [number, number] = [0, 0];
+    // いまの案内とカーソルと、マウスをいったん外へ出してから同じ場所へ戻したときのもの。
+    const reread = (checkpoint: string) => {
+      if (!pointer) return;
+      const shown = pointing(opened);
+      // 動きごとに反映させる（本物のマウスの動きは、1つずつ別のイベントとして届く）。
+      opened.moveTo(-40, -40);
+      flush();
+      opened.moveTo(...pointer);
+      flush();
+      observe(checkpoint, { shown, fresh: pointing(opened), at: spot });
+    };
     for (const [i, commands] of plan.steps.entries()) {
       // 効かないはずのキーで、ふつうの働きを止めたかどうか。
       const free: boolean[] = [];
@@ -278,6 +308,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
             await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             flush();
             observe(`drag ${i + 1}`, round(opened.drawn()));
+            observe(`redraws ${i + 1}`, opened.redraws() - redrawsAtPress);
           } else if (command.t === "peek") {
             if (settle) {
               await nextFrame();
@@ -297,6 +328,7 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
               left = command.t === "release" && (command.x < 0 || command.y < 0 || command.x > shot.width || command.y > shot.height);
             }
             const event = run(opened, command, plan.zoom);
+            if (command.t === "press") redrawsAtPress = opened.redraws();
             if (command.t === "key") flush();
             if (command.t === "key" && command.free) free.push(!!event?.defaultPrevented);
             if (command.t === "key" && command.acts) acts.push(!!event?.defaultPrevented);
@@ -316,15 +348,25 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
       if (free.length) observe(`free ${i + 1}`, free);
       if (acts.length) observe(`acts ${i + 1}`, acts);
       if (ending) observe(`sent ${i + 1}`, { closed: closed(), sent: sent() });
-      if (mouse && pointer) {
-        const shown = pointing(opened);
-        // 動きごとに反映させる（本物のマウスの動きは、1つずつ別のイベントとして届く）。
-        opened.moveTo(-40, -40);
-        flush();
-        opened.moveTo(...pointer);
-        flush();
-        observe(`pointer ${i + 1}`, { shown, fresh: pointing(opened), at: spot });
-      }
+      if (mouse) reread(`pointer ${i + 1}`);
+    }
+    if (failing) {
+      const respond = backend.respond;
+      let answer = (_: Response) => {};
+      backend.respond = () => new Promise((resolve) => (answer = resolve));
+      const posts = backend.posts.length;
+      screen.key("Enter", { code: "Enter" });
+      await vi.waitFor(() => {
+        if (backend.posts.length === posts) throw new Error("まだ送っていない");
+      }, { timeout: 2000, interval: 2 });
+      flush();
+      reread("pointer sending");
+      answer(new Response(FAILURE + "\n", { status: 500 }));
+      backend.respond = respond;
+      await vi.waitFor(() => {
+        if (!opened.hints().includes(FAILURE)) throw new Error("理由が出ていない");
+      }, { timeout: 2000, interval: 2 });
+      reread("pointer failed");
     }
     // ↵ でコピーして閉じる。コピーの画像は、閉じる前に作られる。
     const shown = round(screen.drawn());
@@ -377,7 +419,11 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     }
     if (end === "esc") screen.key("Escape", { code: "Escape" });
     else if (end === "command C") screen.key("c", { code: "KeyC", metaKey: true });
-    else if (end === "menu copy") document.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    else if (end === "menu copy") {
+      const event = new Event("copy", { bubbles: true, cancelable: true });
+      document.dispatchEvent(event);
+      observe("menu", { prevented: event.defaultPrevented });
+    }
     else if (end === "copy button") screen.click(screen.$("#copy")!);
     else screen.key("Enter", { code: "Enter" });
     await vi.waitFor(() => {
@@ -505,6 +551,7 @@ const UNDO_STATES = [
   "undo via button while typing",
   "next image",
   "next image while typing",
+  "undo while picked",
 ];
 oracleProperty({
   id: "undo",
@@ -518,6 +565,8 @@ oracleProperty({
   },
   histories: generated(UNDO_STATES, [
     { name: "undo of a change", enters: ["undo"], prefix: [RECT, RECT, S("undo", 0, 0)] },
+    { name: "undo after a redo", enters: ["undo"], prefix: [RECT, S("undo", 0, 0), S("redo", 0, 0), S("undo", 0, 0)] },
+    { name: "undo while picked", enters: ["undo while picked"], prefix: [RECT, RECT, S("undoPicked", 0, 0)] },
     { name: "undo by the button", enters: ["undo via button"], prefix: [RECT, S("undo", 0, 1)] },
     { name: "undo by backspace", enters: ["undo via backspace"], prefix: [RECT, S("undo", 0, 2)] },
     { name: "undo with nothing to undo", enters: ["nothing to undo"], prefix: [S("undo", 0, 0)] },
@@ -612,6 +661,10 @@ const NOOP_STATES = [
   "add blank text",
   "text step at the end",
   "no-op while redo is pending",
+  "text step on a shape",
+  "text step on nothing",
+  "slipped off a shape",
+  "slipped onto a shape",
 ];
 oracleProperty({
   id: "no-op",
@@ -621,7 +674,7 @@ oracleProperty({
     statement: "見た目を何も変えない操作は、どんな操作のあとでも、戻り先も進み先も変えない。だから次の ⌘Z は、その前に見た目を変えた操作を取り消す。",
     authority:
       "create-editor.ts の restyle「同じ色・太さを選び直しただけなら、取り消しの履歴を増やさない」と resizeText「端まで来て変わらなければ、取り消しの履歴を増やさない」; editor.test.tsx「押しただけと、画面で 3px に満たない動きでは動かさず、取り消しの履歴も変えない」「変えずに確定したら、取り消しの履歴を増やさない」; Decision by togana (GitHub togana), 2026-12-14: 図形やつまみを動かして元の場所で離す操作と、画像の端のつまみを外へ引いて形が変わらない操作も、見た目を変えない操作として扱い、取り消しの履歴を増やさない",
-    limits: "見た目を変えない操作は、並びの組み立てが操作の中身から決める（押しただけ、2px の動き、動かして戻す、端の囲いを外へ引く、同じ色・大きさ、変えない打ち直し、空白だけの文字、端の段での ⌘−）。それ以外の見た目を変えない操作は並びにない。",
+    limits: "見た目を変えない操作は、並びの組み立てが操作の中身から決める（押しただけ、2px の動き、動かして戻す、端の囲いを外へ引く、同じ色・大きさ、変えない打ち直し、空白だけの文字、端の段での ⌘−、図形のすぐ脇での押し離し、テキストを選んでいないときの ⌘+ / ⌘−）。それ以外の見た目を変えない操作は並びにない。",
   },
   histories: generated(NOOP_STATES, [
     { name: "nudge", enters: ["nudge"], prefix: [RECT, S("nudge")] },
@@ -640,6 +693,10 @@ oracleProperty({
       prefix: [S("textAdd", 0, AB), S("resize", 0, 0, 0), S("textStep"), S("textStep"), S("textStep")],
     },
     { name: "nudge while redo is pending", enters: ["no-op while redo is pending"], prefix: [RECT, RECT, S("undo"), S("nudge")] },
+    { name: "a text step on a rectangle", enters: ["text step on a shape"], prefix: [RECT, S("stepNothing", 0, 0, 1)] },
+    { name: "a text step on nothing", enters: ["text step on nothing"], prefix: [RECT, S("stepNothing", 0, 1, 1)] },
+    { name: "slipped off a rectangle", enters: ["slipped off a shape"], prefix: [RECT, S("beside", 0, 0)] },
+    { name: "slipped onto a rectangle", enters: ["slipped onto a shape"], prefix: [RECT, S("beside", 0, 1)] },
   ], BACK_WHILE_REDO_PENDING),
   reached: reachedOf,
   check: (_, trace, expected) => checkSteps("no-op", trace, expected, (e) => e.effect === "noop" || e.effect === "change", ["canUndo", "canRedo"]),
@@ -763,6 +820,7 @@ oracleProperty({
     { name: "a text", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
     { name: "a retyped text", enters: ["retype"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, XY)] },
     { name: "a text retyped to blank", enters: ["retype to blank"], prefix: [RECT, S("textAdd", 0, AB), S("retype", 0, 0, BLANK)] },
+    { name: "a rectangle after a text retyped to blank", enters: ["retype to blank", "draw"], prefix: [S("textAdd", 0, AB), S("retype", 0, 0, BLANK), RECT] },
     { name: "a grown text", enters: ["text step"], prefix: [S("textAdd", 0, AB), S("textStep", 0, 1)] },
     { name: "one of two deleted", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
     { name: "a moved text", enters: ["move"], prefix: [S("textAdd", 0, AB), S("move", 0, 0, 3, 5)] },
@@ -860,9 +918,10 @@ oracleProperty({
     authority:
       "editor.test.tsx「つかめる図形の上にマウスを置くと、動かせることを案内とカーソルで示す。外れると消える」「図形の上にマウスを置いたまま次の画像が届いたり、閉じたりしたら、案内とカーソルを戻す」; 片側だけ（出ていないものを出せとは言わない）にしたのは、委ねられた判断",
     limits:
-      "マウスの下に図形が来たのに案内やカーソルがまだ出ていない場合（描き終えた直後に、離した場所が新しい囲いの角にある、など）は問わない。マウスを動かし直したときの読みを正しいものとする（マウスの下の判定そのものは、つかめる図形のテストが受け持つ）。マウスは、押す前とダブルクリックの前に、ボタンを押さずにその場所へ動く。",
+      "マウスの下に図形が来たのに案内やカーソルが出ていない場合は、法則 resting が受け持つ。マウスを動かし直したときの読みを正しいものとする（マウスの下の判定そのものは、つかめる図形のテストが受け持つ）。マウスは、押す前とダブルクリックの前に、ボタンを押さずにその場所へ動く。",
   },
-  histories: generated(["delete", "undo", "redo", "retype"], [
+  histories: generated(["delete", "undo", "redo", "retype", "slipped off a shape"], [
+    { name: "slipped off a rectangle", enters: ["slipped off a shape"], prefix: [RECT, S("beside", 0, 0)] },
     { name: "a deleted shape", enters: ["delete"], prefix: [RECT, RECT, S("delete")] },
     { name: "an undo", enters: ["undo"], prefix: [RECT, S("reshapeBack", 0, 3), S("undo")] },
     { name: "a redo", enters: ["redo"], prefix: [RECT, S("undo"), S("redo")] },
@@ -992,8 +1051,9 @@ oracleProperty({
 
 // 閉じ方とコピーの法則のモデル: esc で何かをやめた操作の番号。どの閉じ方でも、コピーしてから閉じる。
 const ESC_LABELS = ["esc while drawing", "esc while dragging", "esc while reshaping", "esc while typing", "esc while retyping"];
-type Closing = { escapes: number[] };
+type Closing = { escapes: number[]; end?: End };
 const closing = (plan: Plan): Closing => ({
+  end: plan.history.end,
   escapes: simulate(plan.history).flatMap((s, i) => (s.labels.some((l) => ESC_LABELS.includes(l)) ? [i + 1] : [])),
 });
 type Sent = { closed: number[]; sent: string[] };
@@ -1007,6 +1067,10 @@ function checkClosing(trace: ReadonlyArray<Observation>, expected: Closing): Ver
   const seen = looks(trace);
   for (const k of expected.escapes) {
     const verdict = differs(`step ${k}`, "closing", seen[k]?.view, seen[k - 1]?.view, "esc で途中のものをやめたのに、見た目が変わった");
+    if (verdict) return verdict;
+  }
+  if (expected.end === "menu copy") {
+    const verdict = differs("menu", "closing", valueAt(trace, "menu"), { prevented: true }, "メニューのコピーで、ブラウザのふつうのコピーを止めていない");
     if (verdict) return verdict;
   }
   const end = valueAt(trace, "end") as (Sent & { latest: number; size: { width: number; height: number } | null }) | undefined;
@@ -1024,7 +1088,7 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
-      "どんな操作の並びでも、注釈画面は途中で閉じず、何も送らない。並びのあとに ↵・⌘C（メニューのコピーとして届いても）・帯のコピーのボタン・esc を押すと、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じる。押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のものだけをやめる: 引いている・動かしている・形を変えている途中ならそれを（元のままにして）、打っている途中なら打ちかけを（打ち直しなら元の文字のまま）、選んでいれば選ぶのを。どれもないときだけ、コピーして閉じる。",
+      "どんな操作の並びでも、注釈画面は途中で閉じず、何も送らない。並びのあとに ↵・⌘C（メニューのコピーとして届いても）・帯のコピーのボタン・esc を押すと、注釈を入れた画像を元の解像度で1回だけ送ってから、いまの画像を1回だけ閉じる。メニューのコピーは、ブラウザのふつうのコピーを止める。押しっぱなしの ↵ の繰り返しでは何もしない。esc は、いちばん内側のものだけをやめる: 引いている・動かしている・形を変えている途中ならそれを（元のままにして）、打っている途中なら打ちかけを（打ち直しなら元の文字のまま）、選んでいれば選ぶのを。どれもないときだけ、コピーして閉じる。",
     authority:
       "docs/usage.md「スクリーンショット」の操作表「コピーして閉じる ↵ か ⌘C か esc」、「コピーするのは元の解像度の画像です」; editor.test.tsx「押しっぱなしの ↵ と…ではコピーしない」「引いている途中の esc は、引くのをやめるだけで、閉じない」「動かしている途中の esc は、元の場所に戻すだけで、閉じない」「変えている途中の esc は、元の形に戻すだけで、閉じない」「esc は入力をやめるだけで、閉じない。打った文字は残さない」「esc は打ち直すのをやめて、元の文字に戻す」「esc は選ぶのをやめるだけで、閉じない。もう一度押すと閉じる」",
     limits:
@@ -1051,6 +1115,12 @@ oracleProperty({
       law: "closing",
       history: { fixed: "closed by esc" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "end" ? { ...o, value: { ...(o.value as object), sent: [], size: null } } : o)),
+    },
+    {
+      name: "メニューのコピーで、ブラウザのふつうのコピーも起きる",
+      law: "closing",
+      history: { fixed: "closed by menu copy" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "menu" ? { ...o, value: { prevented: false } } : o)),
     },
     {
       name: "↵ で、縮めて出しているままの大きさの画像を送った",
@@ -1088,10 +1158,10 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
-      "どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの。道具は A・R・T か道具のボタン、色は 1〜6 か色のボタン、太さは太さのボタンで選ぶ（打っている途中の帯のボタンも選んだことになる）。はじめは矢印・赤・中。図形を選んだり、動かしたり、取り消したりしても、次の画像が届いても変わらない。文字を打っているあいだの A・R・T・1〜6 は入力欄のもので、帯は替わらない。",
+      "どんな操作の並びのあとでも、帯で押されている道具・色・太さは、最後に選んだもの。道具は A・R・T か道具のボタン、色は 1〜6 か色のボタン、太さは太さのボタンで選ぶ（打っている途中の帯のボタンも選んだことになる）。はじめは矢印・赤・中。図形を選んだり、動かしたり、取り消したりしても、次の画像が届いても変わらない。文字を打っているあいだの A・R・T・1〜6 は入力欄のもので、帯は替わらない。道具のボタンには互いに違う絵があり、道具・色・太さのボタンには名前がある。",
     authority:
-      "docs/usage.md「スクリーンショット」の道具と操作の表; editor.test.tsx「帯には、道具・色・太さ・やり直し・コピーが並ぶ。はじめは矢印・赤・中」「ボタンを押すと、道具・色・太さが替わる」「A・R・T で道具を、1〜6 で色を替える」「打っているあいだは、道具・色・取り消し・コピーのキーを入力欄に任せる」; 図形を選んでも帯が替わらないことは、いまの画面の動き（委ねられた判断で約束にした）",
-    limits: "修飾キーつきのキーと、かな入力のキーは並びにない（editor.test.tsx が受け持つ）。",
+      "docs/usage.md「スクリーンショット」の道具と操作の表; editor.test.tsx「帯には、道具・色・太さ・やり直し・コピーが並ぶ。はじめは矢印・赤・中」「ボタンを押すと、道具・色・太さが替わる」「A・R・T で道具を、1〜6 で色を替える」「打っているあいだは、道具・色・取り消し・コピーのキーを入力欄に任せる」; 図形を選んでも帯が替わらないことは、いまの画面の動き（委ねられた判断で約束にした）; Decision by togana (GitHub togana), 2026-12-25: 道具の絵が互いに違うことと、ボタンに名前があることも約束にする",
+    limits: "道具の絵が、その道具に見えるかどうかは見ない。修飾キーつきのキーと、かな入力のキーは並びにない（editor.test.tsx が受け持つ）。",
   },
   histories: generated(["tool button", "color button", "size button", "tool and color keys while typing", "recolor", "next image"], [
     { name: "a tool button", enters: ["tool button"], prefix: [S("pick", 0, 0, 2)] },
@@ -1103,6 +1173,11 @@ oracleProperty({
   ]),
   reached: reachedOf,
   check: (_, trace, expected) => {
+    const bar = valueAt(trace, "bar") as Bar;
+    const names = differs("bar", "picked", { tools: bar.tools.map((t) => t.name), colors: bar.colors, sizes: bar.sizes }, { tools: TOOL_IDS.map((id) => TOOL_NAMES[id]), colors: COLOR_NAMES, sizes: SIZE_NAMES }, "帯のボタンの名前が違う");
+    if (names) return names;
+    const glyphs = bar.tools.map((t) => t.glyph);
+    if (glyphs.includes("") || new Set(glyphs).size !== glyphs.length) return violation("bar", `道具のボタンに絵がないか、同じ絵がある: ${JSON.stringify(glyphs)}`, "picked");
     const seen = looks(trace);
     for (let k = 0; k < seen.length; k++) {
       const verdict = differs(`step ${k}`, "picked", seen[k].picked, expected[k], "帯で押されているものが、最後に選んだものと違う");
@@ -1111,6 +1186,24 @@ oracleProperty({
     return pass;
   },
   calibrations: [
+    {
+      name: "囲いのボタンに絵がない",
+      law: "picked",
+      history: { constructed: "a tool button" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "bar" ? { ...o, value: { ...(o.value as Bar), tools: (o.value as Bar).tools.map((t, i) => (i === 1 ? { ...t, glyph: "" } : t)) } } : o)),
+    },
+    {
+      name: "矢印と囲いのボタンが、同じ絵になっている",
+      law: "picked",
+      history: { constructed: "a tool button" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "bar" ? { ...o, value: { ...(o.value as Bar), tools: (o.value as Bar).tools.map((t) => ({ ...t, glyph: "M0 0" })) } } : o)),
+    },
+    {
+      name: "黄のボタンに名前がない",
+      law: "picked",
+      history: { constructed: "a tool button" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "bar" ? { ...o, value: { ...(o.value as Bar), colors: (o.value as Bar).colors.map((c) => (c === "黄" ? "" : c)) } } : o)),
+    },
     {
       name: "色のボタンを押しても、帯の色が替わらない",
       law: "picked",
@@ -1153,12 +1246,14 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
-      "どんな操作の並びの、どの時点でも、帯の案内は、いまできることを言う。打っている途中は「↵ 確定」「⇧↵ 改行」「⌘+ ⌘− 大きさ」「esc 入力をやめる」。図形を選んでいるときは「↵ コピーして閉じる」、テキストなら「⌘+ ⌘− 大きさ」・ほかの図形なら「1〜6 色を変える」、「⌫ 消す」「esc 選ぶのをやめる」。どちらでもないときは「↵ コピーして閉じる」、取り消せるときだけ「⌘Z 取り消す」、「esc 閉じる」。マウスの下のものについての案内は、マウスの下のものの法則が受け持つ。",
+      "どんな操作の並びの、どの時点でも、帯の案内は、いまできることを言う。打っている途中は「↵ 確定」「⇧↵ 改行」「⌘+ ⌘− 大きさ」「esc 入力をやめる」。図形を選んでいるときは「↵ コピーして閉じる」、テキストなら「⌘+ ⌘− 大きさ」・ほかの図形なら「1〜6 色を変える」、「⌫ 消す」「esc 選ぶのをやめる」。取り消すかやり直すと、選ぶのをやめる。どちらでもないときは「↵ コピーして閉じる」、取り消せるときだけ「⌘Z 取り消す」、「esc 閉じる」。マウスの下のものについての案内は、マウスの下のものの法則が受け持つ。",
     authority:
-      "editor.test.tsx の案内の決まった文（PLAIN・DRAWN・SELECTED など）と「テキストを選んでいるときは、色の代わりに大きさの案内を出す」、打っている途中の案内のテスト; 取り消せるかどうかは、取り消しの法則と同じモデルで決める",
+      "editor.test.tsx の案内の決まった文（PLAIN・DRAWN・SELECTED など）と「テキストを選んでいるときは、色の代わりに大きさの案内を出す」「取り消すと、選ぶのをやめる」、打っている途中の案内のテスト; Decision by togana (GitHub togana), 2026-12-25: 取り消すかやり直すと選ぶのをやめることを約束にする; 取り消せるかどうかは、取り消しの法則と同じモデルで決める",
     limits: "送っている最中と、コピーに失敗した理由を出している間の帯は見ない。案内の並び順は、いまの画面の順を約束にした（委ねられた判断）。",
   },
-  histories: generated(["select a shape", "select a text", "add text", "retype", "undo", "draw", "delete"], [
+  histories: generated(["select a shape", "select a text", "add text", "retype", "undo", "draw", "delete", "undo while picked", "redo while picked"], [
+    { name: "an undo while picked", enters: ["undo while picked"], prefix: [RECT, RECT, S("undoPicked", 0, 0)] },
+    { name: "a redo while picked", enters: ["redo while picked"], prefix: [RECT, RECT, S("undo"), S("undoPicked", 0, 1)] },
     { name: "a selected rectangle", enters: ["select a shape"], prefix: [RECT, S("select")] },
     { name: "a selected text", enters: ["select a text"], prefix: [S("textAdd", 0, AB), S("select")] },
     { name: "typing", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
@@ -1193,6 +1288,12 @@ oracleProperty({
       law: "hints",
       history: { constructed: "undo to nothing" },
       corrupt: (trace) => corruptStep(trace, 2, (l) => ({ ...l, hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" })),
+    },
+    {
+      name: "取り消しても、図形を選んだままになる",
+      law: "hints",
+      history: { constructed: "an undo while picked" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "peek 3" ? { ...o, value: { ...(o.value as object), hints: "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる" } } : o)),
     },
     {
       name: "選んだ図形を消したのに、選んでいる案内が残る",
@@ -1277,7 +1378,8 @@ oracleProperty({
     limits:
       "ドラッグの途中（つかんでいる図形のつまみ）と、図形を選んでいる間にほかの図形へマウスを載せたときの印は見ない。マウスの下の図形がどれかは決めず、並びにある矢印・囲いのどれか1つのつまみの組であればよいとする（どれがマウスの下かは、マウスの下のものの法則とつかめる図形のテストが受け持つ）。テキストの点線の幅は、テストの canvas の測り方（1文字が文字の大きさの半分）で決まる。",
   },
-  histories: generated(["select a shape", "select a text", "add text", "retype", "modifier key on a selection", "delete"], [
+  histories: generated(["select a shape", "select a text", "add text", "retype", "modifier key on a selection", "delete", "mouse over a shape while typing"], [
+    { name: "the mouse over a corner while typing", enters: ["mouse over a shape while typing"], prefix: [RECT, S("typeOver", 0, 0, 0, AB)] },
     { name: "a selected rectangle", enters: ["select a shape"], prefix: [RECT, S("select")] },
     { name: "a selected arrow", enters: ["select a shape"], prefix: [S("draw", 0, 0, 3, 7), S("select")] },
     { name: "a selected text", enters: ["select a text"], prefix: [S("textAdd", 0, AB), S("select")] },
@@ -1388,7 +1490,7 @@ oracleProperty({
     authority:
       "editor.test.tsx「つかめる図形の上にマウスを置くと、動かせることを案内とカーソルで示す。外れると消える」（囲いの中はつかめない、テキストの道具でも動かすカーソルになる、も含む）「囲いの角をつかむと…カーソルは角の向きに合わせる」; shapes.ts の hits の説明「囲いは枠の線だけをつかめる」; create-editor.ts の hoverOn の説明「つまみは、マウスの下の図形にだけ出す」; 画面で 5px ずれてもつかめるとするのは、委ねられた判断",
     limits:
-      "どこまで離れたらつかめなくなるか（5px より先と、囲いの線の近くの内側）は問わない。モデルの図形は重ならないので、重なったときにどれが手前かは問わない。図形を選んでいる間は「動かす」の案内を求めず、つまみも問わない。マウスを動かさずに図形のほうが変わったときは、法則 pointer が受け持つ。並びがすべて終わったあとにだけ、マウスを置いて回る。",
+      "どこまで離れたらつかめなくなるか（5px より先と、囲いの線の近くの内側）は問わない。モデルの図形は重ならないので、重なったときにどれが手前かは問わない。図形を選んでいる間は「動かす」の案内を求めず、つまみも問わない。マウスを動かさずに図形のほうが変わったときは、法則 pointer と resting が受け持つ。並びがすべて終わったあとにだけ、マウスを置いて回る。",
   },
   histories: generated(["draw", "add text", "reshape", "undo"], [
     { name: "a rectangle and an arrow", enters: ["draw"], prefix: [RECT, S("draw", 0, 0, 3, 7)] },
@@ -1418,25 +1520,23 @@ oracleProperty({
   ],
 });
 
-// マウスを動かさない操作の法則のモデル: キー（と次の画像）だけの操作の番号。
-// 帯のボタンを押す操作は入れない（本物のマウスは、ボタンの上へ動いている）。
-const restingModel = (plan: Plan): number[] =>
-  plan.steps.flatMap((commands, i) => (commands.length && commands.every((c) => c.t === "key" || c.t === "next" || c.t === "peek") ? [i + 1] : []));
+// マウスを置いたままの法則のモデル: マウスが、最後に画像の上で使った場所にあるままの操作の番号。
+// 帯のボタンを押す操作は入れない（本物のマウスは、ボタンの上へ動いている）。並びのあとの、送っているあいだと失敗したあとも見る。
+const restingModel = (plan: Plan): string[] => [...plan.steps.flatMap((commands, i) => (commands.some((c) => c.t === "click") ? [] : [`${i + 1}`])), "sending", "failed"];
 const grabHints = (hints: string) => GRAB_HINTS.filter((h) => hints.includes(h)).join("・");
-function checkResting(trace: ReadonlyArray<Observation>, resting: number[]): Verdict {
-  const read = (k: number) => valueAt(trace, `pointer ${k}`) as { shown: Pointing; fresh: Pointing } | undefined;
+function checkResting(trace: ReadonlyArray<Observation>, resting: string[]): Verdict {
+  const read = (k: string) => valueAt(trace, `pointer ${k}`) as { shown: Pointing; fresh: Pointing } | undefined;
   for (const k of resting) {
-    // 前の操作のあとに、つかめるものの上にマウスがあった（何も示していなかったときは問わない）。
-    const before = read(k - 1);
+    // まだ一度もマウスを画像の上で使っていなければ、読みがない。
     const now = read(k);
-    if (!before || !now || !GRAB_CURSORS.includes(before.fresh.cursor)) continue;
+    if (!now) continue;
     const [got, want] = [grabHints(now.shown.hints), grabHints(now.fresh.hints)];
     if (got !== want) return violation(`pointer ${k}`, `マウスを動かさずに図形が変わったあと、案内が「${got}」（マウスの下にあるのは「${want}」）`, "resting");
     if (now.shown.cursor !== now.fresh.cursor) return violation(`pointer ${k}`, `マウスを動かさずに図形が変わったあと、カーソルが ${now.shown.cursor}（${now.fresh.cursor} であるべき）`, "resting");
   }
   return pass;
 }
-const reshown = (k: number, change: Partial<Pointing>) => (trace: ReadonlyArray<Observation>) =>
+const reshown = (k: number | string, change: Partial<Pointing>) => (trace: ReadonlyArray<Observation>) =>
   trace.map((o) => {
     if (o.checkpoint !== `pointer ${k}`) return o;
     const v = o.value as { shown: Pointing; fresh: Pointing };
@@ -1448,30 +1548,40 @@ const ON_FIRST = [RECT, RECT, S("nudge")];
 oracleProperty({
   id: "resting",
   resolve,
-  driver: mouseDriver,
+  driver: restingDriver,
   timeout: 300_000,
   model: restingModel,
   owns: ["src/features/editor/create-editor.ts#createEditor", "src/features/editor/editor.tsx#Editor"],
   law: {
     statement:
-      "つかめるものの上にマウスを置いたまま、キーで取り消す・やり直すなどするか、次の画像が届いて、図形が変わったら、案内とカーソルは、いまマウスの下にあるものに合う。まだ下にある図形の案内とカーソルは残り、もうなければ消える。",
+      "マウスを動かさずに、描き終える・取り消す・やり直すなどで図形が変わったら、案内とカーソルは、いまマウスの下にあるものに合う。まだ下にある図形と、下に来た図形の案内が出て、もうなければ消える。コピーを送り始めたときと、失敗したときも同じ。返事を待つあいだは何もつかめないので、案内とカーソルは出ない。",
     authority:
-      "create-editor.ts の rehover の説明「マウスを動かさずに図形が変わったり元の場所へ戻ったりしたら、マウスの下にあるものを読み直す（もうないものを、案内やカーソルで示し続けない）」; editor.test.tsx「図形の上にマウスを置いたまま次の画像が届いたり、閉じたりしたら、案内とカーソルを戻す」; まだ下にある図形の案内が残ることまで求めるのは、委ねられた判断",
+      "Decision by togana (GitHub togana), 2026-12-25: マウスの下に図形が来たら、動かさなくても案内とカーソルを出す; editor.test.tsx「図形の上にマウスを置いたまま次の画像が届いたり、閉じたりしたら、案内とカーソルを戻す」; まだ下にある図形の案内が残ることまで求めるのは、委ねられた判断; Decision by togana (GitHub togana), 2026-12-25: コピーを送り始めたら案内とカーソルを消し、失敗してまたつかめるようになったら、動かさなくても戻す; editor.test.tsx「送っている最中は、図形をつかめず、動かせるという案内も出さない」",
     limits:
-      "はじめに何も示していなかったとき（マウスの下に、取り消しで図形が戻ってきたなど）は問わない。いまはマウスを動かすまで案内が出ず、create-editor.ts の説明もそう書いているが、それがよいかは決めていない。帯のボタンを押したときは問わない（本物のマウスは、ボタンの上へ動いている）。マウスを動かし直したときの読みを正しいものとする（その正しさは、法則 hover が受け持つ）。",
+      "帯のボタンを押したときは問わない（本物のマウスは、ボタンの上へ動いている）。マウスを動かし直したときの読みを正しいものとする（その正しさは、法則 hover が受け持つ）。",
   },
-  histories: generated(["undo", "redo", "next image"], [
+  histories: generated(["undo", "redo", "next image", "draw", "add text", "add blank text", "esc while retyping", "slipped onto a shape", "mouse over a shape while typing"], [
+    { name: "a drawn rectangle under the mouse", enters: ["draw"], prefix: [RECT] },
+    { name: "a redo under the mouse", enters: ["redo"], prefix: [RECT, S("undo"), S("redo")] },
+    { name: "a typed text under the mouse", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
+    { name: "a blank text beside a rectangle", enters: ["add blank text"], prefix: [RECT, S("textAdd", 0, BLANK)] },
+    { name: "a given up retype under the mouse", enters: ["esc while retyping"], prefix: [S("textAdd", 0, AB), S("escRetype", 0, 0, XY)] },
+    { name: "slipped onto a rectangle", enters: ["slipped onto a shape"], prefix: [RECT, S("beside", 0, 1)] },
+    { name: "the mouse over a corner while typing", enters: ["mouse over a shape while typing"], prefix: [RECT, S("typeOver", 0, 0, 0, AB)] },
     { name: "an undo beside the mouse", enters: ["undo"], prefix: [...ON_FIRST, S("undo")] },
     { name: "a redo beside the mouse", enters: ["undo", "redo"], prefix: [...ON_FIRST, S("undo"), S("redo")] },
     { name: "an undo under the mouse", enters: ["undo"], prefix: [RECT, S("undo")] },
     { name: "a next image under the mouse", enters: ["next image"], prefix: [RECT, S("next")] },
-  ]),
+  ], [{ name: "a copy with the mouse on a rectangle", history: { zoom: 1, steps: [RECT] } }]),
   reached: reachedOf,
   check: (_, trace, expected) => checkResting(trace, expected),
   calibrations: [
     { name: "ほかの図形を取り消したら、マウスの下の囲いの案内まで消えた", law: "resting", history: { constructed: "an undo beside the mouse" }, corrupt: reshown(4, { hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" }) },
+    { name: "描き終えた囲いの角がマウスの下にあるのに、案内が出ない", law: "resting", history: { constructed: "a drawn rectangle under the mouse" }, corrupt: reshown(1, { hints: "↵コピーして閉じる⌘Z取り消すesc閉じる" }) },
     { name: "ほかの図形をやり直したら、カーソルが十字に戻った", law: "resting", history: { constructed: "a redo beside the mouse" }, corrupt: reshown(5, { cursor: "crosshair" }) },
     { name: "マウスの下の囲いを取り消したのに、角のカーソルが残る", law: "resting", history: { constructed: "an undo under the mouse" }, corrupt: reshown(2, { cursor: "nwse-resize" }) },
+    { name: "コピーに失敗してまたつかめるのに、カーソルが十字のまま", law: "resting", history: { fixed: "a copy with the mouse on a rectangle" }, corrupt: reshown("failed", { cursor: "crosshair" }) },
+    { name: "送っているあいだはつかめないのに、角のカーソルが残る", law: "resting", history: { fixed: "a copy with the mouse on a rectangle" }, corrupt: reshown("sending", { cursor: "nwse-resize" }) },
   ],
 });
 
@@ -1557,9 +1667,9 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "どんな操作の並びの中でも、矢印や囲いを引いている途中・図形を動かしている途中・つまみで形を変えている途中に、描き直されたあとの画面の注釈は、その場所で離したときにできる注釈と同じ。",
+      "どんな操作の並びの中でも、矢印や囲いを引いている途中・図形を動かしている途中・つまみで形を変えている途中に、描き直されたあとの画面の注釈は、その場所で離したときにできる注釈と同じ。1 フレームのあいだに何度マウスが動いても、描き直すのは 1 回だけ。",
     authority:
-      "docs/usage.md の操作表（根元から先へドラッグ、角から角へドラッグ、ドラッグで動かす、丸をドラッグして形を直す）: ドラッグの途中の見た目が、離したときの結果を先に見せていること; どこで同じとみなすかは委ねられた判断",
+      "docs/usage.md の操作表（根元から先へドラッグ、角から角へドラッグ、ドラッグで動かす、丸をドラッグして形を直す）: ドラッグの途中の見た目が、離したときの結果を先に見せていること; どこで同じとみなすかは委ねられた判断; Decision by togana (GitHub togana), 2026-12-25: 描き直しが 1 フレームに 1 回だけであることも約束にする",
     limits:
       "描き直しは次のフレームまで待つ（その前の見た目は問わない）。つまみの丸、選んだ印、マウスの下の印は見ない。途中で元の場所へ戻す並びは、戻した場所で離すので、離す前の最後の動きの場所が同じものとして見る。",
   },
@@ -1575,6 +1685,8 @@ oracleProperty({
     for (const k of expected) {
       const verdict = differs(`drag ${k}`, "dragging", valueAt(trace, `drag ${k}`), seen[k]?.view, "ドラッグの途中の見た目が、そこで離したときの見た目と違う");
       if (verdict) return verdict;
+      const redraws = valueAt(trace, `redraws ${k}`) as number;
+      if (!(redraws <= 1)) return violation(`redraws ${k}`, `1 フレームのあいだに ${redraws} 回描き直した`, "dragging");
     }
     return pass;
   },
@@ -1584,6 +1696,12 @@ oracleProperty({
       law: "dragging",
       history: { constructed: "moving" },
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "drag 2" ? { ...o, value: viewOf(trace, 1) } : o)),
+    },
+    {
+      name: "マウスが動くたびに描き直す",
+      law: "dragging",
+      history: { constructed: "drawing" },
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "redraws 1" ? { ...o, value: 2 } : o)),
     },
     {
       name: "引いている途中の囲いが、描かれない",

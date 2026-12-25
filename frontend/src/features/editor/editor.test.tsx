@@ -21,6 +21,10 @@ const DRAWN = "↵コピーして閉じる⌘Z取り消すesc閉じる";
 const TYPING = "↵確定⇧↵改行⌘+ ⌘−大きさesc入力をやめる";
 // つかめる図形の上にマウスがあるとき。
 const OVER = "↵コピーして閉じる⌘Z取り消すドラッグ動かすesc閉じる";
+// マウスが、描き終えた矢印の先・囲いの角・打ち終えたテキストの上に、そのままあるとき。
+const ON_TIP = "↵コピーして閉じる⌘Z取り消すドラッグ端を動かすesc閉じる";
+const ON_CORNER = "↵コピーして閉じる⌘Z取り消すドラッグ大きさを変えるesc閉じる";
+const ON_TEXT = "↵コピーして閉じる⌘Z取り消すドラッグ動かすダブルクリック打ち直すesc閉じる";
 // 図形を選んでいるとき（マウスは図形の外）と、選んだ図形の上にマウスがあるとき。
 // 幅に収めるため、選んでいるときは「ドラッグ 動かす」を出さない（カーソルで分かる）。
 const SELECTED = "↵コピーして閉じる1〜6色を変える⌫消すesc選ぶのをやめる";
@@ -320,7 +324,7 @@ describe("矢印と囲い", () => {
     expect(drawn()).toEqual([expect.objectContaining({ kind: "path", tail: [100, 100], tip: [300, 250], color: RED })]);
     expect(capture).toHaveBeenCalledWith(7);
     expect([screen.canUndo(), screen.canRedo()]).toEqual([true, false]);
-    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+    await screen.settle(() => expect(screen.hints()).toBe(ON_TIP));
   });
 
   test("囲い: 押した所と離した所を角にした四角を描く。左上へ引いても同じ", async () => {
@@ -472,7 +476,7 @@ describe("矢印と囲い", () => {
     await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
   });
 
-  test("引いている途中で取り消すと、引くのもやめて、ひとつ前に戻る", async () => {
+  test("引いている途中の ⌘Z では、何も取り消さない。そのまま引き続けられる", async () => {
     screen = await openEditor(backend);
     await tool("R");
     screen.drag([10, 10], [60, 60]);
@@ -481,13 +485,30 @@ describe("矢印と囲い", () => {
     await screen.settle(() => expect(drawn()).toHaveLength(2));
 
     letter("Z", { metaKey: true });
-    expect(drawn()).toEqual([]);
+    expect(drawn()).toHaveLength(2);
     screen.moveTo(350, 350);
     screen.release(350, 350);
     await screen.idle();
 
-    expect(drawn()).toEqual([]);
-    expect([screen.canUndo(), screen.canRedo()]).toEqual([false, true]);
+    expect(drawn()).toEqual([expect.objectContaining({ x: 10, y: 10 }), expect.objectContaining({ x: 100, y: 100, w: 250, h: 250 })]);
+    expect([screen.canUndo(), screen.canRedo()]).toEqual([true, false]);
+  });
+
+  test.each(["↵", "⌘C", "メニューのコピー"])("引いている途中の %s では、コピーも閉じることもしない。離してからは、見えているとおりにコピーする", async (how) => {
+    const copies: Record<string, () => unknown> = { "↵": () => screen.key("Enter"), "⌘C": () => letter("C", { metaKey: true }), "メニューのコピー": menuCopy };
+    screen = await openEditor(backend);
+    await tool("R");
+    screen.press(100, 100);
+    screen.moveTo(300, 300);
+
+    copies[how]();
+    await screen.idle();
+    expect(backend.posts).toEqual([]);
+
+    screen.release(300, 300);
+    copies[how]();
+    await screen.settle(() => expect(calls("EditorClose")).toEqual([[1]]));
+    expect(screen.output()!.drawn.slice(1)).toEqual([{ kind: "rect", x: 100, y: 100, w: 200, h: 200, color: RED, width: 5 }]);
   });
 
   test("ポインタの操作が打ち切られたら、引いていた形を捨てる", async () => {
@@ -551,7 +572,7 @@ describe("テキスト", () => {
     // canvas の代わりは、文字の上端をベースラインから大きさの 0.9 倍としている。行の中央が 150 なら、ベースラインは 150 + 24 × 0.4。
     expect(drawn()).toEqual([{ kind: "text", text: "ここを見る", x: 200, y: 159.6, color: RED, outline: WHITE, size: 24 }]);
     expect(screen.canUndo()).toBe(true);
-    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+    await screen.settle(() => expect(screen.hints()).toBe(ON_TEXT));
     expect(hidden("#text-input")).toBe(true);
   });
 
@@ -575,7 +596,7 @@ describe("テキスト", () => {
     screen.press(200, 150);
     screen.write("メモ");
     screen.key("Enter");
-    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+    await screen.settle(() => expect(screen.hints()).toBe(ON_TEXT));
 
     const event = screen.key("Enter", { shiftKey: true });
     await screen.idle();
@@ -723,7 +744,7 @@ describe("テキスト", () => {
       expect.objectContaining({ kind: "text", text: "メモ" }),
       { kind: "rect", x: 300, y: 300, w: 100, h: 80, color: RED, width: 5 },
     ]);
-    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+    await screen.settle(() => expect(screen.hints()).toBe(ON_CORNER));
   });
 
   test("文字の大きさは、太さの小・中・大で 16・24・36px。縮めて出している画像でも、画面ではその大きさに見える", async () => {
@@ -1010,20 +1031,25 @@ describe("動かす", () => {
     expect(drawn()).toEqual([RECT]);
   });
 
-  test("動かしている途中で取り消すと、動かすのをやめて、ひとつ前に戻る", async () => {
+  test("動かしている途中の ⌘Z と ⌫ では、何も起きない。そのまま動かせる", async () => {
     await boxed();
     screen.drag([400, 400], [500, 500]);
+    const second = { ...RECT, x: 400, y: 400, w: 100, h: 100 };
+    // 別の図形を選んでおく。
+    screen.press(400, 450);
+    screen.release(400, 450);
     screen.press(100, 150);
     screen.moveTo(160, 150);
     await screen.settle(() => expect(drawn()[0]).toEqual({ ...RECT, x: 160 }));
 
     letter("Z", { metaKey: true });
-    expect(drawn()).toEqual([RECT]);
+    screen.key("Backspace");
+    expect(drawn()).toEqual([{ ...RECT, x: 160 }, second]);
     screen.moveTo(200, 150);
     screen.release(200, 150);
     await screen.idle();
 
-    expect(drawn()).toEqual([RECT]);
+    expect(drawn()).toEqual([{ ...RECT, x: 200 }, second]);
   });
 
   test("画像の外まで引いても、つかんだ場所は端から画面の 16px 内側にとどまる", async () => {
@@ -1059,8 +1085,9 @@ describe("動かす", () => {
 
   test("つかめる図形の上にマウスを置くと、動かせることを案内とカーソルで示す。外れると消える", async () => {
     await boxed();
-    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
-    expect(cursor()).toEqual(["crosshair"]);
+    // 描き終えると、マウスを動かさなくても、いまマウスの下にある角の案内が出る。
+    await screen.settle(() => expect(screen.hints()).toBe(ON_CORNER));
+    expect(cursor()).toEqual(["nwse-resize"]);
 
     screen.moveTo(100, 150);
     await screen.settle(() => expect(screen.hints()).toBe(OVER));
@@ -1402,7 +1429,7 @@ describe("テキストを打ち直す", () => {
     screen.key("Escape");
 
     expect(drawn()).toEqual([LABEL]);
-    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
+    await screen.settle(() => expect(screen.hints()).toBe(ON_TEXT));
     expect(calls("EditorClose")).toEqual([]);
   });
 
@@ -1569,7 +1596,7 @@ describe("選んで色や太さを替える", () => {
     expect(screen.key("Backspace").defaultPrevented).toBe(true);
     expect(drawn()).toEqual([second]);
     // 消したら、選んでいるものはなくなる。⌫ はふたたび取り消しになる。
-    await screen.settle(() => expect(screen.hints()).toBe(OVER));
+    await screen.settle(() => expect(screen.hints()).toBe(DRAWN));
     screen.key("Backspace");
     expect(drawn()).toEqual([RECT, second]);
 
@@ -1619,7 +1646,7 @@ describe("選んで色や太さを替える", () => {
     digit(4);
 
     expect(drawn()).toEqual([RECT]);
-    expect(screen.hints()).toBe(DRAWN);
+    expect(screen.hints()).toBe(ON_CORNER);
   });
 
   test("取り消すと、選ぶのをやめる", async () => {
@@ -1967,7 +1994,7 @@ describe("コピー", () => {
     await vi.advanceTimersByTimeAsync(3800);
     expect(screen.hints()).toBe("コピーできません。");
     await vi.advanceTimersByTimeAsync(300);
-    expect(screen.hints()).toBe(DRAWN);
+    expect(screen.hints()).toBe(ON_TEXT);
 
     backend.respond = ok;
     screen.key("Enter");

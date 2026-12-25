@@ -105,18 +105,19 @@ export function moved(shape: Shape, dx: number, dy: number): Shape {
 // テキストには無い（大きさは、打ち直すときに替える）。
 export type Handle = { kind: "end"; end: 1 | 2 } | { kind: "corner"; cx: 0 | 1; cy: 0 | 1 };
 
+// どの図形でも同じものを使うので、=== で比べられる。
+const TAIL: Handle = { kind: "end", end: 1 };
+const TIP: Handle = { kind: "end", end: 2 };
+const CORNERS = ([0, 1] as const).flatMap((cy) => ([0, 1] as const).map((cx) => ({ kind: "corner", cx, cy }) as const));
+
 export function handlesOf(shape: Shape): { x: number; y: number; handle: Handle }[] {
   if (shape.kind === "arrow") {
     return [
-      { x: shape.x1, y: shape.y1, handle: { kind: "end", end: 1 } },
-      { x: shape.x2, y: shape.y2, handle: { kind: "end", end: 2 } },
+      { x: shape.x1, y: shape.y1, handle: TAIL },
+      { x: shape.x2, y: shape.y2, handle: TIP },
     ];
   }
-  if (shape.kind === "rect") {
-    return ([0, 1] as const).flatMap((cy) =>
-      ([0, 1] as const).map((cx) => ({ x: shape.x + cx * shape.w, y: shape.y + cy * shape.h, handle: { kind: "corner", cx, cy } as Handle })),
-    );
-  }
+  if (shape.kind === "rect") return CORNERS.map((handle) => ({ x: shape.x + handle.cx * shape.w, y: shape.y + handle.cy * shape.h, handle }));
   return [];
 }
 

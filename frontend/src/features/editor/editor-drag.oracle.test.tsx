@@ -7,9 +7,12 @@
 押す → 引く → 最後に知らされた所とは別の所で離す   // → 離した所までが図形になる
 押す → 画像の外まで引く → 外で離す               // → 外でも引き続けられる。動かした図形は見失わず、つまみは画像の端で止まる
 つまみを 2px だけ引いて離す                      // → 何も変わらず、やり直しも残る
+引いている途中に ⌫・⌘Z・↵ など                  // → 何も起きない。引き続けられる（esc だけは、引くのをやめる）
 ```
 
 - 離した所まで（drag ends at release）
+
+引いている途中のキーは、先に別の図形を選んでおいて押す（途中のキーが、つかんでいない図形に効かないことを見る）。
 
 モデルは、図形を2つの点（矢印の根元と先、囲いの向かい合う角）で持つ。新しく引くと2点目が、形を変えても2点目が、動かすと両方が動く。
 ドライバーはブラウザのまねをする: 画像の外の動きと離したことは、canvas がポインタを確保（setPointerCapture）しているときだけ canvas に届く。
@@ -28,6 +31,21 @@ type Point = readonly [number, number];
 type Kind = "rect" | "arrow";
 // 置いてある図形（画像のピクセル）。
 const BOARD = { rect: { a: [100, 100], b: [300, 200] }, arrow: { a: [450, 100], b: [600, 200] } } as const;
+// 置いてあるテキストの、押す場所（1行目の縦の中央）。
+const LABEL = [640, 60] as const;
+// 先に選んでおく図形を、クリックする場所。
+const PICKS = { rect: [100, 150], arrow: [525, 150], text: [642, 60] } as const;
+type Pick = keyof typeof PICKS;
+// 引いている途中に押すキー（esc のほかの、効くキーのすべて）と、メニューのコピー。
+const KEYS: [string, string, KeyboardEventInit?][] = [
+  ["Backspace", "Backspace"], ["Delete", "Delete"], ["Enter", "Enter"],
+  ["c", "KeyC", { metaKey: true }], ["z", "KeyZ", { metaKey: true }], ["z", "KeyZ", { metaKey: true, shiftKey: true }],
+  ["=", "Equal", { metaKey: true }], ["-", "Minus", { metaKey: true }],
+  ["a", "KeyA"], ["r", "KeyR"], ["t", "KeyT"],
+  ...[1, 2, 3, 4, 5, 6].map((n): [string, string] => [String(n), "Digit" + n]),
+  ["menu copy", ""],
+];
+const keyOf = (name: string, shift = false) => KEYS.findIndex(([k, , init]) => k === name && !!init?.shiftKey === shift);
 // つかむ場所。draw は図形のない所、move は線の上、shape は2点目のつまみ。
 const GRABS = {
   "draw rect": [350, 350],
@@ -44,7 +62,8 @@ const NEAR: Point[] = [[0, 0], [2, 0], [3, 0], [0, -3], [4, 0], [-2, 2], [3, 3],
 const FOLD: Point[] = [[0, 0], [3, 0], [4, 0], [0, 4], [3, 3], [2, 2]];
 const AT: Point[] = [[420, 440], [200, 330], [700, 500], [40, 40], [-300, -200], [1100, 900], [400, -60], [860, 300], [5, 595]];
 // off は、つまみの中心からずらしてつかむこと。jumped は、マウスを動かさずに押すこと（動いた知らせが届いていない）。
-type History = { zoom: number; grab: Grab; off: boolean; jumped: boolean; path: To[]; release: To | null };
+// picked は、先に選んでおく図形。keys は、引いている途中（path の最後まで動かしたあと、離す前）に押すキー（KEYS の番号）。
+type History = { zoom: number; picked: Pick | null; grab: Grab; off: boolean; jumped: boolean; path: To[]; keys: number[]; release: To | null };
 const toArb: fc.Arbitrary<To> = fc.oneof(
   fc.record({ t: fc.constant("near" as const), i: fc.nat(NEAR.length - 1) }),
   fc.record({ t: fc.constant("fold" as const), i: fc.nat(FOLD.length - 1) }),
@@ -52,10 +71,12 @@ const toArb: fc.Arbitrary<To> = fc.oneof(
 );
 const historyArb: fc.Arbitrary<History> = fc.record({
   zoom: fc.constantFrom(1, 0.5),
+  picked: fc.constantFrom(null, ...(Object.keys(PICKS) as Pick[])),
   grab: fc.constantFrom(...(Object.keys(GRABS) as Grab[])),
   off: fc.boolean(),
   jumped: fc.boolean(),
   path: fc.array(toArb, { maxLength: 4 }),
+  keys: fc.array(fc.nat(KEYS.length - 1), { maxLength: 3 }),
   release: fc.option(toArb),
 });
 
@@ -80,21 +101,31 @@ const outside = ([x, y]: Point) => x < 0 || y < 0 || x > SHOT.width || y > SHOT.
 // ── モデル ───────────────────────────────────────────────
 
 const STROKE = 5;
+const RED = "#ff3b30";
+const FONT = 24;
 const EDGE = 16;
 const STATES = [
   "drawn", "too small to draw", "moved", "barely moved", "reshaped", "folded away", "moved and came back", "released elsewhere", "released outside", "went outside", "never reported", "pressed without moving there",
+  "keys while drawing", "keys while moving", "keys while reshaping", "keys with another shape picked",
 ] as const;
 type Shape = { kind: Kind; a: Point; b: Point };
-type Item = { kind: "rect"; x: number; y: number; w: number; h: number; width: number } | { kind: "arrow"; tail?: number[]; tip?: number[] };
+type Item =
+  | { kind: "rect"; x: number; y: number; w: number; h: number; width: number; color: string }
+  | { kind: "arrow"; tail?: number[]; tip?: number[]; color: string }
+  | { kind: "text"; text: string; size: number; color: string };
 
 const near3 = (n: number) => Math.round(n * 1000) / 1000 + 0;
 const look = ({ kind, a, b }: Shape, zoom: number): Item => {
-  if (kind === "rect") return { kind, x: near3(Math.min(a[0], b[0])), y: near3(Math.min(a[1], b[1])), w: near3(Math.abs(a[0] - b[0])), h: near3(Math.abs(a[1] - b[1])), width: STROKE / zoom };
+  if (kind === "rect") return { kind, x: near3(Math.min(a[0], b[0])), y: near3(Math.min(a[1], b[1])), w: near3(Math.abs(a[0] - b[0])), h: near3(Math.abs(a[1] - b[1])), width: STROKE / zoom, color: RED };
   // 短い矢印は、矢じりだけになって根元と先を読めないので、あることだけを見る。
-  return Math.hypot(a[0] - b[0], a[1] - b[1]) < 60 ? { kind } : { kind, tail: a.map(Math.round), tip: b.map(Math.round) };
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) < 60 ? { kind, color: RED } : { kind, tail: a.map(Math.round), tip: b.map(Math.round), color: RED };
 };
 // 画面に見えるもの。長さ 0 の矢印は、引いている途中でも何も見えない。
-const looks = (shapes: Shape[], zoom: number) => shapes.filter((s) => s.kind === "rect" || Math.hypot(s.a[0] - s.b[0], s.a[1] - s.b[1]) > 0).map((s) => look(s, zoom));
+// テキストは、囲いと矢印のあとに置いてあって、いつもそのまま。
+const looks = (shapes: Shape[], zoom: number) => {
+  const items = shapes.filter((s) => s.kind === "rect" || Math.hypot(s.a[0] - s.b[0], s.a[1] - s.b[1]) > 0).map((s) => look(s, zoom));
+  return [...items.slice(0, 2), { kind: "text", text: "ab", size: FONT / zoom, color: RED } as Item, ...items.slice(2)];
+};
 const longest = ({ kind, a, b }: Shape) => (kind === "rect" ? Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) : Math.hypot(a[0] - b[0], a[1] - b[1]));
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
 
@@ -137,9 +168,15 @@ function simulate(h: History) {
     ...(outside(releaseOf(h)) ? ["released outside"] : []),
     ...(points.some(outside) ? ["went outside"] : []),
     ...(h.jumped ? ["pressed without moving there"] : []),
+    ...(h.keys.length ? [{ draw: "keys while drawing", move: "keys while moving", shape: "keys while reshaping" }[verb]] : []),
+    ...(h.keys.length && verb !== "draw" && h.picked && h.picked !== kind ? ["keys with another shape picked"] : []),
   ];
+  // 途中のキーでは、見えているものも、帯も変わらず、送りも閉じもしない。キーのふつうの働きは止める（⌘+ で WebView が拡大しない、など）。
+  const inert = { drawn: held.at(-1) ?? looks(board, h.zoom), picks: { tool: kind === "rect" ? "囲い" : "矢印", color: "赤", size: "中" }, sent: 0, closed: 0 };
   // redo は、押す前にやり直せるものを置いてあるので、変わらなければ残る。
-  return { pressed: { grabbable: verb !== "draw" }, held, end: { drawn: after, redo: !changed, selected: verb !== "draw" }, states };
+  // 図形を選んでいるあいだは、つまみの上でだけ案内を出す。
+  const grabbable = verb === "shape" || (verb === "move" && !h.picked);
+  return { pressed: { grabbable }, held, inert, end: { drawn: after, redo: !changed, selected: verb !== "draw" }, states };
 }
 
 // ── ドライバー ─────────────────────────────────────────────
@@ -151,6 +188,7 @@ async function driver(h: History, observe: Observe) {
   vi.useFakeTimers();
   const shot = { ...SHOT, id: `shot-${++token}`, url: `/plugin/screenshot/image/shot-${token}`, token };
   const screen = await openEditor(backend, shot);
+  const postsFrom = backend.posts.length;
   try {
     screen.display.zoom = h.zoom;
     const px = ([x, y]: Point): [number, number] => [x * h.zoom, y * h.zoom];
@@ -164,22 +202,41 @@ async function driver(h: History, observe: Observe) {
     };
     const drawn = (): Item[] =>
       screen.drawn().map((d): Item => {
-        if (d.kind === "rect") return { kind: "rect", x: near3(d.x), y: near3(d.y), w: near3(d.w), h: near3(d.h), width: d.width };
+        if (d.kind === "rect") return { kind: "rect", x: near3(d.x), y: near3(d.y), w: near3(d.w), h: near3(d.h), width: d.width, color: d.color };
+        if (d.kind === "text") return { kind: "text", text: d.text, size: d.size, color: d.color };
         if (d.kind !== "path") throw new Error(`思いがけないものが描かれている: ${d.kind}`);
         const long = Math.hypot(d.tail[0] - d.tip[0], d.tail[1] - d.tip[1]) >= 60;
-        return long ? { kind: "arrow", tail: d.tail.map(Math.round), tip: d.tip.map(Math.round) } : { kind: "arrow" };
+        return long ? { kind: "arrow", tail: d.tail.map(Math.round), tip: d.tip.map(Math.round), color: d.color } : { kind: "arrow", color: d.color };
       });
     for (const kind of ["rect", "arrow"] as const) {
       tool(kind);
       screen.drag(px(BOARD[kind].a), px(BOARD[kind].b));
       flush();
     }
+    tool("text");
+    screen.press(...px(LABEL));
+    screen.release(...px(LABEL));
+    flush();
+    screen.write("ab");
+    screen.key("Enter", { code: "Enter" });
+    flush();
+    tool("rect");
     // やり直せるものを 1 つ置いておく。
     screen.drag(px([650, 400]), px([750, 450]));
     screen.key("z", { code: "KeyZ", metaKey: true });
     flush();
     screen.moveTo(...px([380, 560]));
     flush();
+
+    if (h.picked) {
+      const at = px(PICKS[h.picked]);
+      screen.moveTo(...at);
+      screen.press(...at);
+      screen.release(...at);
+      flush();
+      screen.moveTo(...px([380, 560]));
+      flush();
+    }
 
     let captured = false;
     screen.canvas.setPointerCapture = (id) => void (captured = id === 7);
@@ -195,6 +252,20 @@ async function driver(h: History, observe: Observe) {
       if (reaches(p)) screen.moveTo(...px(p));
       await frame();
       observe(`held ${i + 1}`, drawn());
+    }
+    for (const [i, k] of h.keys.entries()) {
+      const [key, code, init] = KEYS[k];
+      const event = code ? screen.key(key, { code, ...init }) : new Event("copy", { bubbles: true, cancelable: true });
+      if (!code) document.dispatchEvent(event);
+      flush();
+      await frame();
+      observe(`key ${i + 1}`, {
+        prevented: event.defaultPrevented,
+        drawn: drawn(),
+        picks: screen.picked(),
+        sent: backend.posts.length - postsFrom,
+        closed: backend.argsOf("EditorClose").filter(([t]) => t === shot.token).length,
+      });
     }
     const end = releaseOf(h);
     if (reaches(end)) screen.release(...px(end));
@@ -225,10 +296,15 @@ const LIST = [
   constructed("a handle, barely moved", ["barely moved", "pressed without moving there"], { grab: "shape rect", jumped: true, path: [near(1)], release: null }),
   constructed("a handle, folded away", ["folded away"], { grab: "shape rect", off: false, path: [at(0)], release: fold(1) }),
   constructed("too small", ["too small to draw"], { grab: "draw rect", path: [near(1)], release: null }),
+  constructed("keys while moving another shape", ["keys while moving", "keys with another shape picked"], { picked: "text", grab: "move rect", path: [at(0)], keys: [keyOf("Backspace"), keyOf("="), keyOf("4")], release: null }),
+  constructed("undo and redo while drawing", ["keys while drawing"], { picked: "rect", grab: "draw rect", path: [at(0)], keys: [keyOf("z"), keyOf("z", true), keyOf("t")], release: null }),
+  constructed("copies while moving", ["keys while moving"], { picked: null, grab: "move arrow", path: [at(0)], keys: [keyOf("Enter")], release: null }),
+  constructed("command C while reshaping", ["keys while reshaping"], { picked: null, grab: "shape rect", path: [at(0)], keys: [keyOf("c")], release: null }),
+  constructed("menu copy while drawing", ["keys while drawing"], { picked: null, grab: "draw arrow", path: [at(0)], keys: [keyOf("menu copy")], release: null }),
   constructed("moved and came back", ["moved and came back"], { grab: "move arrow", path: [at(0)], release: near(0) }),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
-const smallest = (name: string, grab: Grab, zoom: number, release: To): { name: string; history: History } => ({ name, history: { zoom, grab, off: false, jumped: false, path: [], release } });
+const smallest = (name: string, grab: Grab, zoom: number, release: To): { name: string; history: History } => ({ name, history: { zoom, picked: null, grab, off: false, jumped: false, path: [], keys: [], release } });
 
 oracleProperty({
   id: "drag ends at release",
@@ -240,10 +316,10 @@ oracleProperty({
   owns: ["src/features/editor/create-editor.ts#createEditor"],
   law: {
     statement:
-      "どんなに引いても、図形は、押した所から離した所までで決まる。途中の道すじや、最後に知らされた場所には左右されない。新しく引けば、押した所から離した所までの図形になる。動かせば、引いたぶんだけ動き、つかんだ所は画像の端から画面の 16px 内側にとどまる。つまみなら、その点だけが引いたぶん動き、画像の外へは出ない。画像の外へ出ても引き続けられ、外で離してもそこで終わる。ただし、画面で 4px に満たない新しい図形は置かず、一度も 3px 以上引かなかったか、4px に満たない大きさに縮めたか、元の所へ戻したときは、何も変わらず、やり直しも残る。引いているあいだも、そこで離したときの形が見える（縮めている途中と、新しい図形は、小さくても見える。長さ 0 の矢印だけは見えない）。押したあとは、つかんだ図形が選ばれる。",
+      "どんなに引いても、図形は、押した所から離した所までで決まる。途中の道すじや、最後に知らされた場所には左右されない。新しく引けば、押した所から離した所までの図形になる。動かせば、引いたぶんだけ動き、つかんだ所は画像の端から画面の 16px 内側にとどまる。つまみなら、その点だけが引いたぶん動き、画像の外へは出ない。画像の外へ出ても引き続けられ、外で離してもそこで終わる。ただし、画面で 4px に満たない新しい図形は置かず、一度も 3px 以上引かなかったか、4px に満たない大きさに縮めたか、元の所へ戻したときは、何も変わらず、やり直しも残る。引いているあいだも、そこで離したときの形が見える（縮めている途中と、新しい図形は、小さくても見える。長さ 0 の矢印だけは見えない）。引いているあいだは、esc のほかのキーもメニューのコピーも、何もしない。押したあとは、つかんだ図形が選ばれる。",
     authority:
-      "editor.test.tsx「離した場所が最後に動かした場所と違っても、離した場所までを図形にする」「動かすときも、離した場所までを動かした先にする」「形を変えるときも、離した場所までを変えた形にする」「画像の外まで引いても、つかんだ場所は端から画面の 16px 内側にとどまる」「つまみは画像の外へは出ない」「画面で 4px に満たない動きは、注釈にしない」「押しただけと、画面で 3px に満たない動きでは動かさず、取り消しの履歴も変えない」「いったん動きはじめたら、元の場所の近くへ戻しても付いてくる」「押しただけ・3px に満たない動き・押してすぐ離したほどの大きさになる変え方では、形を変えず、取り消しの履歴も変えない」「図形をつかむと、その場で案内とカーソルが動かす用になる」「矢印: …」（ポインタの確保）",
-    limits: "つかむ所は、画像の端から 16px より内側だけ。画像の外の動きが届くかどうかは、ポインタの確保（setPointerCapture）で決まるとする。画像の画素 60 に満たない矢印は、あることだけを見る。線の色は見ない。",
+      "editor.test.tsx「離した場所が最後に動かした場所と違っても、離した場所までを図形にする」「動かすときも、離した場所までを動かした先にする」「形を変えるときも、離した場所までを変えた形にする」「画像の外まで引いても、つかんだ場所は端から画面の 16px 内側にとどまる」「つまみは画像の外へは出ない」「画面で 4px に満たない動きは、注釈にしない」「押しただけと、画面で 3px に満たない動きでは動かさず、取り消しの履歴も変えない」「いったん動きはじめたら、元の場所の近くへ戻しても付いてくる」「押しただけ・3px に満たない動き・押してすぐ離したほどの大きさになる変え方では、形を変えず、取り消しの履歴も変えない」「図形をつかむと、その場で案内とカーソルが動かす用になる」「矢印: …」（ポインタの確保）; Decision by togana (GitHub togana), 2026-12-25: 引いている・動かしている・形を変えている途中は、esc のほかのキーもメニューのコピーも、何もしない",
+    limits: "つかむ所は、画像の端から 16px より内側だけ。画像の外の動きが届くかどうかは、ポインタの確保（setPointerCapture）で決まるとする。画像の画素 60 に満たない矢印は、あることと色だけを見る。帯のボタンは、引いているあいだは押せないものとする（ポインタは canvas が確保している）。途中のキーは、最後に動かしたあとにだけ押す。",
   },
   histories: {
     arbitrary: historyArb, states, measured: STATES.filter((s) => !states.includes(s)), runs: 40, fixedSeeds: [1], bases: 1, constructed: LIST,
@@ -262,6 +338,10 @@ oracleProperty({
       const verdict = differs(`held ${i + 1}`, law, valueAt(trace, `held ${i + 1}`), want, "引いている途中の形が、そこで離したときの形と違う");
       if (verdict) return verdict;
     }
+    for (const i of h.keys.keys()) {
+      const verdict = differs(`key ${i + 1}`, law, valueAt(trace, `key ${i + 1}`), { prevented: true, ...expected.inert }, `引いている途中の ${KEYS[h.keys[i]][0]} で、何かが起きた`);
+      if (verdict) return verdict;
+    }
     return (
       differs("released", law, valueAt(trace, "released"), expected.end, "離したあとの形が、押した所と離した所で決まっていない") ??
       differs("settled", law, valueAt(trace, "settled"), expected.end, "離したあとに、形が変わった") ??
@@ -269,9 +349,13 @@ oracleProperty({
     );
   },
   calibrations: [
-    { name: "最後に知らされた所までの図形になる", law: "drag ends at release", history: { constructed: "a new shape, released elsewhere" }, corrupt: corrupt("released", (v) => ({ ...v, drawn: [...v.drawn.slice(0, 2), { ...v.drawn[2], w: 70, h: 90 }] })) },
-    { name: "画像の外で離すと、図形が置かれない", law: "drag ends at release", history: { constructed: "a new shape, never reported, released outside" }, corrupt: corrupt("released", (v) => ({ ...v, drawn: v.drawn.slice(0, 2) })) },
+    { name: "動かしている途中の ⌫ で、選んでいた別の図形が消える", law: "drag ends at release", history: { constructed: "keys while moving another shape" }, corrupt: corrupt("key 1", (v) => ({ ...v, drawn: v.drawn.filter((d: Item) => d.kind !== "text") })) },
+    { name: "途中の ↵ で、コピーして閉じる", law: "drag ends at release", history: { constructed: "copies while moving" }, corrupt: corrupt("key 1", (v) => ({ ...v, sent: 1, closed: 1 })) },
+    { name: "途中の ⌘+ で、WebView が拡大する", law: "drag ends at release", history: { constructed: "keys while moving another shape" }, corrupt: corrupt("key 2", (v) => ({ ...v, prevented: false })) },
+    { name: "途中の道具のキーで、帯の道具が替わる", law: "drag ends at release", history: { constructed: "undo and redo while drawing" }, corrupt: corrupt("key 3", (v) => ({ ...v, picks: { ...v.picks, tool: "テキスト" } })) },
+    { name: "最後に知らされた所までの図形になる", law: "drag ends at release", history: { constructed: "a new shape, released elsewhere" }, corrupt: corrupt("released", (v) => ({ ...v, drawn: [...v.drawn.slice(0, 3), { ...v.drawn[3], w: 70, h: 90 }] })) },
+    { name: "画像の外で離すと、図形が置かれない", law: "drag ends at release", history: { constructed: "a new shape, never reported, released outside" }, corrupt: corrupt("released", (v) => ({ ...v, drawn: v.drawn.slice(0, 3) })) },
     { name: "2px の動きで、やり直せなくなる", law: "drag ends at release", history: { constructed: "a handle, barely moved" }, corrupt: corrupt("released", (v) => ({ ...v, redo: false })) },
-    { name: "画像の外まで動かすと、図形も外へ出る", law: "drag ends at release", history: { constructed: "moved out of the image" }, corrupt: corrupt("held 1", (v) => [{ ...v[0], x: -300 }, v[1]]) },
+    { name: "画像の外まで動かすと、図形も外へ出る", law: "drag ends at release", history: { constructed: "moved out of the image" }, corrupt: corrupt("held 1", (v) => [{ ...v[0], x: -300 }, ...v.slice(1)]) },
   ],
 });
