@@ -42,8 +42,8 @@ type Mouse = `click ${number} ${Part}` | `hover ${number}`;
 type Op = Key | "answer" | "fail" | "news" | "reopen" | "away" | Mouse;
 const CLICKS = [0, 1, 2, 3].flatMap((row) => PARTS.filter((part) => row > 1 || part === "row").map((part): Op => `click ${row} ${part}`));
 const HOVERS = [0, 1, 2, 3].map((row): Op => `hover ${row}`);
-// start は、はじめに選んでおく行。count と days は、はじめの値の番号。
-type History = { start: number; count: number; days: number; ops: Op[] };
+// start は、はじめに選んでおく行。count と days は、はじめの値の番号。empty は、行が 1 つもない設定。
+type History = { start: number; count: number; days: number; empty: boolean; ops: Op[] };
 const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 5, arbitrary: fc.constantFrom<Op>("left", "right", "up", "down") },
   { weight: 4, arbitrary: fc.constantFrom<Op>("enter", "backspace", "escape", "chord") },
@@ -59,6 +59,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
   count: fc.nat(2),
   days: fc.nat(2),
   ops: fc.array(opArb, { minLength: 1, maxLength: MAX_OPS }),
+  empty: fc.oneof({ weight: 29, arbitrary: fc.constant(false) }, { weight: 1, arbitrary: fc.constant(true) }),
 });
 
 // ── モデル ───────────────────────────────────────────────
@@ -112,7 +113,7 @@ const STATES = [
   "reopened before the answer", "refused after reopening", "answered while closed", "closed with a change behind a reread", "closed while recording",
   "news during a warning", "news while recording",
   "clicked away from a recording", "clicked the confirm button", "pointer left a warning", "first pointer move", "first pointer move after reopening",
-  "reset refused", "stepped back to the kept value", "changed after a refusal",
+  "reset refused", "stepped back to the kept value", "changed after a refusal", "no rows",
 ] as const;
 
 function simulate(h: History): Expected & { states: string[] } {
@@ -309,7 +310,7 @@ function simulate(h: History): Expected & { states: string[] } {
     // 記録していないときの ⌘V は、何にも使わない。
   };
   const look = (): Shown => {
-    if (asked?.old) return { row: -1, rows: [], note: "", hints: "esc閉じる" };
+    if (h.empty || asked?.old) return { row: -1, rows: [], note: "", hints: "esc閉じる" };
     const { choices, note, default: to } = ROWS[row];
     const hints = take
       ? "esc取り消し"
@@ -345,7 +346,8 @@ function simulate(h: History): Expected & { states: string[] } {
       if (warning) states.add("news during a warning");
       if (take) states.add("news while recording");
       if (!asked?.old) waiting.push({ t: "news" });
-    } else if (!asked?.old) {
+    } else if (h.empty) states.add("no rows");
+    else if (!asked?.old) {
       if (isMouse(op)) mouse(op);
       else press(op);
     }
@@ -395,6 +397,7 @@ async function operate(h: History, observe: Observe) {
   });
   // Go の代わり。設定を持ち、変更の返事は、返せと言われるまで待たせる。
   const state: SettingsView = { ...structuredClone(SETTINGS), summary: summaryOf(0), options: [choice(ROWS[2], COUNTS[h.count]), choice(ROWS[3], DAYS[h.days])] };
+  if (h.empty) state.shortcuts = state.options = [];
   const held: ((ok: boolean) => void)[] = [];
   const hold = <T,>(answer: () => T) =>
     new Promise<T>((resolve, reject) => held.push((ok) => (ok ? resolve(answer()) : reject(new Error(REFUSED)))));
@@ -471,10 +474,10 @@ async function operate(h: History, observe: Observe) {
 const valueAt = (trace: ReadonlyArray<Observation>, checkpoint: string) => trace.find((o) => o.checkpoint === checkpoint)?.value;
 const corrupt = (checkpoint: string, change: (value: any) => unknown) => (trace: ReadonlyArray<Observation>) =>
   trace.map((o) => (o.checkpoint === checkpoint ? { ...o, value: change(o.value) } : o));
-const constructed = (name: string, enters: string[], from: Pick<History, "start" | "count" | "days">, prefix: Op[]) => ({
+const constructed = (name: string, enters: string[], from: Omit<History, "ops" | "empty"> & { empty?: true }, prefix: Op[]) => ({
   name,
   enters,
-  build: (g: History): History => ({ ...from, ops: [...prefix, ...g.ops].slice(0, MAX_OPS) }),
+  build: (g: History): History => ({ empty: false, ...from, ops: [...prefix, ...g.ops].slice(0, MAX_OPS) }),
 });
 const LIST = [
   constructed("two steps, then the next row", ["stepped twice", "moved before the answer"], { start: 2, count: 0, days: 0 }, ["right", "right", "down", "answer", "answer"]),
@@ -496,6 +499,7 @@ const LIST = [
   constructed("reopened while recording", ["closed while recording"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "reopen", "answer"]),
   constructed("the pointer after reopening", ["first pointer move after reopening"], { start: 0, count: 1, days: 1 }, ["hover 1", "reopen", "hover 3"]),
   constructed("a change after a refusal", ["changed after a refusal"], { start: 2, count: 0, days: 1 }, ["right", "fail", "right", "answer"]),
+  constructed("no rows", ["no rows"], { start: 0, count: 0, days: 0, empty: true }, ["enter", "left", "backspace", "down", "news"]),
   constructed("news during a warning", ["news during a warning", "warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "escape"]),
   constructed("news, then a step back", ["news during a warning", "stepped back to the kept value"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "right"]),
   constructed("a warning put away without news", ["warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "escape", "news"]),
