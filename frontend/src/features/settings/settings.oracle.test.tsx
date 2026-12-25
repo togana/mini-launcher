@@ -34,16 +34,16 @@ import { backend } from "../../test/setup";
 const KEYS = ["up", "down", "left", "right", "enter", "backspace", "escape", "chord"] as const;
 type Key = (typeof KEYS)[number];
 // answer は、待たせている Go の返事を 1 つ返す。fail は、断られるか、保存できない。
-// news は、履歴が 1 件増えた知らせ。reopen は、閉じて、すぐに開き直す。
+// news は、履歴が 1 件増えた知らせ。reopen は、閉じて、すぐに開き直す。away は、閉じているあいだに返事が 1 つ来てから、開き直す。
 // click は、行の番号と、行のどこを押すか（less は ‹、more は ›、confirm は「消して変更」）。hover は、マウスをその行へ動かす。
 const PARTS = ["row", "less", "more", "confirm"] as const;
 type Part = (typeof PARTS)[number];
 type Mouse = `click ${number} ${Part}` | `hover ${number}`;
-type Op = Key | "answer" | "fail" | "news" | "reopen" | Mouse;
+type Op = Key | "answer" | "fail" | "news" | "reopen" | "away" | Mouse;
 const CLICKS = [0, 1, 2, 3].flatMap((row) => PARTS.filter((part) => row > 1 || part === "row").map((part): Op => `click ${row} ${part}`));
 const HOVERS = [0, 1, 2, 3].map((row): Op => `hover ${row}`);
-// start は、はじめに選んでおく行。count と days は、はじめの値の番号。
-type History = { start: number; count: number; days: number; ops: Op[] };
+// start は、はじめに選んでおく行。count と days は、はじめの値の番号。empty は、行が 1 つもない設定。
+type History = { start: number; count: number; days: number; empty: boolean; ops: Op[] };
 const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 5, arbitrary: fc.constantFrom<Op>("left", "right", "up", "down") },
   { weight: 4, arbitrary: fc.constantFrom<Op>("enter", "backspace", "escape", "chord") },
@@ -51,7 +51,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 1, arbitrary: fc.constant<Op>("fail") },
   { weight: 3, arbitrary: fc.constantFrom<Op>(...CLICKS) },
   { weight: 1, arbitrary: fc.constantFrom<Op>(...HOVERS) },
-  { weight: 1, arbitrary: fc.constantFrom<Op>("news", "reopen") },
+  { weight: 2, arbitrary: fc.constantFrom<Op>("news", "reopen", "away") },
 );
 const MAX_OPS = 12;
 const historyArb: fc.Arbitrary<History> = fc.record({
@@ -59,6 +59,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
   count: fc.nat(2),
   days: fc.nat(2),
   ops: fc.array(opArb, { minLength: 1, maxLength: MAX_OPS }),
+  empty: fc.oneof({ weight: 29, arbitrary: fc.constant(false) }, { weight: 1, arbitrary: fc.constant(true) }),
 });
 
 // ── モデル ───────────────────────────────────────────────
@@ -109,9 +110,10 @@ const summaryOf = (count: number) => `クリップボード履歴 ${count} 件`;
 const STATES = [
   "moved before the answer", "warning arrives after moving", "enter before the next warning", "confirmed", "next recording gets an old answer",
   "failed after moving", "reset before the answer", "stepped twice", "recorded", "recording refused", "warning put away", "failed past a warning",
-  "reopened before the answer", "refused after reopening", "news during a warning", "news while recording",
-  "clicked away from a recording", "clicked the confirm button", "pointer left a warning", "first pointer move",
-  "reset refused", "stepped back to the kept value",
+  "reopened before the answer", "refused after reopening", "answered while closed", "closed with a change behind a reread", "closed while recording",
+  "news during a warning", "news while recording",
+  "clicked away from a recording", "clicked the confirm button", "pointer left a warning", "first pointer move", "first pointer move after reopening",
+  "reset refused", "stepped back to the kept value", "changed after a refusal", "no rows",
 ] as const;
 
 function simulate(h: History): Expected & { states: string[] } {
@@ -122,10 +124,12 @@ function simulate(h: History): Expected & { states: string[] } {
   let notice = "";
   let take: Take | null = null;
   const waiting: Intent[] = [];
-  // old は、頼んだあとに開き直したもの。返事が来るまで、開き直した画面には何も出ない。
+  // old は、頼んだあとに閉じたもの。返事が来るまで、開き直した画面には何も出ない。
   let asked: { intent: Intent; row: number; value: number | string; sure: boolean; old: boolean } | null = null;
   let news = 0;
   let armed = false;
+  // 閉じる前も数えて、マウスが動いたことがあるか。
+  let moved = false;
   let reads = 0;
   // 警告を見せているあいだに届いて、待たせている知らせがあるか。
   let missed = false;
@@ -144,6 +148,7 @@ function simulate(h: History): Expected & { states: string[] } {
     calls.push({ method, args });
   };
   const choose = (intent: Intent, at: number, value: number, sure: boolean) => {
+    if (notice) states.add("changed after a refusal");
     notice = "";
     if (value === values[at]) {
       if (warning) states.add("stepped back to the kept value");
@@ -229,11 +234,13 @@ function simulate(h: History): Expected & { states: string[] } {
     take = { row };
     notice = "";
   };
-  const reopen = () => {
-    if (asked) {
-      states.add("reopened before the answer");
-      asked.old = true;
-    }
+  // 閉じたら、まだ頼んでいないことは、もう頼まない。
+  const close = () => {
+    if (asked) asked.old = true;
+    if (take) states.add("closed while recording");
+    // 読み直しの後ろで待っている変更は、送ってしまいやすい。読み直しが先に動くと、閉じて空にした行がまたそろうため。
+    const reread = waiting.findIndex((intent) => intent.t === "read" || intent.t === "news");
+    if (reread >= 0 && waiting.slice(reread).some((intent) => intent.t === "step" || intent.t === "reset")) states.add("closed with a change behind a reread");
     waiting.length = 0;
     row = 0;
     warning = take = null;
@@ -250,12 +257,12 @@ function simulate(h: History): Expected & { states: string[] } {
     const to = Number(at);
     if (kind === "hover") {
       // 開いて最初の 1 回は、動いたとみなさない。
-      if (!armed) states.add("first pointer move");
+      if (!armed) states.add(moved ? "first pointer move after reopening" : "first pointer move");
       else if (!take) {
         if (warning && to !== row) states.add("pointer left a warning");
         select(to);
       }
-      armed = true;
+      armed = moved = true;
       return;
     }
     const { choices } = ROWS[to];
@@ -303,7 +310,7 @@ function simulate(h: History): Expected & { states: string[] } {
     // 記録していないときの ⌘V は、何にも使わない。
   };
   const look = (): Shown => {
-    if (asked?.old) return { row: -1, rows: [], note: "", hints: "esc閉じる" };
+    if (h.empty || asked?.old) return { row: -1, rows: [], note: "", hints: "esc閉じる" };
     const { choices, note, default: to } = ROWS[row];
     const hints = take
       ? "esc取り消し"
@@ -327,13 +334,20 @@ function simulate(h: History): Expected & { states: string[] } {
     const counted = !asked && (op === "news" || op === "escape");
     reads = 0;
     if (op === "answer" || op === "fail") answer(op === "answer");
-    else if (op === "reopen") reopen();
-    else if (op === "news") {
+    else if (op === "reopen") {
+      if (asked) states.add("reopened before the answer");
+      close();
+    } else if (op === "away") {
+      if (asked) states.add("answered while closed");
+      close();
+      answer(true);
+    } else if (op === "news") {
       news++;
       if (warning) states.add("news during a warning");
       if (take) states.add("news while recording");
       if (!asked?.old) waiting.push({ t: "news" });
-    } else if (!asked?.old) {
+    } else if (h.empty) states.add("no rows");
+    else if (!asked?.old) {
       if (isMouse(op)) mouse(op);
       else press(op);
     }
@@ -363,12 +377,27 @@ const INIT: Record<Key, [string, KeyboardEventInit]> = {
 
 async function driver(h: History, observe: Observe) {
   vi.useFakeTimers();
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await operate(h, observe);
+    observe("errors", errors.mock.calls.map((args) => args.map(String).join(" ")));
+  } catch (reason) {
+    // 画面が落ちたことも、起きたこととして残す。
+    observe("errors", [String(reason)]);
+  } finally {
+    errors.mockRestore();
+    vi.useRealTimers();
+  }
+}
+
+async function operate(h: History, observe: Observe) {
   const choice = (row: Row, value: number): SettingsView["options"][number] => ({
     plugin: "clipboard", id: row.id, label: row.label, value, default: row.default as number, note: row.note,
     choices: row.choices!.map((v) => ({ value: v, label: `${v}${row.unit}` })),
   });
   // Go の代わり。設定を持ち、変更の返事は、返せと言われるまで待たせる。
   const state: SettingsView = { ...structuredClone(SETTINGS), summary: summaryOf(0), options: [choice(ROWS[2], COUNTS[h.count]), choice(ROWS[3], DAYS[h.days])] };
+  if (h.empty) state.shortcuts = state.options = [];
   const held: ((ok: boolean) => void)[] = [];
   const hold = <T,>(answer: () => T) =>
     new Promise<T>((resolve, reject) => held.push((ok) => (ok ? resolve(answer()) : reject(new Error(REFUSED)))));
@@ -386,8 +415,8 @@ async function driver(h: History, observe: Observe) {
       hold(() => void Object.assign(shortcut(id), { accelerator, keys: accelerator === "Cmd+V" ? ["⌘", "V"] : [accelerator], isDefault: false })),
     ResetShortcut: (id: string) => hold(() => void Object.assign(shortcut(id), { keys: [ROWS.find((r) => r.id === id)!.default], isDefault: true })),
   });
-  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  const screen = await openScreen(backend, "settings");
+  // 開くまで待たない。開かなければ、何も見えていないことを法則が見る。
+  const screen = await openScreen(backend, "settings", () => true);
   const press = async (key: Key) => {
     const [name, init] = INIT[key];
     screen.key(name, init);
@@ -416,7 +445,13 @@ async function driver(h: History, observe: Observe) {
         state.summary = summaryOf(++news);
         backend.emit("changed", "clipboard");
       } else if (op === "reopen") screen.show("settings");
-      else if (isMouse(op)) mouse(op, i);
+      else if (op === "away") {
+        backend.emit("close", undefined);
+        await screen.idle();
+        held.shift()?.(true);
+        await screen.idle();
+        screen.show("settings");
+      } else if (isMouse(op)) mouse(op, i);
       else if (op !== "escape" || !screen.hints().includes("閉じる")) await press(op); // 取り消すものがない esc は画面を閉じるので、押さない。
       await screen.idle();
       observe(`op ${i + 1}`, {
@@ -429,11 +464,8 @@ async function driver(h: History, observe: Observe) {
       observe(`settled ${i + 1}`, held.length ? null : { summary: screen.hints().includes("消して変更") ? null : screen.text("#usage-amount"), suspended: stops.at(-1)?.method === "SuspendShortcuts", reads: counted ? readings() - before : null });
     }
     observe("calls", backend.calls.filter((c) => /^(SetOption|SetShortcut|ResetShortcut)$/.test(c.method)).map(({ method, args }) => ({ method, args })));
-    observe("errors", errors.mock.calls.map((args) => args.map(String).join(" ")));
   } finally {
-    errors.mockRestore();
     screen.dispose();
-    vi.useRealTimers();
   }
 }
 
@@ -442,10 +474,10 @@ async function driver(h: History, observe: Observe) {
 const valueAt = (trace: ReadonlyArray<Observation>, checkpoint: string) => trace.find((o) => o.checkpoint === checkpoint)?.value;
 const corrupt = (checkpoint: string, change: (value: any) => unknown) => (trace: ReadonlyArray<Observation>) =>
   trace.map((o) => (o.checkpoint === checkpoint ? { ...o, value: change(o.value) } : o));
-const constructed = (name: string, enters: string[], from: Pick<History, "start" | "count" | "days">, prefix: Op[]) => ({
+const constructed = (name: string, enters: string[], from: Omit<History, "ops" | "empty"> & { empty?: true }, prefix: Op[]) => ({
   name,
   enters,
-  build: (g: History): History => ({ ...from, ops: [...prefix, ...g.ops].slice(0, MAX_OPS) }),
+  build: (g: History): History => ({ empty: false, ...from, ops: [...prefix, ...g.ops].slice(0, MAX_OPS) }),
 });
 const LIST = [
   constructed("two steps, then the next row", ["stepped twice", "moved before the answer"], { start: 2, count: 0, days: 0 }, ["right", "right", "down", "answer", "answer"]),
@@ -460,6 +492,14 @@ const LIST = [
   constructed("a failure past a warning", ["failed past a warning"], { start: 2, count: 2, days: 1 }, ["left", "answer", "left", "fail"]),
   constructed("a refusal after reopening", ["reopened before the answer", "refused after reopening"], { start: 1, count: 1, days: 1 }, ["backspace", "reopen", "fail"]),
   constructed("accepted after reopening", ["reopened before the answer"], { start: 2, count: 0, days: 1 }, ["right", "right", "reopen", "answer", "down"]),
+  constructed("reopened after leaving a recording", ["closed with a change behind a reread"], { start: 0, count: 0, days: 0 }, ["enter", "left", "click 3 more", "right", "reopen", "answer"]),
+  constructed("reopened after news", ["closed with a change behind a reread"], { start: 2, count: 1, days: 1 }, ["left", "hover 3", "up", "chord", "click 3 less", "news", "right", "news", "up", "reopen", "fail"]),
+  constructed("reopened after leaving a warning", ["closed with a change behind a reread"], { start: 2, count: 2, days: 0 }, ["left", "answer", "news", "left", "up", "click 3 row", "backspace", "reopen", "answer"]),
+  constructed("answered while closed", ["closed with a change behind a reread", "answered while closed"], { start: 2, count: 0, days: 1 }, ["right", "news", "right", "away"]),
+  constructed("reopened while recording", ["closed while recording"], { start: 0, count: 1, days: 1 }, ["enter", "chord", "reopen", "answer"]),
+  constructed("the pointer after reopening", ["first pointer move after reopening"], { start: 0, count: 1, days: 1 }, ["hover 1", "reopen", "hover 3"]),
+  constructed("a change after a refusal", ["changed after a refusal"], { start: 2, count: 0, days: 1 }, ["right", "fail", "right", "answer"]),
+  constructed("no rows", ["no rows"], { start: 0, count: 0, days: 0, empty: true }, ["enter", "left", "backspace", "down", "news"]),
   constructed("news during a warning", ["news during a warning", "warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "escape"]),
   constructed("news, then a step back", ["news during a warning", "stepped back to the kept value"], { start: 2, count: 1, days: 1 }, ["left", "answer", "news", "right"]),
   constructed("a warning put away without news", ["warning put away"], { start: 2, count: 1, days: 1 }, ["left", "answer", "escape", "news"]),
@@ -496,8 +536,8 @@ oracleProperty({
   },
   histories: histories(),
   check: (_h, trace, expected) =>
-    differs("calls", "pressed row", valueAt(trace, "calls"), expected.calls, "押したときに見えていたものと、違うことを Go に頼んだ") ??
     differs("errors", "pressed row", valueAt(trace, "errors"), [], "操作の途中で、画面の処理が落ちた") ??
+    differs("calls", "pressed row", valueAt(trace, "calls"), expected.calls, "押したときに見えていたものと、違うことを Go に頼んだ") ??
     pass,
   calibrations: [
     { name: "移った先の行を変える", law: "pressed row", history: { constructed: "two steps, then the next row" }, corrupt: corrupt("calls", (v) => v.map((c: Asked, i: number) => (i === 1 ? { ...c, args: ["clipboard", "keepDays", 30, false] } : c))) },
