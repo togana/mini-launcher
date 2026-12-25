@@ -28,7 +28,7 @@ export function SettingsPanel(props: { settings: SettingsController; visible: bo
         role="listbox"
         aria-label="設定項目"
         tabindex="-1"
-        aria-activedescendant={s.rows().length ? "setting-" + s.rows()[s.index()].id : undefined}
+        aria-activedescendant={s.current() ? "setting-" + s.current().id : undefined}
         class={styles.list}
         onMouseMove={(event) => s.hover(event, rowIndexOf(event))}
         onClick={(event) => s.click(rowIndexOf(event), partOf(event))}
@@ -43,7 +43,7 @@ export function SettingsPanel(props: { settings: SettingsController; visible: bo
                 id={"setting-" + row.id}
                 data-index={i()}
                 role="option"
-                aria-selected={i() === s.index() ? "true" : "false"}
+                aria-selected={i() === s.selected() ? "true" : "false"}
                 class={rowStyle}
               >
                 <span class={lead}>
@@ -51,9 +51,9 @@ export function SettingsPanel(props: { settings: SettingsController; visible: bo
                 </span>
                 <span class={name()}>{row.label}</span>
                 {row.kind === "shortcut" ? (
-                  <ShortcutValue row={row} settings={s} selected={i() === s.index()} />
+                  <ShortcutValue row={row} settings={s} selected={i() === s.selected()} />
                 ) : (
-                  <ChoiceValue row={row} settings={s} selected={i() === s.index()} />
+                  <ChoiceValue row={row} settings={s} selected={i() === s.selected()} />
                 )}
               </li>
             </>

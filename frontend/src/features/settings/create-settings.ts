@@ -40,8 +40,7 @@ export function createSettings(views: () => View[]) {
   const pointer = createPointer();
 
   const rows = createMemo(() => buildRows(view(), views()));
-  const index = createMemo(() => Math.max(0, Math.min(selected(), rows().length - 1)));
-  const current = () => rows()[index()];
+  const current = () => rows()[selected()];
 
   const note = createMemo(() => {
     const row = current();
@@ -128,7 +127,7 @@ export function createSettings(views: () => View[]) {
 
   function select(i: number) {
     const next = Math.max(0, Math.min(i, rows().length - 1));
-    if (next === index()) return;
+    if (next === selected()) return;
     setSelected(next);
     dismiss();
     setNotice("");
@@ -263,7 +262,7 @@ export function createSettings(views: () => View[]) {
     const { key } = event;
     const move = rowStep(event);
     const row = current();
-    if (move) select(index() + move);
+    if (move) select(selected() + move);
     else if (key === "ArrowLeft") step(-1);
     else if (key === "ArrowRight") step(1);
     else if (key === "Enter") {
@@ -303,7 +302,8 @@ export function createSettings(views: () => View[]) {
   return {
     view,
     rows,
-    index,
+    selected,
+    current,
     recording,
     held,
     pending,
