@@ -1,5 +1,5 @@
 import { createMemo, createSignal, flush } from "solid-js";
-import { api, errorText, type SettingsView, type View } from "../../api/wails";
+import { api, errorText, type OptionResult, type SettingsView, type View } from "../../api/wails";
 import type { HintSpec } from "../../ui/hints";
 import { createPointer, rowStep } from "../../ui/input";
 import { INPUT_SOURCE_CODES, keyName, MODIFIER_KEYS, modifiers } from "./keys";
@@ -30,7 +30,7 @@ export function createSettings(views: () => View[]) {
 
   const recording = () => take()?.id ?? null;
 
-  // 開くか閉じるたびに進む。
+  // 閉じるたびに進む。
   let session = 0;
   // 警告を見せているあいだに届いて、まだ読み直していない知らせがあるか。
   let missed = false;
@@ -93,26 +93,20 @@ export function createSettings(views: () => View[]) {
     flush();
   }
 
-  function reset() {
+  function close() {
+    if (recording()) stopRecording();
     session++;
     setView(null);
     setSelected(0);
-    setTake(null);
     setPending(null);
-    setHeld([]);
     setNotice("");
     pointer.reset();
     flush();
   }
 
+  // 呼ぶ前に、必ず close で空にしてある（create-panel.ts の showMode）。
   function open() {
-    reset();
     enqueue(reload);
-  }
-
-  function close() {
-    if (recording()) stopRecording();
-    reset();
   }
 
   // 確かめている途中で中身を動かさないよう、警告を見せているあいだは、消えるまで待つ。
@@ -144,9 +138,7 @@ export function createSettings(views: () => View[]) {
 
   function stopRecording() {
     setTake(null);
-    setHeld([]);
     setNotice("");
-    flush();
     // 止めたショートカットは、待つあいだに閉じても、必ず戻す。
     always(() => api.resumeShortcuts());
     enqueue(reload);
@@ -189,22 +181,22 @@ export function createSettings(views: () => View[]) {
       flush();
       return;
     }
+    let result: OptionResult | undefined;
+    let failure = "";
     try {
-      const result = await api.setOption(row.plugin, row.option, value, confirmed);
-      if (mine !== session) return;
-      if (result.applied) {
-        setPending(null);
-        await reload();
-      } else if (current()?.id === row.id) {
-        setPending({ id: row.id, value, warning: result.warning });
-        flush();
-      }
+      result = await api.setOption(row.plugin, row.option, value, confirmed);
     } catch (err) {
-      if (mine !== session) return;
-      setPending(null);
-      setNotice(errorText(err));
-      await reload();
+      failure = errorText(err);
     }
+    if (mine !== session) return;
+    if (result && !result.applied) {
+      if (current().id === row.id) setPending({ id: row.id, value, warning: result.warning });
+      flush();
+      return;
+    }
+    setPending(null);
+    setNotice(failure);
+    await reload();
   }
 
   // 押したときの行の、いまの値。
