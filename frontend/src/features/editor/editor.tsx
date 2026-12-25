@@ -27,7 +27,7 @@ export function Editor() {
   // 画像は等倍（Retina なら 2 ピクセルを 1px）で出す。ウィンドウに収まらないときだけ縮める。
   const frameStyle = () => {
     const shot = editor.shot();
-    if (!shot) return {};
+    if (!shot) return;
     const ratio = shot.width / shot.height;
     return {
       "aspect-ratio": `${shot.width} / ${shot.height}`,
@@ -38,7 +38,7 @@ export function Editor() {
   const inputStyle = () => {
     const at = editor.editing();
     const shot = editor.shot();
-    if (!at || !shot) return {};
+    if (!at || !shot) return;
     const px = at.size * at.zoom;
     const box = editor.inputBox(at);
     return {
@@ -149,7 +149,8 @@ export function Editor() {
           onPointerMove={editor.pointermove}
           onPointerLeave={editor.leave}
         >
-          <img ref={editor.bindImage} id="shot" alt="スクリーンショット" draggable={false} class={styles.layer} />
+          {/* draggable と spellcheck は、false でなく文字で渡す（Solid は、false なら属性ごと消す）。 */}
+          <img ref={editor.bindImage} id="shot" alt="スクリーンショット" draggable="false" class={styles.layer} />
           <canvas
             ref={editor.bindCanvas}
             id="canvas"
@@ -172,7 +173,7 @@ export function Editor() {
             autocomplete="off"
             autocorrect="off"
             autocapitalize="off"
-            spellcheck={false}
+            spellcheck="false"
             onBeforeInput={editor.beforeinput}
             onInput={editor.input}
           />
@@ -217,7 +218,6 @@ const styles = {
     borderRadius: "6px",
     bg: "transparent",
     color: "ink2",
-    cursor: "default",
     _hover: { bg: "select" },
     _pressed: pressed,
     _disabled: { opacity: 0.35, _hover: { bg: "transparent" } },
@@ -233,7 +233,6 @@ const styles = {
     borderRadius: "50%",
     // 黒と白の丸が、暗い帯・明るい帯に溶けないようにする。
     boxShadow: "inset 0 0 0 1px rgba(128, 128, 128, 0.55)",
-    cursor: "default",
     _pressed: { outline: "2px solid {colors.ink}", outlineOffset: "2px" },
   }),
   dot: css({ display: "block", borderRadius: "50%", bg: "currentColor" }),
@@ -248,14 +247,13 @@ const styles = {
     font: "inherit",
     fontSize: "13px",
     fontWeight: 600,
-    cursor: "default",
     "--wails-draggable": "no-drag",
     _hover: { filter: "brightness(1.08)" },
     _focusVisible: focusRing,
   }),
-  stage: css({ display: "grid", placeItems: "center", minWidth: 0, minHeight: 0, overflow: "hidden", bg: "select" }),
+  stage: css({ display: "grid", placeItems: "center", overflow: "hidden", bg: "select" }),
   frame: css({ position: "relative", boxShadow: "0 0 0 0.5px {colors.hairline}, 0 2px 12px rgba(0, 0, 0, 0.2)" }),
-  layer: css({ position: "absolute", inset: 0, display: "block", w: "100%", h: "100%" }),
+  layer: css({ position: "absolute", inset: 0, w: "100%", h: "100%" }),
   canvas: cva({
     base: { touchAction: "none" },
     // 図形の上では動かせることを、つまみの上では形を変えられることをカーソルで示す。
@@ -272,10 +270,8 @@ const styles = {
   }),
   input: css({
     position: "absolute",
-    m: 0,
     p: 0,
     border: 0,
-    borderRadius: 0,
     bg: "transparent",
     outline: "1px dashed {colors.accent}",
     outlineOffset: "4px",
@@ -283,8 +279,5 @@ const styles = {
     overflow: "hidden",
     whiteSpace: "pre",
     caretColor: "currentColor",
-    WebkitUserSelect: "text",
-    userSelect: "text",
-    cursor: "text",
   }),
 };
