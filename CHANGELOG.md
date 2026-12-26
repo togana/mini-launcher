@@ -1,5 +1,16 @@
 # Changelog
 
+## [v2026.1226.0](https://github.com/togana/mini-launcher/compare/v2026.1223.1...v2026.1226.0) - 2026-12-26
+
+- fix: 更新の窓で、リリースノートの HTML コメントだけの行を出さない by @togana in https://github.com/togana/mini-launcher/pull/73
+- fix: 設定画面を閉じたら、まだ Go に送っていない変更を送らないようにする by @togana in https://github.com/togana/mini-launcher/pull/75
+- fix: 設定画面で、変更に失敗した理由をすぐに消さず、開いてすぐに増えた履歴も件数に入れる by @togana in https://github.com/togana/mini-launcher/pull/76
+- fix: ランチャーで、実行に失敗しても選んでいた行を失わず、履歴が変わっても読んでいたプレビューの位置を残す by @togana in https://github.com/togana/mini-launcher/pull/77
+- fix: 注釈の画面で、引いている途中のコピーが見えているものと違う画像を送らず、マウスの下に来た図形の案内をすぐに出し、送っている間は注釈を変えられないようにする by @togana in https://github.com/togana/mini-launcher/pull/78
+- 注釈の画面で、小さすぎる図形を途中で見せず、境目ちょうどの操作が効くようにし、oracle に残る gap を閉じる by @togana in https://github.com/togana/mini-launcher/pull/79
+- fix: ランチャーの検索の欄でつづりを確認せず、一覧とプレビューの画像をドラッグで持ち出せないようにする by @togana in https://github.com/togana/mini-launcher/pull/80
+- fix: クリップボード履歴で画像を選んでも、プレビューに画像が出ないのを直す by @togana in https://github.com/togana/mini-launcher/pull/81
+
 ## [v2026.1223.1](https://github.com/togana/mini-launcher/compare/v2026.1223.0...v2026.1223.1) - 2026-12-23
 
 - fix: 注釈に大量の文字を貼り付けても、画面が固まらないようにする by @togana in https://github.com/togana/mini-launcher/pull/70
