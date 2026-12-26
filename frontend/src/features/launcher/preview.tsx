@@ -36,6 +36,7 @@ export function Preview(props: { shown?: Shown; visible: boolean; ref: (el: HTML
   );
 }
 
+// draggable は、false でなく文字で渡す（Solid は、false なら属性ごと消す）。
 function DecodedImage(props: { src: string }) {
   const [ready, setReady] = createSignal(false);
   return (
@@ -45,7 +46,7 @@ function DecodedImage(props: { src: string }) {
       }}
       src={props.src}
       alt=""
-      draggable={false}
+      draggable="false"
       decoding="async"
       hidden={!ready()}
       class={styles.image}

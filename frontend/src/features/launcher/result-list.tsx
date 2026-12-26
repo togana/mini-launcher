@@ -49,6 +49,7 @@ export function ResultList(props: {
 }
 
 // 読めなかった画像は出さない。行は使い回すので、要素を消すのではなく、読めなかった URL を覚えておく。
+// draggable は、false でなく文字で渡す（Solid は、false なら属性ごと消す）。
 function RowImage(props: { src: string; icon: boolean }) {
   const [failed, setFailed] = createSignal("");
   return (
@@ -56,7 +57,7 @@ function RowImage(props: { src: string; icon: boolean }) {
       <img
         src={props.src}
         alt=""
-        draggable={false}
+        draggable="false"
         decoding="async"
         class={props.icon ? row.icon : row.thumb}
         onError={() => setFailed(props.src)}
