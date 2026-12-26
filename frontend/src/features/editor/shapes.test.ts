@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { fakeCanvas } from "../../test/canvas";
-import { backslash, drawShape, handleAt, hits, LINE_HEIGHT, moved, reshaped, type Arrow, type Box, type Label } from "./shapes";
+import { backslash, drawShape, grabOf, LINE_HEIGHT, moved, type Arrow, type Box, type Label } from "./shapes";
 
 // 文字の幅だけを答える canvas（1文字を、文字の大きさの半分の幅とする）。
 const fake = {
@@ -12,7 +12,9 @@ const fake = {
 const ctx = fake as unknown as CanvasRenderingContext2D;
 
 const SLACK = 6;
-const at = (shape: Arrow | Box | Label, x: number, y: number) => hits(ctx, shape, x, y, SLACK);
+// つまみではなく、線や文字をつかめるか。
+const at = (shape: Arrow | Box | Label, x: number, y: number) => !!grabOf(ctx, shape, x, y, 0, SLACK);
+const handleAt = (shape: Arrow | Box | Label, x: number, y: number, reach: number) => grabOf(ctx, shape, x, y, reach, 0)?.handle;
 
 describe("つかめる場所", () => {
   test("矢印は、軸と矢じりの上でつかめる", () => {
@@ -37,8 +39,8 @@ describe("つかめる場所", () => {
   });
 
   test("囲いは枠の線だけをつかめて、中は素通しになる", () => {
-    // 右下から左上へ引いた囲い（w・h が負）でも同じ。
-    const box: Box = { kind: "rect", x: 300, y: 200, w: -200, h: -100, color: "#0a84ff", width: 10 };
+    // 右下から左上へ引いた囲いでも同じ。
+    const box: Box = { kind: "rect", x1: 300, y1: 200, x2: 100, y2: 100, color: "#0a84ff", width: 10 };
 
     expect(at(box, 100, 150)).toBe(true);
     expect(at(box, 200, 200)).toBe(true);
@@ -49,7 +51,7 @@ describe("つかめる場所", () => {
   });
 
   test("線とつかみしろで中が埋まるほど小さな囲いは、中もつかめる", () => {
-    const box: Box = { kind: "rect", x: 100, y: 100, w: 12, h: 12, color: "#0a84ff", width: 4 };
+    const box: Box = { kind: "rect", x1: 100, y1: 100, x2: 112, y2: 112, color: "#0a84ff", width: 4 };
 
     expect(at(box, 106, 106)).toBe(true);
   });
@@ -74,10 +76,10 @@ describe("行の多いテキスト", () => {
     const measureText = vi.fn(fake.measureText);
     const counting = { ...fake, measureText, set font(value: string) { fake.font = value; } } as unknown as CanvasRenderingContext2D;
     const shape = label(0);
-    for (let x = 0; x < 50; x++) expect(hits(counting, shape, x, 5, SLACK)).toBe(x <= 30 + SLACK);
+    for (let x = 0; x < 50; x++) expect(!!grabOf(counting, shape, x, 5, 0, SLACK)).toBe(x <= 30 + SLACK);
     expect(measureText).toHaveBeenCalledTimes(1000);
     // 3文字は、大きさ 20 なら幅 30、40 なら幅 60。
-    expect(hits(counting, { ...shape, size: 40 }, 60, 5, SLACK)).toBe(true);
+    expect(!!grabOf(counting, { ...shape, size: 40 }, 60, 5, 0, SLACK)).toBe(true);
   });
 
   test("画像にかかる行は、記号が行からはみ出してかかるものも、すべて元の場所に描き、遠くの行は描かない", () => {
@@ -106,13 +108,13 @@ describe("行の多いテキスト", () => {
 });
 
 describe("動かす", () => {
-  test("矢印は両端が、囲いとテキストは左上が、同じだけ動く。元の図形は変えない", () => {
+  test("矢印の両端も、囲いの角も、テキストの左上も、同じだけ動く。元の図形は変えない", () => {
     const arrow: Arrow = { kind: "arrow", x1: 1, y1: 2, x2: 3, y2: 4, color: "#ff3b30", width: 5 };
-    const box: Box = { kind: "rect", x: 1, y: 2, w: 30, h: 40, color: "#0a84ff", width: 5 };
+    const box: Box = { kind: "rect", x1: 1, y1: 2, x2: 31, y2: 42, color: "#0a84ff", width: 5 };
     const label: Label = { kind: "text", x: 1, y: 2, text: "a", color: "#34c759", size: 16 };
 
     expect(moved(arrow, 10, -20)).toEqual({ ...arrow, x1: 11, y1: -18, x2: 13, y2: -16 });
-    expect(moved(box, 10, -20)).toEqual({ ...box, x: 11, y: -18 });
+    expect(moved(box, 10, -20)).toEqual({ ...box, x1: 11, y1: -18, x2: 41, y2: 22 });
     expect(moved(label, 10, -20)).toEqual({ ...label, x: 11, y: -18 });
     expect(arrow.x1).toBe(1);
   });
@@ -120,38 +122,31 @@ describe("動かす", () => {
 
 describe("つまみ", () => {
   const arrow: Arrow = { kind: "arrow", x1: 100, y1: 100, x2: 300, y2: 100, color: "#ff3b30", width: 10 };
-  const box: Box = { kind: "rect", x: 100, y: 100, w: 200, h: 100, color: "#0a84ff", width: 10 };
+  const box: Box = { kind: "rect", x1: 100, y1: 100, x2: 300, y2: 200, color: "#0a84ff", width: 10 };
   const label: Label = { kind: "text", x: 100, y: 100, text: "a", color: "#34c759", size: 20 };
 
   test("矢印は両端、囲いは四隅でつかめる。テキストにはない", () => {
-    expect(handleAt(arrow, 97, 104, 8)).toEqual({ kind: "end", end: 1 });
-    expect(handleAt(arrow, 305, 100, 8)).toEqual({ kind: "end", end: 2 });
-    expect(handleAt(arrow, 200, 100, 8)).toBe(null);
-    expect(handleAt(box, 300, 200, 8)).toEqual({ kind: "corner", cx: 1, cy: 1 });
-    expect(handleAt(box, 102, 198, 8)).toEqual({ kind: "corner", cx: 0, cy: 1 });
-    expect(handleAt(box, 200, 100, 8)).toBe(null);
-    expect(handleAt(label, 100, 100, 8)).toBe(null);
+    expect(handleAt(arrow, 97, 104, 8)).toEqual({ x: "x1", y: "y1" });
+    expect(handleAt(arrow, 305, 100, 8)).toEqual({ x: "x2", y: "y2" });
+    expect(handleAt(arrow, 200, 100, 8)).toBeUndefined();
+    expect(handleAt(box, 300, 200, 8)).toEqual({ x: "x2", y: "y2" });
+    expect(handleAt(box, 102, 198, 8)).toEqual({ x: "x1", y: "y2" });
+    expect(handleAt(box, 200, 100, 8)).toBeUndefined();
+    expect(handleAt(label, 100, 100, 8)).toBeUndefined();
   });
 
   test("小さな図形では、つかめる距離を図形の大きさの 3 分の 1 までに狭める", () => {
     const short: Arrow = { ...arrow, x2: 112 };
-    expect(handleAt(short, 104, 100, 8)).toEqual({ kind: "end", end: 1 });
-    expect(handleAt(short, 106, 100, 8)).toBe(null);
-  });
-
-  test("つまみを動かすと、その端や角だけが動き、向かいはそのまま。元の図形は変えない", () => {
-    expect(reshaped(arrow, { kind: "end", end: 1 }, 10, -20)).toEqual({ ...arrow, x1: 110, y1: 80 });
-    expect(reshaped(arrow, { kind: "end", end: 2 }, 10, -20)).toEqual({ ...arrow, x2: 310, y2: 80 });
-    expect(reshaped(box, { kind: "corner", cx: 0, cy: 0 }, 10, -20)).toEqual({ ...box, x: 110, y: 80, w: 190, h: 120 });
-    expect(reshaped(box, { kind: "corner", cx: 1, cy: 0 }, 10, -20)).toEqual({ ...box, y: 80, w: 210, h: 120 });
-    expect(reshaped(box, { kind: "corner", cx: 1, cy: 1 }, 10, -20)).toEqual({ ...box, w: 210, h: 80 });
-    expect(arrow.x1).toBe(100);
+    expect(handleAt(short, 104, 100, 8)).toEqual({ x: "x1", y: "y1" });
+    expect(handleAt(short, 106, 100, 8)).toBeUndefined();
   });
 
   test("角の見た目の向き。裏返った囲いでも、見た目の左上と右下を \\ の向きにする", () => {
-    expect(backslash(box, { kind: "corner", cx: 0, cy: 0 })).toBe(true);
-    expect(backslash(box, { kind: "corner", cx: 1, cy: 0 })).toBe(false);
-    expect(backslash({ ...box, w: -200 }, { kind: "corner", cx: 1, cy: 0 })).toBe(true);
-    expect(backslash({ ...box, w: -200, h: -100 }, { kind: "corner", cx: 1, cy: 1 })).toBe(true);
+    const [first, topRight, last] = [{ x: "x1", y: "y1" }, { x: "x2", y: "y1" }, { x: "x2", y: "y2" }] as const;
+    expect(backslash(box, first)).toBe(true);
+    expect(backslash(box, topRight)).toBe(false);
+    // 右から左へ引いた囲い、右下から左上へ引いた囲い。
+    expect(backslash({ ...box, x1: 300, x2: 100 }, topRight)).toBe(true);
+    expect(backslash({ ...box, x1: 300, y1: 200, x2: 100, y2: 100 }, last)).toBe(true);
   });
 });

@@ -130,6 +130,7 @@ const AB = TEXTS.indexOf("ab");
 const BLANK = TEXTS.indexOf(" ");
 // 囲いを描く（q = 1）。最初の空いたマスに置く。
 const RECT = S("draw", 0, 1);
+const ARROW = S("draw", 0, 0, 3, 7);
 
 // ── 解決とモデル ───────────────────────────────────────────
 
@@ -285,14 +286,17 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
     // マウスがいまある場所（画面の px と、画像の px）。
     let pointer: [number, number] | null = null;
     let spot: [number, number] = [0, 0];
+    const outside = () => spot[0] < 0 || spot[1] < 0 || spot[0] > shot.width || spot[1] > shot.height;
     // いまの案内とカーソルと、マウスをいったん外へ出してから同じ場所へ戻したときのもの。
+    // その場所が画像の外なら、戻しても canvas の上には来ないので、出たまま。
     const reread = (checkpoint: string) => {
       if (!pointer) return;
       const shown = pointing(opened);
       // 動きごとに反映させる（本物のマウスの動きは、1つずつ別のイベントとして届く）。
       opened.moveTo(-40, -40);
       flush();
-      opened.moveTo(...pointer);
+      if (outside()) opened.leave();
+      else opened.moveTo(...pointer);
       flush();
       observe(checkpoint, { shown, fresh: pointing(opened), at: spot });
     };
@@ -325,14 +329,18 @@ async function drive(plan: Plan, observe: Observe, { mouse = false, ending = fal
               spot = [command.x, command.y];
               if (mouse && (command.t === "press" || command.t === "dbl")) opened.moveTo(...pointer);
               // 画像の外で離すと、本物のブラウザは、つかまえていたポインタを放したあとに、canvas から出たと知らせる。
-              left = command.t === "release" && (command.x < 0 || command.y < 0 || command.x > shot.width || command.y > shot.height);
+              left = command.t === "release" && outside();
             }
             const event = run(opened, command, plan.zoom);
             if (command.t === "press") redrawsAtPress = opened.redraws();
             if (command.t === "key") flush();
             if (command.t === "key" && command.free) free.push(!!event?.defaultPrevented);
             if (command.t === "key" && command.acts) acts.push(!!event?.defaultPrevented);
-            if (mouse && left) opened.leave();
+            if (mouse && left) {
+              // 離したことと、出たことは、別々の知らせとして届く。画面への反映は、知らせのたびに済む。
+              opened.leave();
+              flush();
+            }
           }
         } catch (error) {
           errors.push(String(error));
@@ -815,6 +823,8 @@ oracleProperty({
     { name: "an arrow", enters: ["draw"], prefix: [S("draw", 0, 0, 3, 7)] },
     { name: "a moved rectangle", enters: ["move"], prefix: [RECT, S("move", 0, 0, 3, 5)] },
     { name: "a reshaped rectangle", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1, 3, 5)] },
+    { name: "an arrow pulled by its tail", enters: ["reshape"], prefix: [ARROW, S("reshape", 0, 0, 3, 5)] },
+    { name: "an arrow pulled by its tip", enters: ["reshape"], prefix: [ARROW, S("reshape", 0, 1, 3, 5)] },
     { name: "a recolored rectangle", enters: ["recolor"], prefix: [RECT, S("recolor", 0, 0, 3)] },
     { name: "a resized rectangle", enters: ["resize"], prefix: [RECT, S("resize", 0, 0, 2)] },
     { name: "a text", enters: ["add text"], prefix: [S("textAdd", 0, AB)] },
@@ -904,6 +914,8 @@ const POINTER_FIXED: Fixed[] = [
   { name: "a held corner undone away", history: { zoom: 0.5, steps: [RECT, S("reshapeBack", 0, 3), S("undo")] } },
   // 動かしている途中の esc で、図形が元の場所へ戻った（マウスはそのまま）。
   { name: "esc while dragging an arrow", history: { zoom: 1, steps: [S("draw"), S("escDrag", 0, 0, 0, 8932)] } },
+  // 線の太い、端の囲いを動かしている途中で esc を押し、画像の外で離した（離した所は、線からちょうど 10px）。
+  { name: "esc while dragging, let go outside the image", history: { zoom: 1, steps: [S("draw", 0, 2), S("resize", 0, 0, 2), S("escDrag", 0, 0, 1)] } },
 ];
 oracleProperty({
   id: "pointer",
@@ -1374,7 +1386,7 @@ oracleProperty({
     statement:
       "どんな操作の並びの、どの時点でも、キャンバスに出る印は次のものだけで、コピーした画像には印が1つも入らない。選んでいる図形には選んだ印が出る。矢印と囲いはすべての端・角につまみの丸、テキストは文字の行の箱をつまみの半径だけ広げた点線の四角。何も選んでいないときは、マウスの下にあるつかめる矢印・囲いのすべての端・角のつまみだけが出る（帯が「ドラッグ 動かす / 端を動かす / 大きさを変える」と言っているとき）。打っている途中と打ち直している途中は、何も出ない。つまみの丸の半径は、表示の倍率によらず画面で同じ。",
     authority:
-      "editor.test.tsx「選んだ図形は、選んだ印なしでコピーされる」、shapes.ts の drawSelection の説明（矢印と囲いはつまみ、テキストは文字のまわりの点線）、create-editor.ts redraw の説明（選んでいる図形と、マウスの下かつかんでいる図形のつまみ。打ち直しているテキストは描かない）; マウスの下かどうかを帯の案内で決めるのと、半径を画面の 4.5px にしたのは、委ねられた判断",
+      "editor.test.tsx「選んだ図形は、選んだ印なしでコピーされる」、shapes.ts の drawHandles と drawFrame の説明（矢印と囲いはつまみ、テキストは文字のまわりの点線）、create-editor.ts redraw の説明（選んでいる図形と、マウスの下かつかんでいる図形のつまみ。打ち直しているテキストは描かない）; マウスの下かどうかを帯の案内で決めるのと、半径を画面の 4.5px にしたのは、委ねられた判断",
     limits:
       "ドラッグの途中（つかんでいる図形のつまみ）と、図形を選んでいる間にほかの図形へマウスを載せたときの印は見ない。マウスの下の図形がどれかは決めず、並びにある矢印・囲いのどれか1つのつまみの組であればよいとする（どれがマウスの下かは、マウスの下のものの法則とつかめる図形のテストが受け持つ）。テキストの点線の幅は、テストの canvas の測り方（1文字が文字の大きさの半分）で決まる。",
   },
@@ -1572,7 +1584,11 @@ oracleProperty({
     { name: "a redo beside the mouse", enters: ["undo", "redo"], prefix: [...ON_FIRST, S("undo"), S("redo")] },
     { name: "an undo under the mouse", enters: ["undo"], prefix: [RECT, S("undo")] },
     { name: "a next image under the mouse", enters: ["next image"], prefix: [RECT, S("next")] },
-  ], [{ name: "a copy with the mouse on a rectangle", history: { zoom: 1, steps: [RECT] } }]),
+  ], [
+    { name: "a copy with the mouse on a rectangle", history: { zoom: 1, steps: [RECT] } },
+    // 線の太い、端の囲い。離した所は画像の外だが、線からはちょうど 6px。
+    { name: "a thick edge rectangle, let go outside the image", history: { zoom: 0.5, steps: [S("draw", 0, 2), S("resize", 0, 0, 2), S("edgePull")] } },
+  ]),
   reached: reachedOf,
   check: (_, trace, expected) => checkResting(trace, expected),
   calibrations: [
@@ -1582,6 +1598,7 @@ oracleProperty({
     { name: "マウスの下の囲いを取り消したのに、角のカーソルが残る", law: "resting", history: { constructed: "an undo under the mouse" }, corrupt: reshown(2, { cursor: "nwse-resize" }) },
     { name: "コピーに失敗してまたつかめるのに、カーソルが十字のまま", law: "resting", history: { fixed: "a copy with the mouse on a rectangle" }, corrupt: reshown("failed", { cursor: "crosshair" }) },
     { name: "送っているあいだはつかめないのに、角のカーソルが残る", law: "resting", history: { fixed: "a copy with the mouse on a rectangle" }, corrupt: reshown("sending", { cursor: "nwse-resize" }) },
+    { name: "画像の外で離したのに、囲いの上にいるときのカーソルが残る", law: "resting", history: { fixed: "a thick edge rectangle, let go outside the image" }, corrupt: reshown(3, { cursor: "move" }) },
   ],
 });
 
@@ -1673,10 +1690,13 @@ oracleProperty({
     limits:
       "描き直しは次のフレームまで待つ（その前の見た目は問わない）。つまみの丸、選んだ印、マウスの下の印は見ない。途中で元の場所へ戻す並びは、戻した場所で離すので、離す前の最後の動きの場所が同じものとして見る。",
   },
-  histories: generated(["draw", "move", "reshape", "nudge by 3px"], [
+  histories: generated(["draw", "move", "reshape", "nudge by 3px", "tiny drag"], [
     { name: "drawing", enters: ["draw"], prefix: [RECT] },
     { name: "moving", enters: ["move"], prefix: [RECT, S("move", 0, 0, 3, 5)] },
     { name: "reshaping", enters: ["reshape"], prefix: [RECT, S("reshape", 0, 1, 3, 5)] },
+    { name: "pulling the tail of an arrow", enters: ["reshape"], prefix: [ARROW, S("reshape", 0, 0, 3, 5)] },
+    { name: "an arrow too small to place", enters: ["tiny drag"], prefix: [S("tiny", 0, 1)] },
+    { name: "a box too small to place", enters: ["tiny drag"], prefix: [RECT, S("tiny", 0, 3)] },
     { name: "moving by 3px", enters: ["nudge by 3px"], prefix: [RECT, S("nudge", 0, 1)] },
   ]),
   reached: reachedOf,

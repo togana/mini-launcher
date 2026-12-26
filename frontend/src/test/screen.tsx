@@ -160,12 +160,16 @@ export async function openEditor(backend: Backend, shot: EditorShot | null = SHO
     drawn: () => papers.of(canvas).drawn(),
     // 画面の canvas にいま見えているはずの、選んだ・つかめることを示す印。
     marks: () => papers.of(canvas).marks(),
+    // 画面の canvas にいま見えているはずのものを、描いたときの色・太さ・影ごと。
+    paints: () => papers.of(canvas).paints(),
+    // 画面の canvas で、これまでに幅を測った文字。
+    measured: () => papers.of(canvas).calls.filter((c) => c.op === "measureText").map((c) => c.args[0] as string),
     // 画面の canvas を、これまでに描き直した回数。
     redraws: () => papers.of(canvas).calls.filter((c) => c.op === "clearRect").length,
     // コピーのために作られた、いちばん新しい画像。まだ作られていなければ null。
     output() {
       const out = papers.canvases().filter((c) => c !== canvas).at(-1);
-      return out ? { width: out.width, height: out.height, drawn: papers.of(out).drawn(), marks: papers.of(out).marks() } : null;
+      return out ? { width: out.width, height: out.height, drawn: papers.of(out).drawn(), marks: papers.of(out).marks(), paints: papers.of(out).paints() } : null;
     },
 
     press(x: number, y: number, init?: PointerEventInit) {

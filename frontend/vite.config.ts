@@ -19,5 +19,6 @@ export default defineConfig(({ mode }) => ({
     fs: mode === "test" ? { allow: [".."] } : {},
   },
   build: { outDir: "dist", emptyOutDir: true },
-  test: { environment: "happy-dom", setupFiles: ["src/test/setup.ts"], include: ["src/**/*.test.{ts,tsx}"] },
+  // 見た目を確かめるテスト（src/test/look.ts）が、Panda の作る CSS を読む。
+  test: { environment: "happy-dom", css: { include: [/index\.css/] }, setupFiles: ["src/test/setup.ts"], include: ["src/**/*.test.{ts,tsx}"] },
 }));
