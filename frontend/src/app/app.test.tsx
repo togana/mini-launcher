@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item, PreviewContent } from "../api/wails";
 import { CLIPBOARD, LAUNCHER, deferred, item, quiet } from "../test/backend";
 import { openScreen, type Screen } from "../test/screen";
@@ -602,39 +602,58 @@ describe("プレビュー", () => {
     await screen.settle(() => expect(screen.$("#preview-body img")?.getAttribute("src")).toBe("/plugin/clipboard/image/1"));
   });
 
-  test("読み込み途中の画像から、取得済みの別の画像に移っても、その画像を出す", async () => {
-    backend.handlers.Search = () => [entry("1", { thumb: "/thumb/1" }), entry("2", { thumb: "/thumb/2" })];
-    backend.handlers.Preview = (_plugin, id) => ({ image: "/image/" + id });
-    screen = await openScreen(backend, "clipboard");
+  describe("画像の読み込み", () => {
     const image = () => screen.$<HTMLImageElement>("#preview-body img");
-    const moveTo = async (key: string | null, src: string) => {
+    const load = () => image()!.dispatchEvent(new Event("load"));
+
+    async function moveTo(key: string | null, src: string) {
       if (key) screen.key(key);
       await screen.settle(() => expect(image()?.getAttribute("src")).toBe(src));
       expect(image()!.hidden).toBe(true);
-    };
-    await moveTo(null, "/image/1");
-    image()!.dispatchEvent(new Event("load"));
-    expect(image()!.hidden).toBe(false);
+    }
 
-    await moveTo("ArrowDown", "/image/2");
-    await moveTo("ArrowUp", "/image/1");
-    image()!.dispatchEvent(new Event("load"));
-    expect(image()!.hidden).toBe(false);
-  });
+    beforeEach(async () => {
+      backend.handlers.Search = () => [entry("1", { thumb: "/thumb/1" }), entry("2", { thumb: "/thumb/2" })];
+      backend.handlers.Preview = (_plugin, id) => ({ image: "/image/" + id });
+      screen = await openScreen(backend, "clipboard");
+      await moveTo(null, "/image/1");
+    });
 
-  test("読めなかった画像の次に選んだ画像も出す", async () => {
-    backend.handlers.Search = () => [entry("1", { thumb: "/thumb/1" }), entry("2", { thumb: "/thumb/2" })];
-    backend.handlers.Preview = (_plugin, id) => ({ image: "/image/" + id });
-    screen = await openScreen(backend, "clipboard");
-    const image = () => screen.$<HTMLImageElement>("#preview-body img");
-    await screen.settle(() => expect(image()?.getAttribute("src")).toBe("/image/1"));
-    image()!.dispatchEvent(new Event("error"));
-    expect(image()).toBeNull();
+    test("読み込み途中の画像から、取得済みの別の画像に移っても、その画像を出す", async () => {
+      load();
+      await screen.settle(() => expect(image()!.hidden).toBe(false));
 
-    screen.key("ArrowDown");
-    await screen.settle(() => expect(image()?.getAttribute("src")).toBe("/image/2"));
-    image()!.dispatchEvent(new Event("load"));
-    expect(image()!.hidden).toBe(false);
+      await moveTo("ArrowDown", "/image/2");
+      await moveTo("ArrowUp", "/image/1");
+      load();
+      await screen.settle(() => expect(image()!.hidden).toBe(false));
+    });
+
+    test("読み終わっても、描ける用意ができるまでは出さない", async () => {
+      const decoding = deferred<void>();
+      vi.spyOn(image()!, "decode").mockReturnValue(decoding.promise);
+      load();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(image()!.hidden).toBe(true);
+      decoding.resolve(undefined);
+      await screen.settle(() => expect(image()!.hidden).toBe(false));
+    });
+
+    test("読み終わった画像は、decode() を断られても出す", async () => {
+      vi.spyOn(image()!, "decode").mockRejectedValue(new Error("断る"));
+      load();
+      await screen.settle(() => expect(image()!.hidden).toBe(false));
+    });
+
+    test("読めなかった画像は出さず、次に選んだ画像は出す", async () => {
+      image()!.dispatchEvent(new Event("error"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(image()!.hidden).toBe(true);
+
+      await moveTo("ArrowDown", "/image/2");
+      load();
+      await screen.settle(() => expect(image()!.hidden).toBe(false));
+    });
   });
 
   test("一度出した行のプレビューは取り直さない。開き直したら取り直す", async () => {

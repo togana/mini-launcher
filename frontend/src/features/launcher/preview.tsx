@@ -14,8 +14,7 @@ export function Preview(props: { shown?: Shown; visible: boolean; ref: (el: HTML
   return (
     <section id="preview" aria-label="プレビュー" class={[styles.section, { [hidden]: !props.visible }]}>
       <div ref={props.ref} id="preview-body" class={styles.body({ image: !!props.shown?.content.image })}>
-        {/* keyed にして、画像が変わるたびに img を作り直す。使い回すと、次の画像を読み終わるまで前の画像が残り、
-            読めずに外した img も戻らない。 */}
+        {/* keyed にして、画像が変わるたびに img を作り直す。使い回すと、次の画像を読み終わるまで前の画像が残る。 */}
         <Show
           when={props.shown?.content.image}
           keyed
@@ -36,9 +35,16 @@ export function Preview(props: { shown?: Shown; visible: boolean; ref: (el: HTML
   );
 }
 
-// 読み終わるまでは、空の枠が見えないように隠しておく。
+// 空の枠が一瞬見えないように、描ける用意（decode）ができるまで隠しておく。読めない画像は、隠したままにする。
+// decode() は、src が入る前に呼ぶと断られるので、読み終わってから呼ぶ。
 // draggable は、false でなく文字で渡す（Solid は、false なら属性ごと消す）。
 function PreviewImage(props: { src: string }) {
+  function show(event: { currentTarget: HTMLImageElement }) {
+    const image = event.currentTarget;
+    const reveal = () => (image.hidden = false);
+    image.decode().then(reveal, reveal);
+  }
+
   return (
     <img
       src={props.src}
@@ -47,8 +53,7 @@ function PreviewImage(props: { src: string }) {
       decoding="async"
       hidden
       class={styles.image}
-      onLoad={(event) => (event.currentTarget.hidden = false)}
-      onError={(event) => event.currentTarget.remove()}
+      onLoad={show}
     />
   );
 }
