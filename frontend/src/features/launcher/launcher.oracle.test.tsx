@@ -2,7 +2,7 @@
 この oracle は、ランチャーとクリップボード履歴の一覧の約束を受け持つ。Go の返事がいつ、どの順に届いても、↵ は打った文字の結果に、
 ⌃X は選んだ行に効き、選んだ行も、読んでいたプレビューも、勝手に変わらない。受け持つコードは create-launcher.ts#createLauncher。
 キーとマウスと知らせは、画面（create-panel.ts）を通して送る。検索の欄がつづりを確認しないことと、画像を持ち出せないことと、選んだ画像が
-プレビューに出ることも受け持つ（header.tsx#Header、result-list.tsx#RowImage、preview.tsx#DecodedImage）。
+プレビューに出ることも受け持つ（header.tsx#Header、result-list.tsx#RowImage、preview.tsx#PreviewImage）。
 
 ```ts
 a ↵（a の結果が来る前に）              // → a の結果の先頭を実行する。前の一覧の行は実行しない
@@ -925,7 +925,7 @@ oracleProperty({
 oracleProperty({
   ...shared,
   id: "held images",
-  owns: ["src/features/launcher/result-list.tsx#RowImage", "src/features/launcher/preview.tsx#DecodedImage"],
+  owns: ["src/features/launcher/result-list.tsx#RowImage", "src/features/launcher/preview.tsx#PreviewImage"],
   law: {
     statement: "どんな結果やプレビューが出ていても、その画像はブラウザのドラッグで持ち出せない。",
     authority: "Decision by togana (GitHub togana), 2026-12-26: どんな結果やプレビューが出ていても、その画像はブラウザのドラッグで持ち出せない",
@@ -949,7 +949,7 @@ oracleProperty({
 oracleProperty({
   ...shared,
   id: "shown image",
-  owns: ["src/features/launcher/preview.tsx#DecodedImage"],
+  owns: ["src/features/launcher/preview.tsx#PreviewImage"],
   law: {
     statement: "履歴で画像の行を選び、その画像を読み込めたら、プレビューに出る。",
     authority: "Decision by togana (GitHub togana), 2026-12-26: 履歴で画像の行を選び、その画像を読み込めたら、プレビューに出る",
