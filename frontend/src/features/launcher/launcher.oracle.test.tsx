@@ -1,7 +1,8 @@
 /*
 この oracle は、ランチャーとクリップボード履歴の一覧の約束を受け持つ。Go の返事がいつ、どの順に届いても、↵ は打った文字の結果に、
 ⌃X は選んだ行に効き、選んだ行も、読んでいたプレビューも、勝手に変わらない。受け持つコードは create-launcher.ts#createLauncher。
-キーとマウスと知らせは、画面（create-panel.ts）を通して送る。
+キーとマウスと知らせは、画面（create-panel.ts）を通して送る。検索の欄がつづりを確認しないことと、画像を持ち出せないことも受け持つ
+（header.tsx#Header、result-list.tsx#RowImage、preview.tsx#DecodedImage）。
 
 ```ts
 a ↵（a の結果が来る前に）              // → a の結果の先頭を実行する。前の一覧の行は実行しない
@@ -11,6 +12,7 @@ a ↵ b（a の結果が来る前に）            // → 打ち直したので�
 ↵ が失敗、一覧が変わった知らせ           // → 検索し直しが何度起きても、実行しようとした行のまま
 知らせの前に頼んだプレビュー             // → 知らせのあとに届いても、覚えておいて出したりしない
 プレビューを送って読む、履歴が増えた知らせ  // → 取り直しても、読んでいた位置のまま
+一覧かプレビューの画像をドラッグする       // → 画像は持ち出せない
 ```
 
 なぜ ↵ は「検索の返事が来たら、選んでいる行を実行する」では足りないのか。返事が来るまで、一覧には前の文字の結果が残っている。
@@ -21,6 +23,11 @@ a ↵ b（a の結果が来る前に）            // → 打ち直したので�
 - 新しいプレビュー（fresh preview）: プレビューの中身と位置、文字を選べること
 - 見える行（seen row）: 一覧を送った位置
 - 結果の言葉（result words）: 行がないときの言葉と、行の「3分前」
+- つづり（plain query）: 検索の欄の、つづりの確認
+- 画像（held images）: 行のアイコンとサムネイル、プレビューの画像の、ドラッグ
+
+あとの 2 つは、欄や画像に止める指定があるかどうかを見る。指定がないと、ブラウザは欄のつづりを確認し、画像を持ち出せるようにするので、
+指定がないことも、破れたものとして数える。
 
 モデルは、出ている一覧がどのビューの、どの文字の結果か（shownFor）を持ち、いまの文字と同じかどうかだけで決める。
 実行が失敗したときは、押す前に見えていたものを、そのまま戻す。検索し直しは、そのあとのふつうの検索と同じに扱う。
@@ -90,6 +97,8 @@ const previewOf = (data: Data, id: string) => {
   return entry ? `${id} の中身 ${entry.version}` : null;
 };
 const isImage = (id: string) => id.startsWith("c") && numberOf(id) % 4 === 0;
+// アイコンの付く行（アプリなど）。
+const isApp = (id: string) => id.startsWith("a") && numberOf(id) > 1;
 const GUIDE: Record<View, string> = { launcher: "", clipboard: "まだ履歴がありません" };
 // 履歴はどれも、画面を開く 58 秒前にコピーしたもの。
 const COPIED = 58_000;
@@ -117,7 +126,10 @@ type Pressed = { row: boolean | null; text: boolean | null; around: boolean };
 type Seen = {
   open: boolean; view: View; typed: string; rows: string[]; selected: string | null; flash: string;
   words: string; times: string[]; listTop: number; preview: string; previewTop: number; pressed: Pressed;
+  spelling: boolean; images: Images;
 };
+// 行ごとの画像と、プレビューの画像を、ドラッグで持ち出せるか。画像がなければ null。
+type Images = { rows: (boolean | null)[]; preview: boolean | null };
 type Call = ["Run" | "Remove", string];
 const STATES = [
   "enter before the result", "enter, then typed on", "enter, then the list changed", "enter on the shown row during a refresh", "moved during a refresh",
@@ -127,7 +139,7 @@ const STATES = [
   "list changed after a failed run", "removed row came back after a failed run", "removal refused after a failed run",
   "first move ignored", "chosen by the mouse", "still pointer", "dragged over a row", "clicked", "click ends a waiting enter", "mouse on a cut row",
   "typing ends the reason", "closed on a reason", "reopened after closing", "known preview shown", "reason expired", "a later reason outlives the first", "search failed", "nothing matched", "guide shown", "blank text", "rows aged", "old rows came back",
-  "list moved down", "list moved up", "result brings the row back", "read again in place", "moved after reading", "image shown", "failed run after reading", "failed run on a row out of sight",
+  "list moved down", "list moved up", "result brings the row back", "read again in place", "moved after reading", "image shown", "icon shown", "thumbnail shown", "failed run after reading", "failed run on a row out of sight",
 ] as const;
 
 function simulate(h: History) {
@@ -445,11 +457,15 @@ function simulate(h: History) {
       flash = "";
     }
     const seen = view === "clipboard" ? preview : null;
+    if (rows.some(isApp)) states.add("icon shown");
+    if (rows.some(isImage)) states.add("thumbnail shown");
     return {
       open, view, typed, rows: [...rows], selected: rows[selected] ?? null, flash, words,
       times: rows.map((id) => (!id.startsWith("c") ? "" : foundAt + COPIED < 60_000 ? "たった今" : "1分前")),
       listTop, preview: seen?.text ?? "", previewTop: seen ? previewTop : 0,
       pressed: { row: rows.length ? true : null, text: seen && !isImage(seen.id) ? false : null, around: true },
+      spelling: false,
+      images: { rows: rows.map((id) => (isApp(id) || isImage(id) ? false : null)), preview: seen?.text && isImage(seen.id) ? false : null },
     };
   });
   return { calls, errors, shown, states: [...states] };
@@ -491,7 +507,7 @@ async function operate(h: History, observe: Observe) {
   let opened = Date.now();
   const item = (view: View) => (id: string): Item => ({
     plugin: view === "launcher" ? "calc" : "clipboard", id, title: id,
-    ...(view === "clipboard" && { time: new Date(opened - COPIED).toISOString() }), ...(isImage(id) && { thumb: `/thumb/${id}` }),
+    ...(view === "clipboard" && { time: new Date(opened - COPIED).toISOString() }), ...(isImage(id) && { thumb: `/thumb/${id}` }), ...(isApp(id) && { icon: `/icon/${id}` }),
   });
   type Held<T> = { answer: () => T | Promise<T>; resolve: (value: T | Promise<T>) => void };
   const searches: Held<Item[]>[] = [];
@@ -544,6 +560,8 @@ async function operate(h: History, observe: Observe) {
     else if (y + ROW > top + HEIGHT) list.scrollTop = y + ROW - HEIGHT;
   });
   const prevented = (el: Element | null | undefined) => (el ? !el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })) : null);
+  // 持ち出せないのは、止める指定が "false" のときだけ。指定がなければ、ブラウザは画像を持ち出せるようにする。
+  const draggable = (img: Element | null | undefined) => (img ? img.getAttribute("draggable") !== "false" : null);
   // マウスの位置。動くたびに変わる。
   let spot = 0;
   const isOpen = () => !backend.argsOf("Hide").some(([token]) => token === screen.token());
@@ -596,6 +614,8 @@ async function operate(h: History, observe: Observe) {
         preview: view === "clipboard" ? (screen.$("#preview-body img")?.getAttribute("src") ?? screen.text("#preview-body")) : "",
         previewTop: view === "clipboard" && body.children.length ? body.scrollTop : 0,
         pressed: { row: prevented(screen.rows()[0]), text: view === "clipboard" ? prevented(body.querySelector("pre")) : null, around: prevented(body) },
+        spelling: screen.input().getAttribute("spellcheck") !== "false",
+        images: { rows: screen.rows().map((row) => draggable(row.querySelector("img"))), preview: view === "clipboard" ? draggable(body.querySelector("img")) : null },
       });
     }
     observe("calls", backend.calls.filter((c) => c.method === "Run" || c.method === "Remove").map((c) => [c.method, c.args[1]]));
@@ -637,7 +657,7 @@ const LIST = [
   constructed("refused after leaving", ["refused after leaving"], "clipboard", 4, [key("remove"), { t: "show", view: "clipboard" }, reply("unremoved"), reply("found")]),
   constructed("the list arrives before the removal", ["still there while removing"], "clipboard", 4, [key("remove"), key("touch"), reply("found")]),
   constructed("reopened", ["reopened"], "clipboard", 3, [{ t: "show", view: "clipboard" }, reply("found")]),
-  constructed("a run refused", ["run failed"], "launcher", 0, [type("a"), reply("found"), key("down"), key("enter"), reply("found")]),
+  constructed("a run refused", ["run failed", "icon shown"], "launcher", 0, [type("a"), reply("found"), key("down"), key("enter"), reply("found")]),
   constructed("an old preview", ["old preview after a change"], "clipboard", 3, [key("down"), key("touch"), reply("found"), reply("previewed", 1), reply("previewed"), key("up"), key("down")]),
   constructed("changed in another view", ["old preview after a change"], "clipboard", 3, [key("down"), key("tab"), key("touch"), key("tab"), reply("found", 1), reply("previewed")]),
   constructed("a run refused, then a new copy", ["list changed after a failed run"], "clipboard", 3, [key("down"), key("enter"), key("add"), reply("found", 1), reply("found")]),
@@ -674,7 +694,7 @@ const LIST = [
   constructed("a run refused after reading", ["failed run after reading"], "clipboard", 3, [key("down"), reply("previewed"), key("read"), key("enter"), reply("found")]),
   constructed("a run refused on a scrolled list", ["run failed"], "clipboard", 5, [...Array<Op>(4).fill(key("down")), ...Array<Op>(3).fill(key("up")), mouse("wheel", 1), key("enter"), reply("found")]),
   constructed("a run refused on a row out of sight", ["failed run on a row out of sight"], "clipboard", 5, [key("down"), mouse("wheel", 3), key("enter"), reply("found")]),
-  constructed("an image", ["image shown"], "clipboard", 5, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("down"), key("up")]),
+  constructed("an image", ["image shown", "thumbnail shown"], "clipboard", 5, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("down"), key("up")]),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
 const AUTHORITY =
@@ -816,5 +836,49 @@ oracleProperty({
   calibrations: [
     { name: "検索に失敗したのに、履歴がないと伝える", law: "result words", history: { constructed: "a search fails" }, corrupt: corrupt("op 2", (v) => ({ ...v, words: GUIDE.clipboard })) },
     { name: "検索し直しても、「3分前」が古いまま", law: "result words", history: { constructed: "rows age" }, corrupt: corrupt("op 3", (v) => ({ ...v, times: v.times.map(() => "たった今") })) },
+  ],
+});
+
+oracleProperty({
+  ...shared,
+  id: "plain query",
+  owns: ["src/app/header.tsx#Header"],
+  law: {
+    statement: "どんな文字を打っても、検索の欄はつづりを確認しない。",
+    authority: "Decision by togana (GitHub togana), 2026-12-26: どんな文字を打っても、検索の欄はつづりを確認しない",
+    limits: `${LIMITS} つづりは、欄の指定（spellcheck）を見る。赤い線が出るかは、ブラウザが決める。`,
+  },
+  histories: histories(),
+  check: (_h, trace, expected) => {
+    for (const [i, want] of expected.shown.entries()) {
+      const verdict = differs(`op ${i + 1}`, "plain query", pick(valueAt(trace, `op ${i + 1}`), "spelling"), pick(want, "spelling"), "検索の欄が、つづりを確認する");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [{ name: "文字を打つと、つづりを確認する", law: "plain query", history: { constructed: "typed after a refusal" }, corrupt: corrupt("op 3", (v) => ({ ...v, spelling: true })) }],
+});
+
+oracleProperty({
+  ...shared,
+  id: "held images",
+  owns: ["src/features/launcher/result-list.tsx#RowImage", "src/features/launcher/preview.tsx#DecodedImage"],
+  law: {
+    statement: "どんな結果やプレビューが出ていても、その画像はブラウザのドラッグで持ち出せない。",
+    authority: "Decision by togana (GitHub togana), 2026-12-26: どんな結果やプレビューが出ていても、その画像はブラウザのドラッグで持ち出せない",
+    limits: `${LIMITS} ドラッグは、画像の指定（draggable）を見る。読めなかった画像は扱わない。`,
+  },
+  histories: histories(),
+  check: (_h, trace, expected) => {
+    for (const [i, want] of expected.shown.entries()) {
+      const verdict = differs(`op ${i + 1}`, "held images", pick(valueAt(trace, `op ${i + 1}`), "images"), pick(want, "images"), "画像を、ドラッグで持ち出せるか、出るはずの画像が出ていない");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [
+    { name: "一覧のアイコンを、ドラッグで持ち出せる", law: "held images", history: { constructed: "a run refused" }, corrupt: corrupt("op 2", (v) => ({ ...v, images: { ...v.images, rows: [null, true, false] } })) },
+    { name: "一覧のサムネイルを、ドラッグで持ち出せる", law: "held images", history: { constructed: "an image" }, corrupt: corrupt("op 1", (v) => ({ ...v, images: { ...v.images, rows: [null, null, null, true, null] } })) },
+    { name: "プレビューの画像を、ドラッグで持ち出せる", law: "held images", history: { constructed: "an image" }, corrupt: corrupt("op 4", (v) => ({ ...v, images: { ...v.images, preview: true } })) },
   ],
 });
