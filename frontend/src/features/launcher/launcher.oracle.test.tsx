@@ -1,8 +1,8 @@
 /*
 この oracle は、ランチャーとクリップボード履歴の一覧の約束を受け持つ。Go の返事がいつ、どの順に届いても、↵ は打った文字の結果に、
 ⌃X は選んだ行に効き、選んだ行も、読んでいたプレビューも、勝手に変わらない。受け持つコードは create-launcher.ts#createLauncher。
-キーとマウスと知らせは、画面（create-panel.ts）を通して送る。検索の欄がつづりを確認しないことと、画像を持ち出せないことも受け持つ
-（header.tsx#Header、result-list.tsx#RowImage、preview.tsx#DecodedImage）。
+キーとマウスと知らせは、画面（create-panel.ts）を通して送る。検索の欄がつづりを確認しないことと、画像を持ち出せないことと、選んだ画像が
+プレビューに出ることも受け持つ（header.tsx#Header、result-list.tsx#RowImage、preview.tsx#DecodedImage）。
 
 ```ts
 a ↵（a の結果が来る前に）              // → a の結果の先頭を実行する。前の一覧の行は実行しない
@@ -13,6 +13,7 @@ a ↵ b（a の結果が来る前に）            // → 打ち直したので�
 知らせの前に頼んだプレビュー             // → 知らせのあとに届いても、覚えておいて出したりしない
 プレビューを送って読む、履歴が増えた知らせ  // → 取り直しても、読んでいた位置のまま
 一覧かプレビューの画像をドラッグする       // → 画像は持ち出せない
+画像の行を選ぶ、画像を読み終わる           // → プレビューに画像が出る
 ```
 
 なぜ ↵ は「検索の返事が来たら、選んでいる行を実行する」では足りないのか。返事が来るまで、一覧には前の文字の結果が残っている。
@@ -25,9 +26,14 @@ a ↵ b（a の結果が来る前に）            // → 打ち直したので�
 - 結果の言葉（result words）: 行がないときの言葉と、行の「3分前」
 - つづり（plain query）: 検索の欄の、つづりの確認
 - 画像（held images）: 行のアイコンとサムネイル、プレビューの画像の、ドラッグ
+- 出た画像（shown image）: 読み終わった画像が、プレビューに出ていること
 
-あとの 2 つは、欄や画像に止める指定があるかどうかを見る。指定がないと、ブラウザは欄のつづりを確認し、画像を持ち出せるようにするので、
-指定がないことも、破れたものとして数える。
+つづりと画像のドラッグは、欄や画像に止める指定があるかどうかを見る。指定がないと、ブラウザは欄のつづりを確認し、画像を持ち出せるように
+するので、指定がないことも、破れたものとして数える。
+
+出た画像は、ブラウザの決まりがないと見分けられない。decode() は、画像の場所（src）が入る前に呼ぶと断られ、その画像があとで読めても、
+やり直されない。テストの環境は、場所がなくても受け付けるので、ドライバーが本物と同じように断る。画像は、並びが決めたときに読み終わる。
+一度読み終わった画像は、行を戻ってきたときなど、次に出すときにはすぐに読み終わる。モデルは、どの画像を読み終わったか（loaded）だけを持つ。
 
 モデルは、出ている一覧がどのビューの、どの文字の結果か（shownFor）を持ち、いまの文字と同じかどうかだけで決める。
 実行が失敗したときは、押す前に見えていたものを、そのまま戻す。検索し直しは、そのあとのふつうの検索と同じに扱う。
@@ -56,10 +62,12 @@ type Op =
   // 一覧を、マウスのホイールで上から n × 40 の所まで送る。
   | { t: "wheel"; n: number }
   | { t: "drop"; n: number }
-  | { t: "found" | "unfound" | "removed" | "unremoved" | "previewed"; n: number };
+  | { t: "found" | "unfound" | "removed" | "unremoved" | "previewed"; n: number }
+  // プレビューが頼んだ画像のどれかを、ブラウザが読み終わる。
+  | { t: "loaded"; n: number };
 type History = { view: View; entries: number; ops: Op[] };
 type Plain = "down" | "up" | "enter" | "remove" | "tab" | "esc" | "add" | "touch" | "wait" | "read";
-type Numbered = "drop" | "found" | "unfound" | "removed" | "unremoved" | "previewed" | "move" | "still" | "drag" | "click" | "wheel";
+type Numbered = "drop" | "found" | "unfound" | "removed" | "unremoved" | "previewed" | "loaded" | "move" | "still" | "drag" | "click" | "wheel";
 const plain = (t: Plain): fc.Arbitrary<Op> => fc.record({ t: fc.constant(t) });
 const numbered = (t: Numbered): fc.Arbitrary<Op> => fc.record({ t: fc.constant(t), n: fc.nat(3) });
 // 「 」は空白だけ、「 z 」はどのビューでも一致しない。
@@ -72,6 +80,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 3, arbitrary: fc.record({ t: fc.constant("type" as const), text: fc.constantFrom(...TEXTS) }) },
   { weight: 3, arbitrary: numbered("previewed") },
   { weight: 2, arbitrary: numbered("removed") },
+  { weight: 2, arbitrary: numbered("loaded") },
   { weight: 2, arbitrary: numbered("move") },
   ...[plain("up"), plain("tab"), plain("esc"), plain("add"), plain("touch"), plain("wait"), plain("read"), numbered("drop"), numbered("unfound"), numbered("unremoved"), numbered("still"), numbered("drag"), numbered("click"), numbered("wheel")].map((arbitrary) => ({ weight: 1, arbitrary })),
   { weight: 2, arbitrary: fc.record({ t: fc.constant("show" as const), view: fc.constantFrom<View>("launcher", "clipboard") }) },
@@ -126,10 +135,11 @@ type Pressed = { row: boolean | null; text: boolean | null; around: boolean };
 type Seen = {
   open: boolean; view: View; typed: string; rows: string[]; selected: string | null; flash: string;
   words: string; times: string[]; listTop: number; preview: string; previewTop: number; pressed: Pressed;
-  spelling: boolean; images: Images;
+  spelling: boolean; images: Images; picture: string | null;
 };
 // 行ごとの画像と、プレビューの画像を、ドラッグで持ち出せるか。画像がなければ null。
 type Images = { rows: (boolean | null)[]; preview: boolean | null };
+// picture は、プレビューに見えている画像。
 type Call = ["Run" | "Remove", string];
 const STATES = [
   "enter before the result", "enter, then typed on", "enter, then the list changed", "enter on the shown row during a refresh", "moved during a refresh",
@@ -140,6 +150,7 @@ const STATES = [
   "first move ignored", "chosen by the mouse", "still pointer", "dragged over a row", "clicked", "click ends a waiting enter", "mouse on a cut row",
   "typing ends the reason", "closed on a reason", "reopened after closing", "known preview shown", "reason expired", "a later reason outlives the first", "search failed", "nothing matched", "guide shown", "blank text", "rows aged", "old rows came back",
   "list moved down", "list moved up", "result brings the row back", "read again in place", "moved after reading", "image shown", "icon shown", "thumbnail shown", "failed run after reading", "failed run on a row out of sight",
+  "picture shown", "picture shown again", "loaded out of sight", "failed run on a picture",
 ] as const;
 
 function simulate(h: History) {
@@ -186,6 +197,9 @@ function simulate(h: History) {
   let memory = new Map<string, string>();
   // プレビューに出ている行と、その中身。
   let preview: { id: string; text: string } | null = null;
+  // プレビューが頼んで、まだ読み終わっていない画像と、読み終わった画像。
+  const loading: string[] = [];
+  const loaded = new Set<string>();
   // はじめに出ている行の中身は、もう届いている。
   if (view === "clipboard" && rows.length) {
     preview = { id: rows[0], text: previewOf(data, rows[0])! };
@@ -252,6 +266,7 @@ function simulate(h: History) {
     if (id === undefined) return;
     calls.push(["Run", id]);
     if (breaks(id) && previewTop) states.add("failed run after reading");
+    if (breaks(id) && view === "clipboard" && loaded.has(preview?.text ?? "")) states.add("failed run on a picture");
     if (breaks(id) && !inSight(rows.length, listTop).includes(selected)) states.add("failed run on a row out of sight");
     const before = { typed, shownFor, rows, selected, visit, listTop, preview, previewTop };
     clear();
@@ -362,6 +377,12 @@ function simulate(h: History) {
           if (isImage(answer.id)) states.add("image shown");
         }
       }
+    } else if (op.t === "loaded") {
+      const [picture] = loading.splice(loading.length ? op.n % loading.length : 0, 1);
+      if (picture) {
+        if (preview?.text !== picture) states.add("loaded out of sight");
+        loaded.add(picture);
+      }
     } else if (op.t === "removed" || op.t === "unremoved") {
       const [answer] = removing.splice(removing.length ? op.n % removing.length : 0, 1);
       if (answer) {
@@ -457,6 +478,10 @@ function simulate(h: History) {
       flash = "";
     }
     const seen = view === "clipboard" ? preview : null;
+    const image = seen?.text && isImage(seen.id) ? seen.text : null;
+    const picture = image && loaded.has(image) ? image : null;
+    if (picture) states.add(op.t === "loaded" ? "picture shown" : "picture shown again");
+    else if (image && !loading.includes(image)) loading.push(image);
     if (rows.some(isApp)) states.add("icon shown");
     if (rows.some(isImage)) states.add("thumbnail shown");
     return {
@@ -465,7 +490,8 @@ function simulate(h: History) {
       listTop, preview: seen?.text ?? "", previewTop: seen ? previewTop : 0,
       pressed: { row: rows.length ? true : null, text: seen && !isImage(seen.id) ? false : null, around: true },
       spelling: false,
-      images: { rows: rows.map((id) => (isApp(id) || isImage(id) ? false : null)), preview: seen?.text && isImage(seen.id) ? false : null },
+      images: { rows: rows.map((id) => (isApp(id) || isImage(id) ? false : null)), preview: image ? false : null },
+      picture,
     };
   });
   return { calls, errors, shown, states: [...states] };
@@ -562,6 +588,31 @@ async function operate(h: History, observe: Observe) {
   const prevented = (el: Element | null | undefined) => (el ? !el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })) : null);
   // 持ち出せないのは、止める指定が "false" のときだけ。指定がなければ、ブラウザは画像を持ち出せるようにする。
   const draggable = (img: Element | null | undefined) => (img ? img.getAttribute("draggable") !== "false" : null);
+  // 画像の読み込み。本物のブラウザと同じに、decode() は、画像の場所がまだなければ断り、途中で場所が変わっても断る。読み終わったら知らせ、
+  // 一度読み終わった画像は、次からはすぐに読み終わる。
+  const loading: string[] = [];
+  const loaded = new Set<string>();
+  const told = new Map<Element, string>();
+  let decodes: { img: Element; src: string; resolve: () => void; reject: (reason: unknown) => void }[] = [];
+  const refusal = () => new DOMException("The source image cannot be decoded.", "EncodingError");
+  const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(function (this: HTMLImageElement) {
+    const src = this.getAttribute("src");
+    return src ? new Promise((resolve, reject) => decodes.push({ img: this, src, resolve, reject })) : Promise.reject(refusal());
+  });
+  const browse = () => {
+    const img = body.querySelector("img");
+    const src = img?.getAttribute("src");
+    if (img && src && !loaded.has(src) && !loading.includes(src)) loading.push(src);
+    if (img && src && loaded.has(src) && told.get(img) !== src) {
+      told.set(img, src);
+      img.dispatchEvent(new Event("load"));
+    }
+    decodes = decodes.filter((d) => {
+      if (d.img.getAttribute("src") !== d.src) d.reject(refusal());
+      else if (loaded.has(d.src)) d.resolve();
+      else return true;
+    });
+  };
   // マウスの位置。動くたびに変わる。
   let spot = 0;
   const isOpen = () => !backend.argsOf("Hide").some(([token]) => token === screen.token());
@@ -575,7 +626,9 @@ async function operate(h: History, observe: Observe) {
         backend.emit("changed", "clipboard");
       } else if (op.t === "found" || op.t === "unfound") give(searches, op.n, op.t === "found");
       else if (op.t === "previewed") give(previews, op.n);
-      else if (op.t === "removed" || op.t === "unremoved") give(removals, op.n, op.t === "removed");
+      else if (op.t === "loaded") {
+        for (const src of loading.splice(loading.length ? op.n % loading.length : 0, 1)) loaded.add(src);
+      } else if (op.t === "removed" || op.t === "unremoved") give(removals, op.n, op.t === "removed");
       else if (op.t === "show") screen.show(op.view);
       else if (!isOpen()) {
         // 隠れているあいだは、キーもマウスも届かない。
@@ -597,10 +650,13 @@ async function operate(h: History, observe: Observe) {
       // 閉じるときは、空の画面が描き終わるのを待つので、そのあいだに一度描く。
       await vi.advanceTimersByTimeAsync(10);
       layout();
-      await vi.advanceTimersByTimeAsync(took(op) - 10);
+      await vi.advanceTimersByTimeAsync(took(op) - 30);
+      browse();
+      await vi.advanceTimersByTimeAsync(20);
       layout();
       const view = screen.mode() as View;
       const flash = screen.hints();
+      const image = view === "clipboard" ? body.querySelector("img") : null;
       observe(`op ${i + 1}`, {
         open: isOpen(),
         view,
@@ -615,12 +671,14 @@ async function operate(h: History, observe: Observe) {
         previewTop: view === "clipboard" && body.children.length ? body.scrollTop : 0,
         pressed: { row: prevented(screen.rows()[0]), text: view === "clipboard" ? prevented(body.querySelector("pre")) : null, around: prevented(body) },
         spelling: screen.input().getAttribute("spellcheck") !== "false",
-        images: { rows: screen.rows().map((row) => draggable(row.querySelector("img"))), preview: view === "clipboard" ? draggable(body.querySelector("img")) : null },
+        images: { rows: screen.rows().map((row) => draggable(row.querySelector("img"))), preview: draggable(image) },
+        picture: image && !image.hidden ? image.getAttribute("src") : null,
       });
     }
     observe("calls", backend.calls.filter((c) => c.method === "Run" || c.method === "Remove").map((c) => [c.method, c.args[1]]));
   } finally {
     scroll.mockRestore();
+    decode.mockRestore();
     screen.dispose();
   }
 }
@@ -695,6 +753,11 @@ const LIST = [
   constructed("a run refused on a scrolled list", ["run failed"], "clipboard", 5, [...Array<Op>(4).fill(key("down")), ...Array<Op>(3).fill(key("up")), mouse("wheel", 1), key("enter"), reply("found")]),
   constructed("a run refused on a row out of sight", ["failed run on a row out of sight"], "clipboard", 5, [key("down"), mouse("wheel", 3), key("enter"), reply("found")]),
   constructed("an image", ["image shown", "thumbnail shown"], "clipboard", 5, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("down"), key("up")]),
+  constructed("an image loads", ["picture shown", "picture shown again"], "clipboard", 5, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), reply("loaded"), key("down"), key("up")]),
+  constructed("an image loads out of sight", ["loaded out of sight", "picture shown again"], "clipboard", 5, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("down"), reply("loaded"), key("up")]),
+  constructed("an image changes", ["picture shown"], "clipboard", 4, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), reply("loaded"), key("touch"), reply("found"), reply("previewed", 2), reply("loaded")]),
+  constructed("an image changes while loading", ["picture shown"], "clipboard", 4, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("touch"), reply("found"), reply("previewed", 2), reply("loaded", 1)]),
+  constructed("a run refused on an image", ["failed run on a picture"], "clipboard", 5, [...Array<Op>(3).fill(key("add")), reply("found", 2), ...Array<Op>(3).fill(key("up")), reply("previewed", 3), reply("loaded"), key("enter"), reply("found", 2)]),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
 const AUTHORITY =
@@ -880,5 +943,29 @@ oracleProperty({
     { name: "一覧のアイコンを、ドラッグで持ち出せる", law: "held images", history: { constructed: "a run refused" }, corrupt: corrupt("op 2", (v) => ({ ...v, images: { ...v.images, rows: [null, true, false] } })) },
     { name: "一覧のサムネイルを、ドラッグで持ち出せる", law: "held images", history: { constructed: "an image" }, corrupt: corrupt("op 1", (v) => ({ ...v, images: { ...v.images, rows: [null, null, null, true, null] } })) },
     { name: "プレビューの画像を、ドラッグで持ち出せる", law: "held images", history: { constructed: "an image" }, corrupt: corrupt("op 4", (v) => ({ ...v, images: { ...v.images, preview: true } })) },
+  ],
+});
+
+oracleProperty({
+  ...shared,
+  id: "shown image",
+  owns: ["src/features/launcher/preview.tsx#DecodedImage"],
+  law: {
+    statement: "履歴で画像の行を選び、その画像を読み込めたら、プレビューに出る。",
+    authority: "Decision by togana (GitHub togana), 2026-12-26: 履歴で画像の行を選び、その画像を読み込めたら、プレビューに出る",
+    limits: `${LIMITS} 出ているかは、画像が隠れていない（hidden でない）ことで見る。読み終わる前に何が見えるかは決めない。読めなかった画像は扱わない。`,
+  },
+  histories: histories(),
+  check: (_h, trace, expected) => {
+    for (const [i, want] of expected.shown.entries()) {
+      if (!want.picture) continue;
+      const verdict = differs(`op ${i + 1}`, "shown image", pick(valueAt(trace, `op ${i + 1}`), "picture"), pick(want, "picture"), "読み込めた画像が、プレビューに出ていない");
+      if (verdict) return verdict;
+    }
+    return pass;
+  },
+  calibrations: [
+    { name: "画像を読み終わっても、隠れたまま", law: "shown image", history: { constructed: "an image loads" }, corrupt: corrupt("op 5", (v) => ({ ...v, picture: null })) },
+    { name: "行を戻ってくると、読み終わっている画像が隠れたまま", law: "shown image", history: { constructed: "an image loads" }, corrupt: corrupt("op 7", (v) => ({ ...v, picture: null })) },
   ],
 });
