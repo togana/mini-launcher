@@ -5,6 +5,7 @@ import { Glyph } from "../ui/glyph";
 import { focusRing, hidden } from "../ui/styles";
 
 // 上の帯。一覧のビューでは検索欄、設定画面では見出しを出す。右にビューの切り替えと設定のボタン。
+// spellcheck は、false でなく文字で渡す（Solid は、false なら属性ごと消す）。
 export function Header(props: {
   glyph?: string;
   inSettings: boolean;
@@ -35,7 +36,7 @@ export function Header(props: {
         autocomplete="off"
         autocorrect="off"
         autocapitalize="off"
-        spellcheck={false}
+        spellcheck="false"
         autofocus
         placeholder={props.placeholder}
         onInput={() => props.onInput()}
