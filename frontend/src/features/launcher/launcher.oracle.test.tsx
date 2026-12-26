@@ -750,6 +750,7 @@ const LIST = [
   constructed("reading while the list changes", ["read again in place"], "clipboard", 3, [key("read"), key("add"), reply("found"), reply("previewed")]),
   constructed("moved after reading", ["moved after reading"], "clipboard", 3, [key("down"), reply("previewed"), key("read"), key("up"), key("read"), key("down")]),
   constructed("a run refused after reading", ["failed run after reading"], "clipboard", 3, [key("down"), reply("previewed"), key("read"), key("enter"), reply("found")]),
+  constructed("a run refused before the preview", ["run failed"], "clipboard", 3, [key("down"), key("enter"), reply("previewed", 1)]),
   constructed("a run refused on a scrolled list", ["run failed"], "clipboard", 5, [...Array<Op>(4).fill(key("down")), ...Array<Op>(3).fill(key("up")), mouse("wheel", 1), key("enter"), reply("found")]),
   constructed("a run refused on a row out of sight", ["failed run on a row out of sight"], "clipboard", 5, [key("down"), mouse("wheel", 3), key("enter"), reply("found")]),
   constructed("an image", ["image shown", "thumbnail shown"], "clipboard", 5, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("down"), key("up")]),
