@@ -8,10 +8,14 @@
 影の付いた矢印のあとに、文字を置く           // → 文字に影は移らない。順を入れ替えても、どちらの絵も同じ
 太さ「大」の囲いの線から、画面で 10px 外      // → つかめる（線の半分 4px と、つかみしろ 6px）。10.5px 外ではつかめない
 100 行の文字の上でマウスを動かし続ける        // → 幅を測るのは、行ごとに 1 回だけ
+選んである文字を、何コマも引いて動かす        // → 幅は 1 回も測り直さない
 ```
 
 影・点線・色は、canvas が覚えている設定で決まり、次に描くものへそのまま残る。だから、1 つの図形だけを描いて確かめても、
 設定の消し忘れは見えない。並びでは、種類の違う図形と、選んだ印・つまみを、いろいろな順に重ねて描く。
+
+動かした文字は新しい図形になるので、幅を図形ごとに覚えるだけだと、選んだ印を描くコマごとに測り直す。描き直しは 1 コマに
+1 回へまとまるので、一度に引いて離しても見えない。並びでは、1 コマずつ描かせながら引き、途中で esc を押すこともある。
 
 - 図形の絵（shape picture）
 - つかめる範囲（grab reach）
@@ -372,7 +376,8 @@ const SLACK = 6;
 const HOLD = 8;
 // つまみの距離は、小さい図形では、大きさのこの割合まで。
 const SHARE = 1 / 3;
-type Shaped = { kind: Kind; size: number; zoom: number; turn: number; small: boolean };
+// was は、置いたときの太さ（文字なら大きさ）。size と違えば、置いたあとに選んで size へ変える。
+type Shaped = { kind: Kind; size: number; was: number; zoom: number; turn: number; small: boolean };
 type Grabs = "end" | "corner" | "line" | "text" | "nothing";
 type Spot = { name: string; at: Point; grabs: Grabs };
 const TURNS: Point[] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -434,10 +439,12 @@ function spotsOf(h: Shaped): Spot[] {
     }
     return out;
   }
-  // 押した所が 1 行目の縦の中央で、左端。いちばん長い行は 2 文字（1 文字は、文字の大きさの半分の幅）。
+  // 押した所が、置いたときの 1 行目の縦の中央で、左端。あとで大きさを変えても、上端は動かない。
+  // いちばん長い行は 2 文字（1 文字は、文字の大きさの半分の幅）。
   const px = FONTS[h.size];
   const [x, y] = CENTER;
-  const [top, bottom] = [y - (px * LINE) / 2, y + 1.5 * px * LINE];
+  const top = y - (FONTS[h.was] * LINE) / 2;
+  const bottom = top + 2 * px * LINE;
   pair("文字の左", [x, y], [-1, 0], SLACK, "text", "nothing");
   pair("文字の右", [x + px, y], [1, 0], SLACK, "text", "nothing");
   pair("文字の上", [x + 4, top], [0, -1], SLACK, "text", "nothing");
@@ -451,16 +458,27 @@ const expectedGrabs = (h: Shaped) => [...spotsOf(h), ...(hasHead(h) ? HEAD : [])
 
 const SHAPED: Shaped[] = KINDS.flatMap((kind) =>
   [0, 1, 2].flatMap((size) =>
-    [1, 0.5, 0.37].flatMap((zoom) => (kind === "text" ? [0] : [0, 1, 2, 3]).flatMap((turn) => (kind === "text" ? [false] : [false, true]).map((small) => ({ kind, size, zoom, turn, small })))),
+    [1, 0.5, 0.37].flatMap((zoom) => (kind === "text" ? [0] : [0, 1, 2, 3]).flatMap((turn) => (kind === "text" ? [false] : [false, true]).map((small): Shaped => ({ kind, size, was: size, zoom, turn, small })))),
   ),
-);
-const shapedName = (h: Shaped) => `${h.kind} size ${h.size} zoom ${h.zoom} turn ${h.turn}${h.small ? " small" : ""}`;
-const grabStates = (h: Shaped) => new Set([h.kind, h.small ? "small" : "large", h.zoom === 0.37 ? "shrunk by an uneven zoom" : h.zoom < 1 ? "shrunk" : "full size", ...expectedGrabs(h).map((s) => `grabs ${s.grabs}`)]);
+).flatMap((h) => (h.kind === "text" ? [h, { ...h, was: (h.size + 1) % 3 }] : [h]));
+const shapedName = (h: Shaped) => `${h.kind} size ${h.size} zoom ${h.zoom} turn ${h.turn}${h.small ? " small" : ""}${h.was === h.size ? "" : ` was ${h.was}`}`;
+const grabStates = (h: Shaped) => new Set([h.kind, h.small ? "small" : "large", ...(h.was === h.size ? [] : ["resized after placing"]), h.zoom === 0.37 ? "shrunk by an uneven zoom" : h.zoom < 1 ? "shrunk" : "full size", ...expectedGrabs(h).map((s) => `grabs ${s.grabs}`)]);
 
 async function grabDriver(h: Shaped, observe: Observe) {
   await opened(h.zoom, async (screen) => {
-    press(screen, `size-${h.size + 1}`);
+    press(screen, `size-${h.was + 1}`);
     place(screen, h.kind, ...strokeOf(h), TEXT);
+    if (h.was !== h.size) {
+      const on: Point = [CENTER[0] + 3, CENTER[1]];
+      screen.moveTo(...on);
+      screen.press(...on);
+      screen.release(...on);
+      flush();
+      press(screen, `size-${h.size + 1}`);
+      // 選んだままだと、帯に「動かす」が出ない。
+      screen.key("Escape");
+      flush();
+    }
     await nextFrame();
     const seen = () => {
       const hints = screen.hints();
@@ -508,20 +526,22 @@ oracleProperty({
     limits:
       "境目は、線からまっすぐ外へ離れた所だけを見る（矢印の端の斜め外は、6px 以内でつかめることだけを見て、どこまで先かは決めていない）。斜めの矢印の境目は見ない（向きは、上下左右の 4 つ）。矢じりの広さは、画面に見えている形から測る。重なった図形のどれをつかむかは、ここでは見ない。",
   },
-  histories: { enumerated: SHAPED, states: ["arrow", "rect", "text", "small", "large", "shrunk", "shrunk by an uneven zoom", "full size", "grabs end", "grabs corner", "grabs line", "grabs text", "grabs nothing"], measured: [] },
+  histories: { enumerated: SHAPED, states: ["arrow", "rect", "text", "small", "large", "resized after placing", "shrunk", "shrunk by an uneven zoom", "full size", "grabs end", "grabs corner", "grabs line", "grabs text", "grabs nothing"], measured: [] },
   check: (_, trace, expected) => differs("grabs", "grab reach", valueAt(trace, "grabs"), expected, "つかめる範囲が、約束と違う") ?? pass,
   calibrations: [
     { name: "ちょうど 6px では、軸をつかめない", law: "grab reach", history: { enumerated: "arrow size 1 zoom 1 turn 0" }, corrupt: regrab("軸の右 8.5px", "nothing") },
     { name: "辺の外 6.5px でも、囲いをつかめる", law: "grab reach", history: { enumerated: "rect size 2 zoom 0.5 turn 2" }, corrupt: regrab("辺 1,0 の外 10.5px", "line") },
     { name: "小さい囲いでも、つまみを 8px までつかめる", law: "grab reach", history: { enumerated: "rect size 0 zoom 1 turn 0 small" }, corrupt: regrab("角 -1,-1 の横 5.5px", "corner") },
+    { name: "文字を大きくしても、置いたときの幅のままつかめる", law: "grab reach", history: { enumerated: "text size 2 zoom 1 turn 0 was 0" }, corrupt: regrab("文字の右 6px", "nothing") },
     { name: "倍率を半分にすると、文字のつかみしろも半分になる", law: "grab reach", history: { enumerated: "text size 1 zoom 0.5 turn 0" }, corrupt: regrab("文字の左 6px", "nothing") },
   ],
 });
 
 // ── 長い文字: 並びとモデル ──────────────────────────────────
 
-// up は、いちばん下の行をつかんで、上へ動かす行の数。
-type LongStep = { t: "hover" } | { t: "pick" } | { t: "color"; i: number } | { t: "size"; i: number } | { t: "up"; lines: number };
+// up は、いちばん下の行をつかんで、lines 行ぶん上へ動かすこと。frames 回に分けて動かし、そのたびに描かせる。
+// giveUp なら、離す前に esc でやめる。
+type LongStep = { t: "hover" } | { t: "pick" } | { t: "color"; i: number } | { t: "size"; i: number } | { t: "up"; lines: number; frames: number; giveUp: boolean };
 type Long = { lines: number; steps: LongStep[] };
 const longArb: fc.Arbitrary<Long> = fc.record({
   lines: fc.integer({ min: 1, max: 60 }),
@@ -531,7 +551,7 @@ const longArb: fc.Arbitrary<Long> = fc.record({
       fc.record({ t: fc.constant("pick" as const) }),
       fc.record({ t: fc.constant("color" as const), i: fc.nat(5) }),
       fc.record({ t: fc.constant("size" as const), i: fc.nat(2) }),
-      fc.record({ t: fc.constant("up" as const), lines: fc.integer({ min: 1, max: 40 }) }),
+      fc.record({ t: fc.constant("up" as const), lines: fc.integer({ min: 1, max: 40 }), frames: fc.integer({ min: 1, max: 4 }), giveUp: fc.boolean() }),
     ),
     { maxLength: 6 },
   ),
@@ -570,11 +590,14 @@ function layLong(h: Long) {
       // つかんだ所は、画像の端から 16px 内側にとどまる。文字を小さくしたあとは、つかむ所がもっと上にあり、下へ動くこともある。
       to = [x, Math.max(y - step.lines * now.px * LINE, 20)];
       const by = to[1] - y;
-      now = { ...now, top: now.top + (Math.abs(by) < 3 ? 0 : by), picked: true };
+      const moves = Math.abs(by) >= 3;
+      if (!step.giveUp) now = { ...now, top: now.top + (moves ? by : 0), picked: true };
+      if (moves && step.frames > 1) states.add(before.picked ? "a picked text dragged frame by frame" : "an unpicked text dragged frame by frame");
+      if (moves && step.giveUp) states.add("a drag given up");
     }
     states.add(step.t);
-    // 色・大きさ・場所が変わったときだけ、測り直してよい。
-    const fresh = now.top !== before.top || now.px !== before.px || now.color !== before.color;
+    // 色か大きさが変わったときだけ、測り直してよい。
+    const fresh = now.px !== before.px || now.color !== before.color;
     after.push({ drawn: drawnOf(now), fresh, at: grip(before), to });
   }
   if (h.lines > 40) states.add("many lines");
@@ -584,8 +607,16 @@ function layLong(h: Long) {
 async function longDriver(h: Long, observe: Observe) {
   const plan = layLong(h);
   await opened(1, async (screen) => {
-    place(screen, "text", LONG_AT, LONG_AT, Array.from({ length: h.lines }, (_, i) => lineText(i)).join("\n"));
+    press(screen, "tool-text");
+    screen.press(...LONG_AT);
+    screen.release(...LONG_AT);
+    flush();
+    screen.write(Array.from({ length: h.lines }, (_, i) => lineText(i)).join("\n"));
+    flush();
+    // 打っている途中に入力欄のために測ったぶんは数えず、置くところから数える。
     let from = screen.measured().length;
+    screen.key("Enter", { code: "Enter" });
+    flush();
     const look = async (k: number) => {
       await nextFrame();
       const lines = (op: string) => screen.paints().filter((p) => p.op === op).map((p) => Number(String(p.args[0]).slice(1)));
@@ -606,7 +637,13 @@ async function longDriver(h: Long, observe: Observe) {
       else if (step.t === "size") press(screen, `size-${step.i + 1}`);
       else {
         screen.press(...at);
-        if (to) screen.moveTo(...to);
+        if (step.t === "up") {
+          for (let i = 1; i <= step.frames; i++) {
+            screen.moveTo(at[0] + ((to![0] - at[0]) * i) / step.frames, at[1] + ((to![1] - at[1]) * i) / step.frames);
+            await nextFrame();
+          }
+          if (step.giveUp) screen.key("Escape");
+        }
         screen.release(...(to ?? at));
         flush();
       }
@@ -615,11 +652,14 @@ async function longDriver(h: Long, observe: Observe) {
   });
 }
 
+const up = (lines: number, frames = 1, giveUp = false): LongStep => ({ t: "up", lines, frames, giveUp });
 const LONGS = [
   { name: "hovering over many lines", enters: ["hover", "many lines", "lines far below the image"], build: (_: Long): Long => ({ lines: 60, steps: [{ t: "hover" }, { t: "hover" }] }) },
   { name: "a picked text, recolored and resized", enters: ["pick", "color", "size"], build: (_: Long): Long => ({ lines: 5, steps: [{ t: "pick" }, { t: "hover" }, { t: "color", i: 2 }, { t: "hover" }, { t: "size", i: 2 }, { t: "hover" }] }) },
-  { name: "pushed far above the image", enters: ["up", "lines far above the image"], build: (_: Long): Long => ({ lines: 60, steps: [{ t: "up", lines: 40 }, { t: "hover" }, { t: "up", lines: 14 }] }) },
-  { name: "shrunk above the image, then pulled back", enters: ["up", "size"], build: (_: Long): Long => ({ lines: 6, steps: [{ t: "up", lines: 12 }, { t: "size", i: 0 }, { t: "hover" }, { t: "up", lines: 27 }] }) },
+  { name: "pushed far above the image", enters: ["up", "lines far above the image"], build: (_: Long): Long => ({ lines: 60, steps: [up(40), { t: "hover" }, up(14)] }) },
+  { name: "shrunk above the image, then pulled back", enters: ["up", "size"], build: (_: Long): Long => ({ lines: 6, steps: [up(12), { t: "size", i: 0 }, { t: "hover" }, up(27)] }) },
+  { name: "dragged frame by frame", enters: ["an unpicked text dragged frame by frame", "a picked text dragged frame by frame"], build: (_: Long): Long => ({ lines: 5, steps: [up(2, 4), up(1, 4), { t: "hover" }] }) },
+  { name: "picked, then a drag given up", enters: ["pick", "a picked text dragged frame by frame", "a drag given up"], build: (_: Long): Long => ({ lines: 5, steps: [{ t: "pick" }, up(3, 4, true), { t: "hover" }] }) },
 ];
 const LONG_STATES = [...new Set(LONGS.flatMap((c) => c.enters))];
 oracleProperty({
@@ -632,10 +672,10 @@ oracleProperty({
   owns: ["src/features/editor/shapes.ts"],
   law: {
     statement:
-      "置いた文字の幅は、置いたときと、その文字の色・大きさ・場所を変えたときに、行ごとに多くても 1 回しか測らない。マウスを動かしても、選んでも、描き直しても、測り直さない。描くのは、画像に少しでも入っている行と、その上下 10 行まで（行からはみ出す、積み重なる記号のため）で、それより外の行は、塗りも縁取りもしない。",
+      "置いた文字の幅は、置いたときと、その文字の色・大きさを変えたときに、行ごとに多くても 1 回しか測らない。何コマ引いて動かしても、途中でやめても、マウスを動かしても、選んでも、描き直しても、測り直さない。描くのは、画像に少しでも入っている行と、その上下 10 行まで（行からはみ出す、積み重なる記号のため）で、それより外の行は、塗りも縁取りもしない。",
     authority:
-      "Decision by togana (GitHub togana), 2026-12-25: 置いた文字の幅は一度だけ測り、画像の外の行は、はみ出す記号のための 10 行を除いて描かない; shapes.ts の説明「マウスが動くたびに要るので、一度測ったら覚えておく」「積み重なる記号は行からはみ出すので、外の行も OVERHANG 行までは描く」",
-    limits: "かかる時間は測らない（測った回数と、描いた行を見る）。打っている途中と、打ち直しの間は見ない。行は 60 まで、倍率は 1 だけ。",
+      "Decision by togana (GitHub togana), 2026-12-25: 置いた文字の幅は一度だけ測り、画像の外の行は、はみ出す記号のための 10 行を除いて描かない; Decision by togana (GitHub togana), 2026-12-27: 場所を変えただけでは測り直さない。測ってよいのは、置いたときと、色・大きさを変えたときだけ; shapes.ts の説明「マウスが動くたびに要るので、一度測ったら覚えておく」「積み重なる記号は行からはみ出すので、外の行も OVERHANG 行までは描く」",
+    limits: "かかる時間は測らない（測った回数と、描いた行を見る）。打っている途中と、打ち直しの間は見ない。取り消しとやり直しは見ない。行は 60 まで、倍率は 1 だけ。",
   },
   histories: { arbitrary: longArb, states: LONG_STATES, measured: [], runs: 20, fixedSeeds: [1], bases: 1, constructed: LONGS, fixed: [] },
   check: (_, trace, expected) => {
@@ -651,6 +691,9 @@ oracleProperty({
   },
   calibrations: [
     { name: "マウスを動かすたびに、幅を測り直す", law: "long text stays cheap", history: { constructed: "hovering over many lines" }, corrupt: corrupt("step 1", (v) => ({ ...v, measured: 2 })) },
+    { name: "引いているあいだ、コマごとに幅を測り直す", law: "long text stays cheap", history: { constructed: "dragged frame by frame" }, corrupt: corrupt("step 2", (v) => ({ ...v, measured: 4 })) },
+    { name: "離したあとに、幅を 1 回測り直す", law: "long text stays cheap", history: { constructed: "dragged frame by frame" }, corrupt: corrupt("step 1", (v) => ({ ...v, measured: 1 })) },
+    { name: "置いたときに、幅を 2 回測る", law: "long text stays cheap", history: { constructed: "dragged frame by frame" }, corrupt: corrupt("step 0", (v) => ({ ...v, measured: 2 })) },
     { name: "画像の外の行も、すべて描く", law: "long text stays cheap", history: { constructed: "hovering over many lines" }, corrupt: corrupt("step 0", (v) => ({ ...v, filled: Array.from({ length: 60 }, (_, i) => i) })) },
     { name: "上へはみ出した行を、10 行ぶん描かない", law: "long text stays cheap", history: { constructed: "pushed far above the image" }, corrupt: corrupt("step 1", (v) => ({ ...v, filled: v.filled.slice(10), rimmed: v.rimmed.slice(10) })) },
   ],
