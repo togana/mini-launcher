@@ -1,5 +1,10 @@
 # Changelog
 
+## [v2026.1227.0](https://github.com/togana/mini-launcher/compare/v2026.1226.0...v2026.1227.0) - 2026-12-27
+
+- fix: 注釈の文字を引いて動かすあいだ、1コマごとに幅を測り直さないようにする by @togana in https://github.com/togana/mini-launcher/pull/82
+- fix: プレビューの「3分前」を、行と同じに一覧の結果が届いた時刻から数える by @togana in https://github.com/togana/mini-launcher/pull/84
+
 ## [v2026.1226.0](https://github.com/togana/mini-launcher/compare/v2026.1223.1...v2026.1226.0) - 2026-12-26
 
 - fix: 更新の窓で、リリースノートの HTML コメントだけの行を出さない by @togana in https://github.com/togana/mini-launcher/pull/73
