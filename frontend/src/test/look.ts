@@ -29,9 +29,10 @@ const line = (name: string, value: string): [string, string][] => {
 // まとめて書く指定を、辺ごと・項目ごとに直す。どちらの書き方でも、同じものとして読める。
 function expand(name: string, value: string): [string, string][] {
   if (name === "margin" || name === "padding") return four(split(value, /\s/)).map((v, i) => [`${name}-${SIDES[i]}`, v]);
-  if (name === "margin-inline" || name === "padding-inline") {
+  if (/^(margin|padding)-(inline|block)$/.test(name)) {
     const [a, b = a] = split(value, /\s/);
-    return [[name.replace("inline", "left"), a], [name.replace("inline", "right"), b]];
+    const [box, axis] = name.split("-");
+    return (axis === "inline" ? ["left", "right"] : ["top", "bottom"]).map((side, i) => [`${box}-${side}`, [a, b][i]]);
   }
   if (name === "inset") return four(split(value, /\s/)).map((v, i) => [SIDES[i], v]);
   if (name === "outline") return line(name, value);
@@ -63,7 +64,7 @@ function collect(css: string) {
 }
 // クラスの名前に入っている波かっこは、囲いと間違えないように、別の文字にしておく。
 collect(sheet.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\\\{/g, "\u0001").replace(/\\\}/g, "\u0002"));
-const tokens = new Map(rules.flatMap((r) => r.declared.filter(([name]) => name.startsWith("--colors-") || name.startsWith("--fonts-"))));
+const tokens = new Map(rules.flatMap((r) => r.declared.filter(([name]) => /^--(colors|fonts|sizes|spacing)-/.test(name))));
 const resolved = (value: string): string => (value.includes("var(--") ? resolved(value.replace(/var\((--[\w-]+)\)/g, (_, name) => tokens.get(name) ?? "?")) : value);
 
 // el が、規則の相手か。Panda のクラスは名前に記号がたくさん入り、happy-dom の matches では読めないものがあるので、クラスは自分で見る。
@@ -71,17 +72,22 @@ const matches = (el: Element, selector: string) =>
   split(selector.replace(/\\,/g, "\u0003"), /,/).some((one) => {
     const [, name, rest] = /^\.((?:\\.|[\w\u0003-]|[^\0-\x7f])+)(.*)$/.exec(one) ?? [];
     if (!name) return el.matches(one);
-    return el.classList.contains(name.replace(/\\(.)/g, "$1").replace(/\u0003/g, ",")) && (!rest || el.matches(rest));
+    return el.classList.contains(name.replace(/\\(.)/g, "$1").replace(/\u0003/g, ",")) && (!rest || el.matches(rest.replace(/:hover/g, "[data-hover]")));
   });
 
-// el に当たる指定。states は、マウスを載せた（hover）か、キーで選んだ（focus）ことにする。
-export function lookOf(el: Element, ...states: ("hover" | "focus")[]): Look {
-  const marks = states.map((s) => (s === "hover" ? "data-hover" : "data-focus-visible"));
+// el に当たる指定。states は、マウスを載せた（hover）か、キーで選んだ（focus）か、欄の案内の文字（placeholder）のことにする。
+const IMPORTANT = /\s*!important$/;
+const MARKS = { hover: "data-hover", focus: "data-focus-visible", placeholder: "data-placeholder" };
+export function lookOf(el: Element, ...states: (keyof typeof MARKS)[]): Look {
+  const marks = states.map((s) => MARKS[s]);
   marks.forEach((m) => el.setAttribute(m, ""));
   const found = rules.filter((r) => matches(el, r.selector));
   marks.forEach((m) => el.removeAttribute(m));
   found.sort((a, b) => a.weight - b.weight);
-  return Object.fromEntries(found.flatMap((r) => r.declared.flatMap(([name, value]) => expand(name, resolved(value)))));
+  const declared = found.flatMap((r) => r.declared.flatMap(([name, value]) => expand(name, resolved(value))));
+  // !important は、強さに関わらず勝つ。
+  const strong = declared.filter(([, value]) => IMPORTANT.test(value)).map(([name, value]): [string, string] => [name, value.replace(IMPORTANT, "")]);
+  return Object.fromEntries([...declared, ...strong]);
 }
 // 親から受け継ぐ指定。
 export function inheritedLook(el: Element, name: string): string | undefined {

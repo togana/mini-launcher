@@ -21,7 +21,6 @@ export function ResultList(props: {
         {(item, index) => (
           <li
             id={rowId(index())}
-            data-index={index()}
             role="option"
             aria-selected={index() === props.selected ? "true" : "false"}
             class={row.row}

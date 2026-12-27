@@ -75,13 +75,13 @@ export async function openScreen(backend: Backend, view = "launcher", opened?: (
 
   await vi.waitFor(() => {
     if (backend.listening("show") === 0) throw new Error("画面が Go のイベントを待ち始めていない");
-  });
+  }, { interval: 5 });
   // 画面は起動時に1回検索してから "show" を処理する。"show" のあとの呼び出しが出るまで待つ。
   const shown = opened ?? (() => (view === "settings" ? backend.argsOf("Settings").length >= 1 : backend.argsOf("Search").length >= 2));
   screen.show(view);
   await vi.waitFor(() => {
     if (!shown()) throw new Error(`${view} が開いていない`);
-  });
+  }, { interval: 5 });
   await screen.idle();
   return screen;
 }

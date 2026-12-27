@@ -4,11 +4,11 @@ import { footerBar, hidden, tabular, truncate } from "../../ui/styles";
 import { ago } from "../../ui/format";
 import type { Shown } from "./create-launcher";
 
-export function Preview(props: { shown?: Shown; visible: boolean; ref: (el: HTMLElement) => void }) {
+// now は、一覧の結果が届いた時刻。行の「3分前」と違う時間を出さないように、プレビューもここから数える。
+export function Preview(props: { shown?: Shown; now?: number; visible: boolean; ref: (el: HTMLElement) => void }) {
   const source = () => {
-    const shown = props.shown;
-    if (!shown) return "";
-    return [shown.content.left, shown.item.time ? ago(shown.item.time) : ""].filter(Boolean).join("、");
+    const time = props.shown?.item.time;
+    return [props.shown?.content.left, time && ago(time, props.now)].filter(Boolean).join("、");
   };
 
   return (
@@ -62,13 +62,11 @@ const styles = {
   section: css({
     display: "grid",
     gridTemplateRows: "minmax(0, 1fr) auto",
-    minWidth: 0,
-    minHeight: 0,
     borderLeft: "1px solid {colors.hairline}",
   }),
   body: cva({
-    base: { minHeight: 0, overflow: "auto" },
-    variants: { image: { true: { display: "grid", placeItems: "center", p: "gutter", overflow: "hidden" } } },
+    base: { overflow: "auto" },
+    variants: { image: { true: { display: "grid", placeItems: "center", p: "gutter" } } },
   }),
   text: css({
     m: 0,
@@ -78,7 +76,6 @@ const styles = {
     overflowWrap: "anywhere",
     font: '12px/1.6 ui-monospace, "SF Mono", Menlo, "Noto Sans Mono CJK JP", monospace',
     tabSize: 4,
-    WebkitUserSelect: "text",
     userSelect: "text",
     cursor: "text",
   }),
@@ -86,7 +83,6 @@ const styles = {
     maxWidth: "100%",
     maxHeight: "100%",
     minHeight: 0,
-    objectFit: "contain",
     borderRadius: "4px",
     bg: "raised",
     boxShadow: "0 0 0 0.5px {colors.hairline}, 0 2px 10px rgba(0, 0, 0, 0.16)",
