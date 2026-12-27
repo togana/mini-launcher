@@ -28,7 +28,7 @@ Preconditions:
 - **操作の前を撮る。** `$V shot calc-copy-before` を実行する。
 - **↵ で答えをコピーする。** `$V ab press Enter` のあと、`sleep 1`。`pbpaste` が `1320` を返す（カンマなし）。
 - **画面の外を確かめる。** `$V history` の先頭が `{"kind": "text", "text": "1320", "app": "MiniLauncher", …}` になっている。`$V shot calc-copy-after` と `$V evidence calc-copy` を実行する。`calc-copy.clipboard.txt` が `1320` になっている。
-- **クリックで実行する。** `$V reset` のあと、`$V ab fill '#query' '2^10'` と `$V ab wait 500` を実行する。続けて `$V ab click '#list .row[data-index="0"]'` を実行する。`pbpaste` が `1024` を返す。
+- **クリックで実行する。** `$V reset` のあと、`$V ab fill '#query' '2^10'` と `$V ab wait 500` を実行する。続けて `$V ab click '#row-0'` を実行する。`pbpaste` が `1024` を返す。
 - **答えを出さない入力。** `$V reset` のあと、`$V ab fill '#query' '1/0'` と `$V ab wait 500` を実行する。`$V ab snapshot` に、計算の行（`×` や `÷` を含む行）がない。`12` でも同じように行が出ない。
 - **片付け。** `$V clip restore` を実行する。
 

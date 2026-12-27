@@ -39,7 +39,7 @@ export function App() {
           onHover={launcher.hover}
           onPick={panel.pick}
         />
-        <Preview shown={launcher.shown()} visible={preview()} ref={launcher.bindPreviewBody} />
+        <Preview shown={launcher.shown()} now={launcher.result().at} visible={preview()} ref={launcher.bindPreviewBody} />
         <Show when={!launcher.items().length && !panel.inSettings() && launcher.result().message}>
           {(message) => <EmptyMessage text={message()} />}
         </Show>

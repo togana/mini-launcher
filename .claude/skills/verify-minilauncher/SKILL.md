@@ -93,7 +93,7 @@ $V doctor
 | 対象 | セレクタ / 名前 |
 | --- | --- |
 | 検索欄 | `#query`（role combobox。名前はビューごとのプレースホルダ。ランチャーは「計算式、アプリ名、変換名、ID の種類を入力」） |
-| 候補の一覧 | `#list`（role listbox「検索結果」）。各行は `.row[data-index]`、role option、選択中は `aria-selected=true` |
+| 候補の一覧 | `#list`（role listbox「検索結果」）。各行は `#row-0` から始まる番号の id、role option、選択中は `aria-selected=true` |
 | ビューの切り替え | `#modes button[data-mode="launcher"]` / `[data-mode="clipboard"]`（ボタン名「ランチャー」「クリップボード履歴」） |
 | 設定ボタン | `#settings-button`（ボタン名「設定」） |
 | キー案内 | `#hints`（contentinfo）。`↵` に続く文が、いま ↵ で起きること（「結果をコピー」「開く」「変換してコピー」「コピー」） |

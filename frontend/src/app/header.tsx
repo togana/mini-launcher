@@ -106,8 +106,6 @@ const styles = {
   }),
   title: css({
     flex: 1,
-    minWidth: 0,
-    m: 0,
     fontSize: "21px",
     fontWeight: 600,
     letterSpacing: "-0.01em",
@@ -122,7 +120,6 @@ const styles = {
     color: "ink2",
     font: "inherit",
     fontSize: "12px",
-    cursor: "default",
     _pressed: {
       bg: "raised",
       color: "ink",
@@ -142,7 +139,6 @@ const styles = {
     borderRadius: "8px",
     bg: "transparent",
     color: "ink2",
-    cursor: "default",
     "&:hover, &[aria-pressed=true]": { bg: "select", color: "ink" },
     _focusVisible: focusRing,
   }),
