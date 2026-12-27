@@ -3,6 +3,7 @@
 ⌃X は選んだ行に効き、選んだ行も、読んでいたプレビューも、勝手に変わらない。受け持つコードは create-launcher.ts#createLauncher。
 キーとマウスと知らせは、画面（create-panel.ts）を通して送る。検索の欄がつづりを確認しないことと、画像を持ち出せないことと、選んだ画像が
 プレビューに出ることも受け持つ（header.tsx#Header、result-list.tsx#RowImage、preview.tsx#PreviewImage）。
+一覧の行と、行がないときの言葉（result-list.tsx）、プレビューの時刻（preview.tsx）も、選んだ行と結果の言葉の約束で受け持つ。
 
 ```ts
 a ↵（a の結果が来る前に）              // → a の結果の先頭を実行する。前の一覧の行は実行しない
@@ -14,6 +15,7 @@ a ↵ b（a の結果が来る前に）            // → 打ち直したので�
 プレビューを送って読む、履歴が増えた知らせ  // → 取り直しても、読んでいた位置のまま
 一覧かプレビューの画像をドラッグする       // → 画像は持ち出せない
 画像の行を選ぶ、画像を読み終わる           // → プレビューに画像が出る
+開いて 1 分たってから ↓                 // → プレビューの「3分前」は、行の「3分前」と同じ
 ```
 
 なぜ ↵ は「検索の返事が来たら、選んでいる行を実行する」では足りないのか。返事が来るまで、一覧には前の文字の結果が残っている。
@@ -23,7 +25,7 @@ a ↵ b（a の結果が来る前に）            // → 打ち直したので�
 - 選んだ行（kept row）: 一覧と選んでいる行、失敗の理由
 - 新しいプレビュー（fresh preview）: プレビューの中身と位置、文字を選べること
 - 見える行（seen row）: 一覧を送った位置
-- 結果の言葉（result words）: 行がないときの言葉と、行の「3分前」
+- 結果の言葉（result words）: 行がないときの言葉と、行とプレビューの「3分前」
 - つづり（plain query）: 検索の欄の、つづりの確認
 - 画像（held images）: 行のアイコンとサムネイル、プレビューの画像の、ドラッグ
 - 出た画像（shown image）: 読み終わった画像が、プレビューに出ていること
@@ -134,7 +136,7 @@ const FAILED = "できませんでした";
 type Pressed = { row: boolean | null; text: boolean | null; around: boolean };
 type Seen = {
   open: boolean; view: View; typed: string; rows: string[]; selected: string | null; flash: string;
-  words: string; times: string[]; listTop: number; preview: string; previewTop: number; pressed: Pressed;
+  words: string; times: string[]; source: string; listTop: number; preview: string; previewTop: number; pressed: Pressed;
   spelling: boolean; images: Images; picture: string | null;
 };
 // 行ごとの画像と、プレビューの画像を、ドラッグで持ち出せるか。画像がなければ null。
@@ -148,7 +150,7 @@ const STATES = [
   "removal ends the reason", "removal leaves a later reason",
   "list changed after a failed run", "removed row came back after a failed run", "removal refused after a failed run",
   "first move ignored", "chosen by the mouse", "still pointer", "dragged over a row", "clicked", "click ends a waiting enter", "mouse on a cut row",
-  "typing ends the reason", "closed on a reason", "reopened after closing", "known preview shown", "reason expired", "a later reason outlives the first", "search failed", "nothing matched", "guide shown", "blank text", "rows aged", "old rows came back",
+  "typing ends the reason", "closed on a reason", "reopened after closing", "known preview shown", "reason expired", "a later reason outlives the first", "search failed", "nothing matched", "guide shown", "blank text", "rows aged", "chosen after a while", "old rows came back",
   "list moved down", "list moved up", "result brings the row back", "read again in place", "moved after reading", "image shown", "icon shown", "thumbnail shown", "failed run after reading", "failed run on a row out of sight",
   "picture shown", "picture shown again", "loaded out of sight", "failed run on a picture",
 ] as const;
@@ -484,9 +486,12 @@ function simulate(h: History) {
     else if (image && !loading.includes(image)) loading.push(image);
     if (rows.some(isApp)) states.add("icon shown");
     if (rows.some(isImage)) states.add("thumbnail shown");
+    // 履歴の行だけに、コピーした時刻がある。
+    const since = (id?: string) => (!id?.startsWith("c") ? "" : foundAt + COPIED < 60_000 ? "たった今" : "1分前");
+    if (since(seen?.id) === "たった今" && now + COPIED >= 60_000 && op.t !== "wait") states.add("chosen after a while");
     return {
       open, view, typed, rows: [...rows], selected: rows[selected] ?? null, flash, words,
-      times: rows.map((id) => (!id.startsWith("c") ? "" : foundAt + COPIED < 60_000 ? "たった今" : "1分前")),
+      times: rows.map(since), source: since(seen?.id),
       listTop, preview: seen?.text ?? "", previewTop: seen ? previewTop : 0,
       pressed: { row: rows.length ? true : null, text: seen && !isImage(seen.id) ? false : null, around: true },
       spelling: false,
@@ -666,6 +671,7 @@ async function operate(h: History, observe: Observe) {
         flash: flash.includes("esc") ? "" : flash,
         words: screen.text("#empty"),
         times: screen.rows().map((row) => row.querySelector("time")?.textContent ?? ""),
+        source: view === "clipboard" ? screen.text("#meta-source") : "",
         listTop: list.scrollTop,
         preview: view === "clipboard" ? (screen.$("#preview-body img")?.getAttribute("src") ?? screen.text("#preview-body")) : "",
         previewTop: view === "clipboard" && body.children.length ? body.scrollTop : 0,
@@ -759,6 +765,7 @@ const LIST = [
   constructed("an image changes", ["picture shown"], "clipboard", 4, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), reply("loaded"), key("touch"), reply("found"), reply("previewed", 2), reply("loaded")]),
   constructed("an image changes while loading", ["picture shown"], "clipboard", 4, [...Array<Op>(3).fill(key("down")), reply("previewed", 2), key("touch"), reply("found"), reply("previewed", 2), reply("loaded", 1)]),
   constructed("a run refused on an image", ["failed run on a picture"], "clipboard", 5, [...Array<Op>(3).fill(key("add")), reply("found", 2), ...Array<Op>(3).fill(key("up")), reply("previewed", 3), reply("loaded"), key("enter"), reply("found", 2)]),
+  constructed("moved after a while", ["chosen after a while"], "clipboard", 3, [key("wait"), key("down"), reply("previewed", 1), key("up")]),
 ];
 const states = [...new Set(LIST.flatMap((c) => c.enters))];
 const AUTHORITY =
@@ -796,7 +803,7 @@ oracleProperty({
 oracleProperty({
   ...shared,
   id: "kept row",
-  owns: ["src/features/launcher/create-launcher.ts#createLauncher"],
+  owns: ["src/features/launcher/create-launcher.ts#createLauncher", "src/features/launcher/result-list.tsx#ResultList"],
   law: {
     statement:
       "一覧に出るのは、いちばんあとに頼んだ検索の結果だけ。文字かビューを替えたか、開いたあとの結果では、先頭を選ぶ。同じ文字のまま検索し直したときは、結果が届いたときに選んでいる行のまま。その行がなくなっていれば先頭を、⌃X で消した行なら、下の、なければ上の、いちばん近い残っている行を選ぶ。実行に失敗すると、打った文字と一覧と選んでいた行がすぐに戻る。マウスを動かすと、その下の行を選ぶ。ただし、開いてから行の上ではじめて動いた 1 回と、位置の変わらない動きと、ボタンを押しているあいだの動きでは、選ばない。実行か削除に失敗した理由は、↑↓ を押すか、マウスでほかの行へ移るか、文字かビューを替えるか、閉じるか、理由が出ているときに押した ⌃X で消し終わるか、3 秒たつまで出ている。先に押した ⌃X があとから消し終わっても、理由は残る。検索と削除の失敗は、開発者向けの記録にも残す。",
@@ -880,17 +887,17 @@ oracleProperty({
 oracleProperty({
   ...shared,
   id: "result words",
-  owns: ["src/features/launcher/create-launcher.ts#createLauncher"],
+  owns: ["src/features/launcher/create-launcher.ts#createLauncher", "src/features/launcher/result-list.tsx#ResultList", "src/features/launcher/result-list.tsx#EmptyMessage", "src/features/launcher/preview.tsx#Preview"],
   law: {
     statement:
-      "行がないときは、その理由を言葉で出す。検索に失敗したら、失敗したことと、その理由。文字を打ってあれば、その文字（前後の空白は除く）に一致するものがないこと。空白のほかに何も打っていなければ、そのビューの案内（案内のないビューでは、何も出さない）。行があるときと、閉じているあいだは、何も出さない。行の「3分前」は、その一覧の結果が届いた時刻から数える。言葉も「3分前」も、次の結果が届くまで変わらない。",
+      "行がないときは、その理由を言葉で出す。検索に失敗したら、失敗したことと、その理由。文字を打ってあれば、その文字（前後の空白は除く）に一致するものがないこと。空白のほかに何も打っていなければ、そのビューの案内（案内のないビューでは、何も出さない）。行があるときと、閉じているあいだは、何も出さない。行の「3分前」も、プレビューの下の「3分前」も、その一覧の結果が届いた時刻から数える。言葉も「3分前」も、次の結果が届くまで変わらない。",
     authority:
-      "app.test.tsx「一致しないときは、打った文字を前後の空白なしで伝える」「何も打っていないときは、ビューごとの案内を出す。案内のないビューは何も出さない」「検索が失敗したら、一致なしとは別の文言で理由を出す」「文字を打っていないときの検索が失敗しても、「まだありません」とは出さない」「失敗のあとの検索が通れば、結果を出す」「行には、アイコン・サムネイル・記号のどれかと、題・副題・検索した時点からの経過を出す」",
+      "app.test.tsx「一致しないときは、打った文字を前後の空白なしで伝える」「何も打っていないときは、ビューごとの案内を出す。案内のないビューは何も出さない」「検索が失敗したら、一致なしとは別の文言で理由を出す」「文字を打っていないときの検索が失敗しても、「まだありません」とは出さない」「失敗のあとの検索が通れば、結果を出す」「行には、アイコン・サムネイル・記号のどれかと、題・副題・検索した時点からの経過を出す」; Decision by togana (GitHub togana), 2026-12-27: プレビューの「3分前」も、行と同じに、結果が届いた時刻から数える",
     limits: LIMITS,
   },
   histories: histories(),
   check: (_h, trace, expected) => {
-    const part = (v: unknown) => pick(v, "words", "times");
+    const part = (v: unknown) => pick(v, "words", "times", "source");
     for (const [i, want] of expected.shown.entries()) {
       const verdict = differs(`op ${i + 1}`, "result words", part(valueAt(trace, `op ${i + 1}`)), part(want), "出ている結果の言葉か、時刻ではない");
       if (verdict) return verdict;
@@ -900,6 +907,7 @@ oracleProperty({
   calibrations: [
     { name: "検索に失敗したのに、履歴がないと伝える", law: "result words", history: { constructed: "a search fails" }, corrupt: corrupt("op 2", (v) => ({ ...v, words: GUIDE.clipboard })) },
     { name: "検索し直しても、「3分前」が古いまま", law: "result words", history: { constructed: "rows age" }, corrupt: corrupt("op 3", (v) => ({ ...v, times: v.times.map(() => "たった今") })) },
+    { name: "プレビューだけ、行を選んだ時刻から数える", law: "result words", history: { constructed: "moved after a while" }, corrupt: corrupt("op 2", (v) => ({ ...v, source: "1分前" })) },
   ],
 });
 
@@ -954,7 +962,7 @@ oracleProperty({
   law: {
     statement: "履歴で画像の行を選び、その画像を読み込めたら、プレビューに出る。",
     authority: "Decision by togana (GitHub togana), 2026-12-26: 履歴で画像の行を選び、その画像を読み込めたら、プレビューに出る",
-    limits: `${LIMITS} 出ているかは、画像が隠れていない（hidden でない）ことで見る。読み終わる前に何が見えるかは決めない。読めなかった画像は扱わない。`,
+    limits: `${LIMITS} 出ているかは、画像が隠れていない（hidden でない）ことで見る。読み終わる前に何が見えるかと、読めなかった画像は、launcher-items.oracle.test.tsx が見る。`,
   },
   histories: histories(),
   check: (_h, trace, expected) => {
