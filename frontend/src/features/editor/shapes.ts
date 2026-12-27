@@ -95,9 +95,13 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: Shape) {
   ctx.restore();
 }
 
-// 図形を dx・dy だけ動かしたもの。
+// 図形を dx・dy だけ動かしたもの。テキストの大きさは変わらないので、測ってあれば引き継ぐ（引くあいだ、コマごとに測り直さない）。
 export function moved(shape: Shape, dx: number, dy: number): Shape {
-  if (shape.kind === "text") return { ...shape, x: shape.x + dx, y: shape.y + dy };
+  if (shape.kind === "text") {
+    const label = { ...shape, x: shape.x + dx, y: shape.y + dy };
+    extents.set(label, extents.get(shape));
+    return label;
+  }
   return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy };
 }
 
@@ -180,11 +184,13 @@ export function textWidth(ctx: CanvasRenderingContext2D, text: string, size: num
   return Math.max(...text.split("\n").map((line) => ctx.measureText(line).width));
 }
 
-// 置いたテキストの、行の箱。マウスが動くたびに要るので、一度測ったら覚えておく（図形は、変えるたびに新しく作られる）。
-const boxes = new WeakMap<Label, { x1: number; y1: number; x2: number; y2: number }>();
+// 置いたテキストの、幅と高さ。マウスが動くたびに要るので、一度測ったら覚えておく（図形は、変えるたびに新しく作られる）。
+const extents = new WeakMap<Label, { w: number; h: number } | undefined>();
+
+// 置いたテキストの、行の箱。
 function labelBox(ctx: CanvasRenderingContext2D, label: Label) {
   const { x, y, text, size } = label;
-  const box = boxes.get(label) ?? { x1: x, y1: y, x2: x + textWidth(ctx, text, size), y2: y + text.split("\n").length * size * LINE_HEIGHT };
-  boxes.set(label, box);
-  return box;
+  const extent = extents.get(label) ?? { w: textWidth(ctx, text, size), h: text.split("\n").length * size * LINE_HEIGHT };
+  extents.set(label, extent);
+  return { x1: x, y1: y, x2: x + extent.w, y2: y + extent.h };
 }
